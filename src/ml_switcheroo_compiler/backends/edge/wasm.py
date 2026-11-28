@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 import yaml
-from ml_switcheroo_ir import IRGraph
+from ml_switcheroo_ir import IRGraph, SymbolicIntWrapperProtocol, SymbolicNodeProtocol
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -186,8 +186,8 @@ class WasmCodeGenerator(_WasmCodeGenCore):
         """
         if meta and len(meta) == len(concrete):
             for m_dim, c_dim in zip(meta, concrete):
-                if adapt_backend_module(m_dim).has_symbol("node"):
-                    solved_env[str(adapt_backend_module(m_dim).require_symbol("node"))] = int(coerce_int(c_dim))
+                if isinstance(m_dim, SymbolicIntWrapperProtocol):
+                    solved_env[str(m_dim.node)] = int(coerce_int(c_dim))
                 elif isinstance(m_dim, str):
                     solved_env[m_dim] = int(coerce_int(c_dim))
 
@@ -202,11 +202,9 @@ class WasmCodeGenerator(_WasmCodeGenCore):
         Returns:
             int | None: Resolved integer dimension or None if unresolvable.
         """
-        if adapt_backend_module(dim).has_symbol("node") and adapt_backend_module(
-            adapt_backend_module(dim).require_symbol("node")
-        ).has_symbol("eval"):
+        if isinstance(dim, SymbolicIntWrapperProtocol) and isinstance(dim.node, SymbolicNodeProtocol):
             try:
-                return int(coerce_int(adapt_backend_module(dim).require_symbol("node").eval(solved_env)))
+                return int(coerce_int(dim.node.eval(solved_env)))
             except (
                 AttributeError,
                 ImportError,

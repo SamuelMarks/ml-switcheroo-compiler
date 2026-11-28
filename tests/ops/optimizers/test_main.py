@@ -9,6 +9,7 @@ import pytest
 
 from ml_switcheroo_compiler import ops
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.optimizers.updates import (
     AdadeltaConfig,
@@ -248,7 +249,7 @@ def test_apply_trace_fallback(tensor_fixtures: tuple[Tensor, Tensor]) -> None:
         return apply_adam(ta, ta, ta, tb, 0.1)
 
     out1 = _trace_function(run_adam, (p, g), "adam")
-    assert type(out1).__name__ == "SubgraphWithId"
+    assert describe_type_name(out1) == "SubgraphWithId"
 
     def run_adagrad(a: BackendArg, b: BackendArg) -> BackendArg:
         """Test function run_adagrad.
@@ -264,7 +265,7 @@ def test_apply_trace_fallback(tensor_fixtures: tuple[Tensor, Tensor]) -> None:
         return apply_adagrad(ta, ta, tb, 0.1)
 
     out2 = _trace_function(run_adagrad, (p, g), "adagrad")
-    assert type(out2).__name__ == "SubgraphWithId"
+    assert describe_type_name(out2) == "SubgraphWithId"
 
     def run_ftrl(a: BackendArg, b: BackendArg) -> BackendArg:
         """Test function run_ftrl.
@@ -280,7 +281,7 @@ def test_apply_trace_fallback(tensor_fixtures: tuple[Tensor, Tensor]) -> None:
         return apply_ftrl(ta, ta, ta, tb, 0.1)
 
     out3 = _trace_function(run_ftrl, (p, g), "ftrl")
-    assert type(out3).__name__ == "SubgraphWithId"
+    assert describe_type_name(out3) == "SubgraphWithId"
 
     def run_rmsprop(a: BackendArg, b: BackendArg) -> BackendArg:
         """Test function run_rmsprop.
@@ -296,4 +297,4 @@ def test_apply_trace_fallback(tensor_fixtures: tuple[Tensor, Tensor]) -> None:
         return apply_rmsprop(ta, ta, ta, tb, 0.1)
 
     out4 = _trace_function(run_rmsprop, (p, g), "rmsprop")
-    assert type(out4).__name__ == "SubgraphWithId"
+    assert describe_type_name(out4) == "SubgraphWithId"

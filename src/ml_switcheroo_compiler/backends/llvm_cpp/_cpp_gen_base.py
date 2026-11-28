@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import typing
-from collections.abc import Callable, Sequence  # noqa: F401
+from collections.abc import Sequence
 
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRGraph, IRNode, ProvenGraph
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -14,10 +14,11 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_operand_list,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 
-_AttrLeaf = typing.Union[int, float, str, bool, None]  # noqa: UP007
-_AttrD1 = typing.Union[_AttrLeaf, Sequence[_AttrLeaf], dict[str, _AttrLeaf]]  # noqa: UP007
-AttrType = typing.Union[_AttrD1, Sequence[_AttrD1], dict[str, _AttrD1]]  # noqa: UP007
+_AttrLeaf = typing.Union["int", float, str, bool, None]
+_AttrD1 = typing.Union["_AttrLeaf", Sequence[_AttrLeaf], dict[str, _AttrLeaf]]
+AttrType = typing.Union["_AttrD1", Sequence[_AttrD1], dict[str, _AttrD1]]
 
 
 def _as_attr_leaf(val: BackendArg) -> _AttrLeaf:
@@ -121,17 +122,21 @@ class _CppGenBase(BaseGenerator):
     """Base C++17 generator holding configuration flags, shape helpers, and unmapped fallback."""
 
     def __init__(
-        self, graph: IRGraph | None = None, use_simd: bool = True, use_openmp: bool = True, strict: bool = False
+        self,
+        graph: GraphInputType | None = None,
+        use_simd: bool = True,
+        use_openmp: bool = True,
+        strict: bool = False,
     ) -> None:
         """Initialize the C++ generator.
 
         Args:
-            graph (IRGraph | None): Input `graph` argument (graph).
+            graph (GraphInputType | None): Input `graph` argument (IRGraph or ProvenGraph).
             use_simd (bool): Input `use_simd` argument (use simd).
             use_openmp (bool): Input `use_openmp` argument (use openmp).
             strict (bool): Whether to raise UnimplementedMathError on unsupported operations.
         """
-        super().__init__(graph=graph if isinstance(graph, IRGraph) else IRGraph())
+        super().__init__(graph=graph if isinstance(graph, (IRGraph, ProvenGraph)) else IRGraph())
         self.use_simd = use_simd
         self.use_openmp = use_openmp
         self.strict = strict

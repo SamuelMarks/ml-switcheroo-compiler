@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence  # noqa: F401
+from collections.abc import Sequence
 
 import pydantic
 
 from ml_switcheroo_compiler.backends.registry import coerce_operand_list, require_callable
 from ml_switcheroo_compiler.core.config import config as global_config
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, ensure_tensor
 from ml_switcheroo_compiler.ops.binary import add, multiply
 from ml_switcheroo_compiler.ops.control_flow import scan as cf_scan
@@ -31,7 +31,24 @@ def _unpack_pair(val: OpValue) -> tuple[OpValue, OpValue]:
     Returns:
         tuple[OpValue, OpValue]: Unpacked `(first, second)` pair.
     """
-    assert isinstance(val, (tuple, list))
+    if not isinstance(val, (tuple, list)):
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="ops.nn.rnn_utils",
+                    invariant="sequence_pair_required",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val[0], val[1]
 
 
@@ -131,9 +148,10 @@ def scan(
         carry: OpValue = init
         ys: list[Tensor] = []
 
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
         for x in xs_list:
-            _callable_fn_1: OpValue = fn_callable
-            assert is_variadic_callable(_callable_fn_1)
+            _callable_fn_1 = require_variadic_callable(fn_callable, "ops.nn.rnn_utils", "rnn_eager_step")
             carry, y = _unpack_pair(_callable_fn_1(carry, x))
             ys.append(ensure_tensor(y))
 
@@ -153,8 +171,9 @@ def scan(
             Returns:
                 tuple[tuple[Tensor, ...], Tensor]: Updated carry and step output.
             """
-            _callable_fn_2: OpValue = fn_callable
-            assert is_variadic_callable(_callable_fn_2)
+            from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+            _callable_fn_2 = require_variadic_callable(fn_callable, "ops.nn.rnn_utils", "rnn_symbolic_step")
             res_step = _callable_fn_2(c, x_elem)
             c_next, y_next = _unpack_pair(res_step)
             c_tup: tuple[Tensor, ...] = (

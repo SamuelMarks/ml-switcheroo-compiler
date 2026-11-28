@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
 from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -131,7 +129,7 @@ class _WebGPUCollectivesCF(_WebGPUWgslTemplates):
         Returns:
             tuple[list[str], str, str, str]: Computed result.
         """
-        shape = coerce_int_list(kwargs.get("shape", []))  # noqa: F841
+        _ = coerce_int_list(kwargs.get("shape", []))
         nelem = int(coerce_int(kwargs.get("nelem", 1)))
         clean_id = str(kwargs.get("clean_id", ""))
 
@@ -225,7 +223,7 @@ class _WebGPUCollectivesCF(_WebGPUWgslTemplates):
         Returns:
             tuple[list[str], str, str, str]: Computed result.
         """
-        shape = coerce_int_list(kwargs.get("shape", []))  # noqa: F841
+        _ = coerce_int_list(kwargs.get("shape", []))
         nelem = int(coerce_int(kwargs.get("nelem", 1)))
         clean_id = str(kwargs.get("clean_id", ""))
 
@@ -304,13 +302,13 @@ class _WebGPUCollectivesCF(_WebGPUWgslTemplates):
         Returns:
             tuple[list[str], str, str, str]: Computed result.
         """
-        shape = coerce_int_list(kwargs.get("shape", []))  # noqa: F841
+        _ = coerce_int_list(kwargs.get("shape", []))
         nelem = int(coerce_int(kwargs.get("nelem", 1)))
         clean_id = str(kwargs.get("clean_id", ""))
 
         from ml_switcheroo_compiler.backends.edge.wgsl.wgsl_provider import (
             get_wgsl_template,
-        )  # noqa: F401
+        )
 
         template = get_wgsl_template("scan")
 

@@ -61,11 +61,11 @@ class BinaryMathOp(OpDef):
             tuple[int, ...]: Computed `tuple[int, ...]` output.
         """
         raw_shapes: Sequence[EagerTensorProtocol | OpValue] = shapes
-        if raw_shapes and all(isinstance(s, tuple) for s in raw_shapes):
+        tuple_items = [s for s in raw_shapes if isinstance(s, tuple)]
+        if raw_shapes and len(tuple_items) == len(raw_shapes):
             tuple_shapes: list[tuple[int | str, ...]] = []
             has_symbolic = False
-            for s in raw_shapes:
-                assert isinstance(s, tuple)
+            for s in tuple_items:
                 if any(not isinstance(d, int) or isinstance(d, bool) for d in s):
                     has_symbolic = True
                 else:

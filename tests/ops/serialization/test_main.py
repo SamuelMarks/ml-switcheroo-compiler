@@ -11,6 +11,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
 from ml_switcheroo_compiler.serialization import (
     ArchiveFileEditor,
     ArchiveSerializationContext,
@@ -146,10 +147,10 @@ def test_infer_weight_format() -> None:
 
 def test_get_format_handler() -> None:
     """Test function test_get_format_handler."""
-    assert type(_get_format_handler("h5")).__name__ == "H5WeightFormat"
-    assert type(_get_format_handler("safetensors")).__name__ == "SafetensorsWeightFormat"
-    assert type(_get_format_handler("npz")).__name__ == "NpzWeightFormat"
-    assert type(_get_format_handler("pickle")).__name__ == "PickleWeightFormat"
+    assert describe_type_name(_get_format_handler("h5")) == "H5WeightFormat"
+    assert describe_type_name(_get_format_handler("safetensors")) == "SafetensorsWeightFormat"
+    assert describe_type_name(_get_format_handler("npz")) == "NpzWeightFormat"
+    assert describe_type_name(_get_format_handler("pickle")) == "PickleWeightFormat"
 
 
 def test_save_load_helpers(mocker: MockerFixture) -> None:
@@ -333,7 +334,7 @@ def test_register_keras_serializable() -> None:
 
         pass
 
-    assert TestObj.__name__ == "TestObj"
+    assert describe_callable_name(TestObj) == "TestObj"
 
 
 def test_custom_object_scope() -> None:

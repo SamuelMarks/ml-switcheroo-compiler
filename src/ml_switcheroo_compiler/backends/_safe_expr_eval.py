@@ -14,8 +14,9 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_opt_int,
     require_callable,
 )
-from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.shape import OpValue as AttributeValue
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand as AttributeValue
+from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import SliceProtocol
 
 _SAFE_BUILTIN_NAMES: frozenset[str] = frozenset(
@@ -65,7 +66,7 @@ def _apply_bin_op(op: ast.operator, lhs: AttributeValue, rhs: AttributeValue) ->
     fn = _BIN_OP_CALLABLES.get(type(op))
     if fn is not None:
         return fn(lhs, rhs)
-    raise ValueError(f"Unsupported binary operator: {type(op).__name__}")
+    raise ValueError(f"Unsupported binary operator: {describe_type_name(op)}")
 
 
 def _apply_unary_op(op: ast.unaryop, val: AttributeValue) -> AttributeValue:
@@ -87,7 +88,7 @@ def _apply_unary_op(op: ast.unaryop, val: AttributeValue) -> AttributeValue:
         return _USUB_FN(val)
     if isinstance(op, ast.Not):
         return not bool(val)
-    raise ValueError(f"Unsupported unary operator: {type(op).__name__}")
+    raise ValueError(f"Unsupported unary operator: {describe_type_name(op)}")
 
 
 def _apply_cmp_op(op: ast.cmpop, lhs: AttributeValue, rhs: AttributeValue) -> AttributeValue:
@@ -107,7 +108,7 @@ def _apply_cmp_op(op: ast.cmpop, lhs: AttributeValue, rhs: AttributeValue) -> At
     fn = _CMP_OP_CALLABLES.get(type(op))
     if fn is not None:
         return fn(lhs, rhs)
-    raise ValueError(f"Unsupported comparison operator: {type(op).__name__}")
+    raise ValueError(f"Unsupported comparison operator: {describe_type_name(op)}")
 
 
 def _call_seq_builtin(name: str, a0: AttributeValue) -> AttributeValue:
@@ -190,7 +191,7 @@ def _call_safe_builtin(name: str, pos_args: list[AttributeValue]) -> AttributeVa
         return sl_obj
     if name == "hasattr":
         attr_name = str(pos_args[1])
-        return not attr_name.startswith("_") and adapt_backend_module(pos_args[0]).has_symbol(attr_name)
+        return not attr_name.startswith("_") and read_bound_member(pos_args[0], attr_name)[0]
     items = coerce_operand_list(pos_args[0]) if len(pos_args) == 1 else pos_args
     best = items[0]
     gt_fn = _CMP_OP_CALLABLES[ast.Gt]
@@ -333,11 +334,12 @@ def _eval_comprehension(
     Raises:
         ValueError: If unsupported multi-target or multi-clause comprehensions are encountered.
     """
-    if len(generators) != 1 or not isinstance(generators[0].target, ast.Name) or generators[0].ifs:
+    if len(generators) != 1:
         raise ValueError("Unsupported comprehension structure in custom_code")
     gen = generators[0]
     target_node = gen.target
-    assert isinstance(target_node, ast.Name)
+    if not isinstance(target_node, ast.Name) or gen.ifs:
+        raise ValueError("Unsupported comprehension structure in custom_code")
     target_name = target_node.id
     iterable = coerce_operand_list(_eval_node(gen.iter, env))
     results: list[AttributeValue] = []
@@ -365,7 +367,10 @@ def _eval_container_or_access(node: ast.AST, env: dict[str, AttributeValue]) -> 
         if node.attr.startswith("_"):
             raise ValueError(f"Disallowed private attribute access: {node.attr}")
         owner = _eval_node(node.value, env)
-        return adapt_backend_module(owner).require_symbol(node.attr)
+        found, member_val = read_bound_member(owner, node.attr)
+        if not found:
+            raise AttributeError(node.attr)
+        return member_val
     if isinstance(node, ast.Subscript):
         target = _eval_node(node.value, env)
         idx = _eval_node(node.slice, env)
@@ -383,7 +388,7 @@ def _eval_container_or_access(node: ast.AST, env: dict[str, AttributeValue]) -> 
     if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
         items = _eval_comprehension(node.elt, node.generators, env)
         return items if isinstance(node, ast.ListComp) else tuple(items)
-    raise ValueError(f"Unsupported AST expression node: {type(node).__name__}")
+    raise ValueError(f"Unsupported AST expression node: {describe_type_name(node)}")
 
 
 def _eval_operator_expr(node: ast.AST, env: dict[str, AttributeValue]) -> AttributeValue:

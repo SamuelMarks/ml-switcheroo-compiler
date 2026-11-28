@@ -10,6 +10,7 @@ import pytest
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from tests.testing_utils import MockTestStub, adapt_backend_module, extract_test_shape
 
 _reduce_window = importlib.import_module(
@@ -24,7 +25,7 @@ def test_np_polynomial_and_bessel_ops() -> None:
     from ml_switcheroo_compiler.backends.registry import get_active_backend
 
     backend = get_active_backend()
-    assert backend.__name__ == "NumpyGenerator"
+    assert describe_callable_name(backend) == "NumpyGenerator"
     ops_and_args = [
         ("chebyshev_polynomial_t", (np.array([2.0]), np.array([0.5]))),
         ("chebyshev_polynomial_u", (np.array([2.0]), np.array([0.5]))),

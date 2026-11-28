@@ -170,6 +170,15 @@ def test_control_flow_mixin_advanced() -> None:
         res_fold = vis.visit_Fold(node_fold, ["init", "xs"])
         assert res_fold == "fold_val_fold1"
 
+        from ml_switcheroo_compiler.backends.generator_mixins import GeneratorLifecycleMixin
+
+        class _LifecycleDummyGen(DummyGenerator, GeneratorLifecycleMixin):
+            """Generator stub inheriting `GeneratorLifecycleMixin` to exercise `CodeGeneratorVisitor`."""
+
+        pytest.MonkeyPatch().setattr(vis, "_generator", _LifecycleDummyGen(), raising=False)
+        assert vis.visit_ForiLoop(node_fori, ["0", "10", "init_val"]) == "loop_val_fori1"
+        mock_cgv_instance.generate_body.assert_called()
+
     # visit_Vmap
     assert vis.visit_Vmap(DummyNode(), ["a", "b"]) == "bk_vmap(a, b)"
 

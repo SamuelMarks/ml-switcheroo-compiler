@@ -34,8 +34,10 @@ def zeros(cls: type | None, shape: tuple[int, ...]) -> BackendArg:
     Returns:
         BackendArg: The zeros tensor.
     """
-    assert da is not None
-    return adapt_backend_module(da).require_op("zeros")(shape, chunks="auto")
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    da_mod = require_not_none(da, "backends.dask", "dask_array_available", "zeros")
+    return adapt_backend_module(da_mod).require_op("zeros")(shape, chunks="auto")
 
 
 def array(cls: type | None, data: BackendArg, dtype: BackendArg | None = None) -> BackendArg:
@@ -49,12 +51,14 @@ def array(cls: type | None, data: BackendArg, dtype: BackendArg | None = None) -
     Returns:
         BackendArg: The array tensor.
     """
-    assert da is not None
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    da_mod = require_not_none(da, "backends.dask", "dask_array_available", "array")
     if dtype is not None:
         raw_dt: BackendArg | _ValueHolderProtocol = dtype
         dt_val = raw_dt.value if isinstance(raw_dt, _ValueHolderProtocol) else dtype
-        return adapt_backend_module(da).require_op("array")(data, dtype=dt_val)
-    return adapt_backend_module(da).require_op("array")(data)
+        return adapt_backend_module(da_mod).require_op("array")(data, dtype=dt_val)
+    return adapt_backend_module(da_mod).require_op("array")(data)
 
 
 def asarray(cls: type | None, data: BackendArg) -> BackendArg:
@@ -67,8 +71,10 @@ def asarray(cls: type | None, data: BackendArg) -> BackendArg:
     Returns:
         BackendArg: The array tensor.
     """
-    assert da is not None
-    return adapt_backend_module(da).require_op("asarray")(data)
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    da_mod = require_not_none(da, "backends.dask", "dask_array_available", "asarray")
+    return adapt_backend_module(da_mod).require_op("asarray")(data)
 
 
 def item(cls: type | None, data: BackendArg) -> float:
@@ -81,7 +87,9 @@ def item(cls: type | None, data: BackendArg) -> float:
     Returns:
         float: The scalar value.
     """
-    assert da is not None
-    arr = da.asarray(data)
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    da_mod = require_not_none(da, "backends.dask", "dask_array_available", "item")
+    arr = da_mod.asarray(data)
     comp = arr.compute()
     return float(coerce_float(comp.item()))

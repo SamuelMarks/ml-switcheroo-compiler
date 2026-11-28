@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import types
 import typing
 from collections.abc import Mapping, Sequence
@@ -389,7 +388,7 @@ def _test_sparse_edge_cases_and_branch_coverage_part_3(_state: _TestSparseEdgeCa
     with mock.patch.object(profiler, "_compile_graph", side_effect=RuntimeError("compile failed")):
         metrics_fail = profiler.profile_graph(g_sum, inputs={"x": [[1.0, 2.0], [3.0, 4.0]]}, num_iters=2)
         assert len(metrics_fail["latencies"]) == 2
-    real_import = builtins.__import__
+    real_import = __import__
 
     def fake_sparse_import(
         name: str,

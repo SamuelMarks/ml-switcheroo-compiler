@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 from ml_switcheroo_compiler.backends.edge.config_models import WebglTemplatesConfig
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
 
 
@@ -64,11 +65,11 @@ def _graph_nodes_map(graph: BackendArg) -> dict[str, EagerTensorProtocol | IRNod
 class WebGLCodeGenerator(BaseGenerator):
     """WebGL 2.0 Code Generator for emitting fragment shader compute passes and browser JS orchestrator."""
 
-    def __init__(self, graph: IRGraph, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
+    def __init__(self, graph: GraphInputType, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
         """Initialize WebGLCodeGenerator.
 
         Args:
-            graph (IRGraph): The IR graph to process.
+            graph (GraphInputType): The IR graph or ProvenGraph to process.
             delegates (Optional[list[CodeGeneratorVisitor]], optional): Visitor delegates.
         """
         super().__init__(graph, delegates)

@@ -11,11 +11,12 @@ import sys
 import typing
 import zlib
 
-from ml_switcheroo_compiler.backends.adapter_bindings import read_static_attr
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
+    coerce_bytes,
     coerce_int,
     coerce_operand_list,
+    coerce_shape,
     require_callable,
 )
 from ml_switcheroo_compiler.backends.registry import get_active_backend
@@ -67,6 +68,235 @@ class _OnBufferedLowPyProto(typing.Protocol):
     on_buffered_amount_low: BackendArg
 
 
+@typing.runtime_checkable
+class _DataEventProto(typing.Protocol):
+    """Protocol for WebRTC message event wrappers exposing `.data`."""
+
+    @property
+    def data(self) -> BackendArg:
+        """Return message payload.
+
+        Returns:
+            BackendArg: Event payload.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _ToBytesBufferProto(typing.Protocol):
+    """Protocol for array/memoryview payloads exposing `.tobytes()`."""
+
+    def tobytes(self) -> bytes:
+        """Serialize buffer contents into raw bytes.
+
+        Returns:
+            bytes: Contiguous byte buffer.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _BufferedAmountJsProto(typing.Protocol):
+    """Protocol for JS-style RTCDataChannel exposing `.bufferedAmount`."""
+
+    @property
+    def bufferedAmount(self) -> BackendArg:
+        """Return queued byte count or callable getter.
+
+        Returns:
+            BackendArg: Queued byte count or callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _BufferedAmountPyProto(typing.Protocol):
+    """Protocol for Python-style RTCDataChannel exposing `.buffered_amount`."""
+
+    @property
+    def buffered_amount(self) -> BackendArg:
+        """Return queued byte count or callable getter.
+
+        Returns:
+            BackendArg: Queued byte count or callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _WaitDrainChannelProto(typing.Protocol):
+    """Protocol for channels exposing an explicit `wait_drain()` hook."""
+
+    @property
+    def wait_drain(self) -> BackendArg:
+        """Return drain coroutine or synchronous drain callable.
+
+        Returns:
+            BackendArg: Drain callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _SendChannelProto(typing.Protocol):
+    """Protocol for channels exposing `.send(data)`."""
+
+    @property
+    def send(self) -> BackendArg:
+        """Return channel send callable.
+
+        Returns:
+            BackendArg: Send callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _SendMessageChannelProto(typing.Protocol):
+    """Protocol for channels exposing `.sendMessage(data)`."""
+
+    @property
+    def sendMessage(self) -> BackendArg:
+        """Return JS-style sendMessage callable.
+
+        Returns:
+            BackendArg: Send callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _RecvChannelProto(typing.Protocol):
+    """Protocol for pull-based channels exposing `.recv()`."""
+
+    def recv(self) -> BackendArg | typing.Awaitable[BackendArg]:
+        """Receive next raw payload or awaitable payload from channel.
+
+        Returns:
+            BackendArg | typing.Awaitable[BackendArg]: Raw payload or awaitable payload.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _ByteOrderDTypeProto(typing.Protocol):
+    """Protocol for dtype descriptors exposing `.byteorder`."""
+
+    @property
+    def byteorder(self) -> str:
+        """Return endianness indicator (`'<'`, `'>'`, `'='`, or `'|'`).
+
+        Returns:
+            str: Endianness character.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _DTypeStrProto(typing.Protocol):
+    """Protocol for NumPy-compatible dtype descriptors exposing `.str`."""
+
+    @property
+    def str(self) -> str:
+        """Return array-protocol typestr descriptor.
+
+        Returns:
+            str: Typestr representation (e.g., `'<f4'`).
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _NewByteOrderDTypeProto(typing.Protocol):
+    """Protocol for dtype descriptors supporting `.newbyteorder(...)`."""
+
+    def newbyteorder(self, new_order: str) -> BackendArg:
+        """Return dtype with swapped endianness `new_order`.
+
+        Args:
+            new_order (str): Target byte-order character.
+
+        Returns:
+            BackendArg: Byte-order-adjusted dtype.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _StreamTensorProto(typing.Protocol):
+    """Protocol for concrete array buffers serializable over WebRTC."""
+
+    @property
+    def dtype(self) -> BackendArg:
+        """Return tensor dtype descriptor.
+
+        Returns:
+            BackendArg: Element dtype.
+        """
+        ...
+
+    @property
+    def shape(self) -> BackendArg:
+        """Return tensor shape tuple.
+
+        Returns:
+            BackendArg: Shape tuple.
+        """
+        ...
+
+    def tobytes(self) -> BackendArg:
+        """Serialize contiguous buffer to bytes.
+
+        Returns:
+            BackendArg: Raw bytes payload.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _ReshapableBufferProto(typing.Protocol):
+    """Protocol for reconstructed byte buffers supporting `reshape`, `astype`, and `copy`."""
+
+    @property
+    def dtype(self) -> BackendArg:
+        """Return element dtype descriptor.
+
+        Returns:
+            BackendArg: Element dtype.
+        """
+        ...
+
+    def reshape(self, shape: tuple[int, ...]) -> BackendArg:
+        """Reshape flat buffer to `shape`.
+
+        Args:
+            shape (tuple[int, ...]): Target tensor dimensions.
+
+        Returns:
+            BackendArg: Reshaped buffer.
+        """
+        ...
+
+    def astype(self, dtype: BackendArg) -> BackendArg:
+        """Cast buffer to `dtype`.
+
+        Args:
+            dtype (BackendArg): Target dtype.
+
+        Returns:
+            BackendArg: Casted buffer.
+        """
+        ...
+
+    def copy(self) -> BackendArg:
+        """Materialize owned copy of buffer.
+
+        Returns:
+            BackendArg: Owned buffer copy.
+        """
+        ...
+
+
 def _as_tensor_seq(val: BackendArg) -> list[BackendArg]:
     """Convert `val` to a list of tensor chunks.
 
@@ -77,6 +307,21 @@ def _as_tensor_seq(val: BackendArg) -> list[BackendArg]:
         list[BackendArg]: List of tensor chunks.
     """
     return list(coerce_operand_list(val))
+
+
+async def _invoke_send_fn(raw_fn: BackendArg, data: bytes) -> None:
+    """Invoke a sync or async send callable `raw_fn` with `data`.
+
+    Args:
+        raw_fn (BackendArg): Channel send or sendMessage callable.
+        data (bytes): Byte payload to transmit.
+    """
+    if asyncio.iscoroutinefunction(raw_fn):
+        await require_callable(raw_fn)(data)
+        return
+    res = require_callable(raw_fn)(data)
+    if inspect.isawaitable(res):
+        await res
 
 
 class WebRTCDataChannelStream:
@@ -139,20 +384,16 @@ class WebRTCDataChannelStream:
         Args:
             event_or_data (BackendArg): RTCDataChannel message event or raw byte payload.
         """
-        has_data, extracted = read_static_attr(event_or_data, "data")
-        payload: BackendArg = extracted if has_data else event_or_data
-        has_tb, tb_fn = read_static_attr(payload, "tobytes")
+        cand_ev: BackendArg | _DataEventProto = event_or_data
+        payload: BackendArg = cand_ev.data if isinstance(cand_ev, _DataEventProto) else event_or_data
+        cand_tb: BackendArg | _ToBytesBufferProto = payload
         if isinstance(payload, bytes):
             self._recv_queue.put_nowait(payload)
         elif isinstance(payload, str):
             self._recv_queue.put_nowait(payload.encode("utf-8"))
-        elif has_tb and tb_fn is not None:
-            from ml_switcheroo_compiler.backends.eager_registry import coerce_bytes
-
-            self._recv_queue.put_nowait(coerce_bytes(tb_fn()))
+        elif isinstance(cand_tb, _ToBytesBufferProto):
+            self._recv_queue.put_nowait(coerce_bytes(cand_tb.tobytes()))
         else:
-            from ml_switcheroo_compiler.backends.eager_registry import coerce_bytes
-
             self._recv_queue.put_nowait(coerce_bytes(payload))
 
     def _on_buffered_amount_low(self, event: BackendArg | None = None) -> None:
@@ -161,6 +402,7 @@ class WebRTCDataChannelStream:
         Args:
             event (BackendArg | None): Low watermark drain event.
         """
+        del event
         self._drain_event.set()
 
     def get_buffered_amount(self) -> int:
@@ -169,9 +411,13 @@ class WebRTCDataChannelStream:
         Returns:
             int: Number of queued bytes.
         """
-        has_js, js_amt = read_static_attr(self.channel, "bufferedAmount")
-        has_py, py_amt = read_static_attr(self.channel, "buffered_amount")
-        amt = js_amt if has_js else (py_amt if has_py else 0)
+        ch_js: BackendArg | _BufferedAmountJsProto = self.channel
+        ch_py: BackendArg | _BufferedAmountPyProto = self.channel
+        amt: BackendArg = (
+            ch_js.bufferedAmount
+            if isinstance(ch_js, _BufferedAmountJsProto)
+            else (ch_py.buffered_amount if isinstance(ch_py, _BufferedAmountPyProto) else 0)
+        )
         if callable(amt):
             return int(coerce_int(amt()))
         return int(coerce_int(amt))
@@ -180,13 +426,13 @@ class WebRTCDataChannelStream:
         """Pause execution when bufferedAmount exceeds high watermark until drained."""
         if self.get_buffered_amount() > self.high_watermark:
             self._drain_event.clear()
-            has_drain, drain_fn = read_static_attr(self.channel, "wait_drain")
-            if has_drain and callable(drain_fn):
-                drain_call = drain_fn
+            ch_drain: BackendArg | _WaitDrainChannelProto = self.channel
+            if isinstance(ch_drain, _WaitDrainChannelProto) and callable(ch_drain.wait_drain):
+                drain_fn = ch_drain.wait_drain
                 if asyncio.iscoroutinefunction(drain_fn):
-                    await drain_call()
+                    await drain_fn()
                 else:
-                    drain_call()
+                    drain_fn()
                 self._drain_event.set()
                 return
 
@@ -203,24 +449,12 @@ class WebRTCDataChannelStream:
         Args:
             data (bytes): Byte payload to transmit.
         """
-        has_send, raw_send = read_static_attr(self.channel, "send")
-        has_send_msg, raw_send_msg = read_static_attr(self.channel, "sendMessage")
-        if has_send:
-            send_fn = raw_send
-            if asyncio.iscoroutinefunction(raw_send):
-                await require_callable(send_fn)(data)
-            else:
-                res = require_callable(send_fn)(data)
-                if inspect.isawaitable(res):
-                    await res
-        elif has_send_msg:
-            send_fn = raw_send_msg
-            if asyncio.iscoroutinefunction(raw_send_msg):
-                await require_callable(send_fn)(data)
-            else:
-                res = require_callable(send_fn)(data)
-                if inspect.isawaitable(res):
-                    await res
+        ch_send: BackendArg | _SendChannelProto = self.channel
+        ch_msg: BackendArg | _SendMessageChannelProto = self.channel
+        if isinstance(ch_send, _SendChannelProto):
+            await _invoke_send_fn(ch_send.send, data)
+        elif isinstance(ch_msg, _SendMessageChannelProto):
+            await _invoke_send_fn(ch_msg.sendMessage, data)
 
     async def recv_bytes(self) -> bytes:
         """Receive the next chunk from the incoming queue or channel.
@@ -230,23 +464,56 @@ class WebRTCDataChannelStream:
         """
         if not self._recv_queue.empty():
             return await self._recv_queue.get()
-        has_recv, recv_fn = read_static_attr(self.channel, "recv")
-        if has_recv and callable(recv_fn):
-            recv_call = recv_fn
-            if asyncio.iscoroutinefunction(recv_fn):
-                res = await recv_call()
-            else:
-                res = recv_call()
-                if inspect.isawaitable(res):
-                    res = await res
-            from ml_switcheroo_compiler.backends.eager_registry import coerce_bytes
-
-            return coerce_bytes(res)
+        ch_recv: BackendArg | _RecvChannelProto = self.channel
+        if isinstance(ch_recv, _RecvChannelProto) and callable(ch_recv.recv):
+            raw_res: BackendArg | typing.Awaitable[BackendArg] = ch_recv.recv()
+            if isinstance(raw_res, typing.Awaitable):
+                awaited_res: BackendArg = await raw_res
+                return coerce_bytes(awaited_res)
+            return coerce_bytes(raw_res)
         return await self._recv_queue.get()
 
 
+def _extract_stream_tensor(data: BackendArg) -> _StreamTensorProto:
+    """Verify `data` conforms to `_StreamTensorProto` for binary WebRTC transmission.
+
+    Args:
+        data (BackendArg): Candidate tensor buffer.
+
+    Returns:
+        _StreamTensorProto: Narrowed streamable tensor.
+
+    Raises:
+        TypeError: If `data` lacks `.dtype`, `.shape`, or `.tobytes()`.
+    """
+    cand: BackendArg | _StreamTensorProto = data
+    if not isinstance(cand, _StreamTensorProto):
+        raise TypeError("WebRTC stream payload must expose .dtype, .shape, and .tobytes().")
+    return cand
+
+
+def _narrow_reshapable(buf: BackendArg) -> _ReshapableBufferProto:
+    """Narrow reconstructed backend buffer `buf` to `_ReshapableBufferProto`.
+
+    Args:
+        buf (BackendArg): Backend buffer returned by `frombuffer` / `reshape`.
+
+    Returns:
+        _ReshapableBufferProto: Narrowed buffer supporting `reshape`, `astype`, and `copy`.
+
+    Raises:
+        TypeError: If `buf` lacks required buffer operations.
+    """
+    cand: BackendArg | _ReshapableBufferProto = buf
+    if not isinstance(cand, _ReshapableBufferProto):
+        raise TypeError("Reconstructed WebRTC buffer must expose .dtype, .reshape(), .astype(), and .copy().")
+    return cand
+
+
 async def _send_data(
-    conn: BackendArg | WebRTCDataChannelStream, data: BackendArg, chunk_size: int = DEFAULT_CHUNK_SIZE
+    conn: BackendArg | WebRTCDataChannelStream,
+    data: BackendArg,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
 ) -> None:
     """Send tensor over WebRTC DataChannel using chunked binary streaming protocol.
 
@@ -255,27 +522,23 @@ async def _send_data(
         data (BackendArg): Tensor to serialize and stream.
         chunk_size (int): Size of individual binary chunks in bytes.
     """
-    from ml_switcheroo_compiler.backends.eager_registry import coerce_bytes, coerce_shape
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
     stream = conn if isinstance(conn, WebRTCDataChannelStream) else WebRTCDataChannelStream(conn, chunk_size=chunk_size)
-    arr_adp = adapt_backend_module(data)
-    dtype_obj = arr_adp.require_symbol("dtype")
-    has_bo, bo_val = read_static_attr(dtype_obj, "byteorder")
-    arr_byteorder = str(bo_val) if has_bo else "="
+    arr = _extract_stream_tensor(data)
+    dtype_obj: BackendArg | _ByteOrderDTypeProto | _DTypeStrProto = arr.dtype
+    arr_byteorder = str(dtype_obj.byteorder) if isinstance(dtype_obj, _ByteOrderDTypeProto) else "="
 
     native_order = "<" if sys.byteorder == "little" else ">"
     byteorder = native_order if arr_byteorder in ("=", "|") else arr_byteorder
 
-    raw_bytes = coerce_bytes(arr_adp.require_op("tobytes")())
+    raw_bytes = coerce_bytes(arr.tobytes())
     total_bytes = len(raw_bytes)
     num_chunks = max(1, (total_bytes + chunk_size - 1) // chunk_size)
 
-    has_dt_str, dt_str_val = read_static_attr(dtype_obj, "str")
+    dtype_str = str(dtype_obj.str) if isinstance(dtype_obj, _DTypeStrProto) else str(dtype_obj)
     meta = {
         "protocol": "webrtc_stream_v1",
-        "shape": list(coerce_shape(arr_adp.require_symbol("shape"))),
-        "dtype": str(dt_str_val if has_dt_str else dtype_obj),
+        "shape": list(coerce_shape(arr.shape)),
+        "dtype": dtype_str,
         "byteorder": byteorder,
         "total_bytes": total_bytes,
         "num_chunks": num_chunks,
@@ -304,7 +567,7 @@ async def _recv_data(conn: BackendArg | WebRTCDataChannelStream) -> BackendArg:
         conn (BackendArg | WebRTCDataChannelStream): WebRTC DataChannel, stream adapter, or async connection.
 
     Returns:
-        BackendArg: Reconstructed numpy ndarray.
+        BackendArg: Reconstructed backend array.
 
     Raises:
         ValueError: If received metadata header is corrupt or payload size mismatches.
@@ -326,7 +589,7 @@ async def _recv_data(conn: BackendArg | WebRTCDataChannelStream) -> BackendArg:
     for _ in range(num_chunks):
         chunk_raw = await stream.recv_bytes()
         if chunk_raw.startswith(b"CHUNK:") and len(chunk_raw) >= 18:
-            _, chunk_idx, expected_num, chunk_crc = struct.unpack("!6sIII", chunk_raw[:18])
+            _, chunk_idx, _expected_num, chunk_crc = struct.unpack("!6sIII", chunk_raw[:18])
             chunk_data = chunk_raw[18:]
             actual_crc = zlib.crc32(chunk_data)
             if actual_crc != chunk_crc:
@@ -342,13 +605,13 @@ async def _recv_data(conn: BackendArg | WebRTCDataChannelStream) -> BackendArg:
     if len(payload) != total_bytes:
         raise ValueError(f"Payload length mismatch: expected {total_bytes}, got {len(payload)}")
 
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
-    raw_buf = get_active_backend().execute_op("frombuffer", payload, dtype=dtype_str)
-    arr = adapt_backend_module(raw_buf).require_op("reshape")(shape)
+    raw_buf = _narrow_reshapable(get_active_backend().execute_op("frombuffer", payload, dtype=dtype_str))
+    arr = _narrow_reshapable(raw_buf.reshape(shape))
 
     native_order = "<" if sys.byteorder == "little" else ">"
     if expected_byteorder in ("<", ">") and expected_byteorder != native_order:
-        arr = arr.astype(arr.dtype.newbyteorder("="))
+        dt_cand: BackendArg | _NewByteOrderDTypeProto = arr.dtype
+        if isinstance(dt_cand, _NewByteOrderDTypeProto):
+            arr = _narrow_reshapable(arr.astype(dt_cand.newbyteorder("=")))
 
-    return adapt_backend_module(arr).require_op("copy")()
+    return arr.copy()

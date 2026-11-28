@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
 from ml_switcheroo_compiler.backends.registry import coerce_operand_list
 from ml_switcheroo_compiler.core.tensor import Tensor, ensure_tensor
 from ml_switcheroo_compiler.ops.binary import add, multiply

@@ -6,7 +6,8 @@ import typing
 from collections.abc import Callable
 
 import ml_switcheroo_compiler.backends.registry as _backend_registry
-from ml_switcheroo_compiler.backends.registry import adapt_backend_module
+from ml_switcheroo_compiler.backends.registry import EagerBackendAdapter
+from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import (
@@ -14,7 +15,6 @@ from ml_switcheroo_compiler.core.shape import (
     OpValue,
     extract_dtype,
     extract_shape,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.ops.eager_evaluator import EagerEvaluator
 from ml_switcheroo_compiler.tracing.builder import TracingNodeBuilder
@@ -141,6 +141,69 @@ def dispatch_backend_eager_op(
     )
 
 
+@typing.runtime_checkable
+class _HasEagerAdapterProto(typing.Protocol):
+    """Protocol for backend generator classes exposing `get_eager_adapter()`."""
+
+    def get_eager_adapter(self) -> EagerBackendAdapter:
+        """Return bound eager adapter.
+
+        Returns:
+            EagerBackendAdapter: Bound eager adapter.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _HasModuleAttrProto(typing.Protocol):
+    """Protocol for backend generator classes exposing a `.module` attribute."""
+
+    @property
+    def module(self) -> OpValue:
+        """Return underlying backend runtime module.
+
+        Returns:
+            OpValue: Runtime module.
+        """
+        ...
+
+
+def _try_dispatch_eager_submodule(
+    backend: OpValue,
+    module_name: str,
+    func_name: str,
+    args: tuple[OpValue, ...],
+    kwargs: dict[str, IRAttrValue],
+) -> tuple[bool, OpValue]:
+    """Attempt eager dispatch of `module_name.func_name` via `EagerBackendAdapter`.
+
+    Args:
+        backend (OpValue): Active backend class, module, or test double.
+        module_name (str): Target submodule name (e.g. `'linalg'`).
+        func_name (str): Target operation name inside `module_name`.
+        args (tuple[OpValue, ...]): Positional operands.
+        kwargs (dict[str, IRAttrValue]): Keyword attributes.
+
+    Returns:
+        tuple[bool, OpValue]: `(True, result)` when dispatched, else `(False, None)`.
+    """
+    cand_adp: OpValue | _HasEagerAdapterProto = backend
+    if isinstance(cand_adp, _HasEagerAdapterProto) and not is_mock_with_attrs(backend, module_name):
+        adapter = cand_adp.get_eager_adapter()
+        found, fn_sym = adapter.resolve_symbol(f"{module_name}.{func_name}")
+        if found and fn_sym is not None and callable(fn_sym):
+            return True, fn_sym(*args, **kwargs)
+    cand_mod: OpValue | _HasModuleAttrProto = backend
+    target_mod: OpValue = (
+        cand_mod.module if isinstance(cand_mod, _HasModuleAttrProto) and cand_mod.module is not None else backend
+    )
+    mod_adapter = _backend_registry.adapt_backend_module(target_mod, backend_name="submodule_dispatch")
+    found_sub, sub_fn = mod_adapter.resolve_symbol(f"{module_name}.{func_name}")
+    if found_sub and sub_fn is not None and callable(sub_fn):
+        return True, sub_fn(*args, **kwargs)
+    return False, None
+
+
 def dispatch_submodule_op(
     module_name: str,
     func_name: str,
@@ -165,23 +228,19 @@ def dispatch_submodule_op(
     """
     if is_eager_execution_active():
         provider = backend_getter if backend_getter is not None else _backend_registry.get_active_backend
-        backend = provider()
-        has_raw_mod, raw_mod = adapt_backend_module(backend).resolve_symbol("module")
-        target_mod = raw_mod if has_raw_mod and raw_mod is not None else backend
-        has_mod, submodule = adapt_backend_module(target_mod).resolve_symbol(module_name)
-        if has_mod and submodule is not None:
-            fn = adapt_backend_module(submodule).get_op(func_name)
-            if fn is not None:
-                return fn(*args, **kwargs)
+        dispatched, eager_res = _try_dispatch_eager_submodule(provider(), module_name, func_name, args, kwargs)
+        if dispatched:
+            return eager_res
         raise ValueError(f"{func_name} is not supported in the active backend.")
 
     from ml_switcheroo_compiler.ops.registry import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     try:
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
         op_cls = get_op(func_name)
-        infer_fn: OpValue = op_cls().infer_shape
-        assert is_variadic_callable(infer_fn)
+        infer_fn = require_variadic_callable(op_cls().infer_shape, "ops.dispatcher", "infer_shape")
         out_shape = infer_fn(*args, **kwargs)
     except (
         AttributeError,

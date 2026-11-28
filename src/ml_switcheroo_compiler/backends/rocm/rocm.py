@@ -11,7 +11,6 @@ from ml_switcheroo_ir import IRGraph, IRNode
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
-    EagerTensorProtocol,
     coerce_int_list,
     coerce_str,
 )
@@ -82,7 +81,7 @@ class RocmCodeGenerator(BaseGenerator):
 
     def _ensure_template(
         self,
-        node: EagerTensorProtocol | IRNode,
+        node: IRNode,
         node_idx: int,
     ) -> (
         HardwareTemplateConfig | dict[str, str | int | float | list[int] | None] | list[str] | str | int | float | None
@@ -90,7 +89,7 @@ class RocmCodeGenerator(BaseGenerator):
         """Ensure an op template exists in self.config.templates, synthesizing elementwise kernels if needed.
 
         Args:
-            node (EagerTensorProtocol | IRNode): Target IR node.
+            node (IRNode): Target IR node.
             node_idx (int): Current node index.
 
         Returns:
@@ -125,7 +124,7 @@ class RocmCodeGenerator(BaseGenerator):
 
     def _free_dead_buffers(
         self,
-        node: EagerTensorProtocol | IRNode,
+        node: IRNode,
         node_buffers: dict[str, str],
         last_consumer: dict[str, str],
         outputs_set: set[str],
@@ -135,7 +134,7 @@ class RocmCodeGenerator(BaseGenerator):
         """Emit hipFree calls for dead input buffers whose lifetime has ended.
 
         Args:
-            node (EagerTensorProtocol | IRNode): The active IRNode.
+            node (IRNode): The active IRNode.
             node_buffers (dict[str, str]): Variable map for allocated device buffers.
             last_consumer (dict[str, str]): Liveness map for last consumers.
             outputs_set (set[str]): Graph output node names.
@@ -150,7 +149,7 @@ class RocmCodeGenerator(BaseGenerator):
 
     def _allocate_node_outputs(
         self,
-        node: EagerTensorProtocol | IRNode,
+        node: IRNode,
         node_idx: int,
         node_buffers: dict[str, str],
         bytes_alloc: int,
@@ -159,7 +158,7 @@ class RocmCodeGenerator(BaseGenerator):
         """Allocate device buffers for single or multiple node outputs.
 
         Args:
-            node (EagerTensorProtocol | IRNode): Target IR node.
+            node (IRNode): Target IR node.
             node_idx (int): Current node index.
             node_buffers (dict[str, str]): Variable map for allocated device buffers.
             bytes_alloc (int): Total allocated bytes per output buffer.
@@ -370,9 +369,10 @@ class RocmCodeGenerator(BaseGenerator):
                     runner_inst = ROCmRunner()
                     input_buffers = _prepare_rocm_input_buffers(graph, args)
                     out_dict = adapt_backend_module(runner_inst).require_symbol("execute_graph")(graph, input_buffers)
+                    out_get = adapt_backend_module(out_dict).require_op("get")
                     if len(graph.outputs) == 1:
-                        return out_dict.get(graph.outputs[0])
-                    return tuple(out_dict.get(out_name) for out_name in graph.outputs)
+                        return out_get(graph.outputs[0])
+                    return tuple(out_get(out_name) for out_name in graph.outputs)
                 except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
                     logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 

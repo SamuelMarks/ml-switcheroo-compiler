@@ -53,7 +53,106 @@ class _ExecuteOpBackendProtocol(typing.Protocol):
         ...
 
 
-InterpreterBackend = typing.Union[type[BaseGenerator], types.ModuleType, BackendOperand]  # noqa: UP007
+@typing.runtime_checkable
+class _AsArrayBackendProtocol(typing.Protocol):
+    """Protocol for backends exposing `asarray`."""
+
+    def asarray(self, data: InterpreterValue) -> OpValue:
+        """Convert `data` into a backend array.
+
+        Args:
+            data (InterpreterValue): Input scalar, sequence, or array.
+
+        Returns:
+            OpValue: Backend array.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _ArrayBackendProtocol(typing.Protocol):
+    """Protocol for backends exposing `array`."""
+
+    def array(self, data: InterpreterValue | AttributeValue) -> OpValue:
+        """Allocate a backend array from `data`.
+
+        Args:
+            data (InterpreterValue | AttributeValue): Constant scalar or sequence value.
+
+        Returns:
+            OpValue: Materialized backend array.
+        """
+        ...
+
+
+def _invoke_backend_execute_op(
+    backend: InterpreterBackend,
+    op_name: str,
+    *args: InterpreterValue,
+    **kwargs: AttributeValue,
+) -> OpValue:
+    """Invoke `backend.execute_op(op_name, ...)` via `_ExecuteOpBackendProtocol`.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend.
+        op_name (str): Canonical operation name.
+        *args (InterpreterValue): Positional operands.
+        **kwargs (AttributeValue): Keyword attributes.
+
+    Returns:
+        OpValue: Evaluated backend output.
+
+    Raises:
+        AttributeError: If `backend` does not expose `execute_op`.
+    """
+    cand: InterpreterBackend | _ExecuteOpBackendProtocol = backend
+    if isinstance(cand, _ExecuteOpBackendProtocol):
+        return cand.execute_op(op_name, *args, **kwargs)
+    raise AttributeError(f"Backend {backend!r} has no operation 'execute_op'")
+
+
+def _invoke_backend_asarray(backend: InterpreterBackend, val: InterpreterValue) -> OpValue:
+    """Invoke `backend.asarray(val)` or fall back to `backend.array(val)`.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend.
+        val (InterpreterValue): Input value to convert.
+
+    Returns:
+        OpValue: Converted backend array.
+
+    Raises:
+        AttributeError: If `backend` exposes neither `asarray` nor `array`.
+    """
+    cand_as: InterpreterBackend | _AsArrayBackendProtocol = backend
+    if isinstance(cand_as, _AsArrayBackendProtocol):
+        return cand_as.asarray(val)
+    cand_arr: InterpreterBackend | _ArrayBackendProtocol = backend
+    if isinstance(cand_arr, _ArrayBackendProtocol):
+        return cand_arr.array(val)
+    raise AttributeError(f"Backend {backend!r} has no operation 'asarray'")
+
+
+def _invoke_backend_array(backend: InterpreterBackend, val: AttributeValue) -> OpValue:
+    """Invoke `backend.array(val)` via `_ArrayBackendProtocol`.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend.
+        val (AttributeValue): Constant value to materialize.
+
+    Returns:
+        OpValue: Materialized backend array.
+
+    Raises:
+        AttributeError: If `backend` does not expose `array`.
+    """
+    cand: InterpreterBackend | _ArrayBackendProtocol = backend
+    if isinstance(cand, _ArrayBackendProtocol):
+        return cand.array(val)
+    raise AttributeError(f"Backend {backend!r} has no operation 'array'")
+
+
+InterpreterBackend = typing.Union["type[BaseGenerator]", types.ModuleType, BackendOperand]
 
 
 @typing.runtime_checkable
@@ -94,8 +193,8 @@ class _NamedSubgraphProtocol(typing.Protocol):
     id: str
 
 
-SubgraphCandidate = typing.Union[  # noqa: UP007
-    OpValue,
+SubgraphCandidate = typing.Union[
+    "OpValue",
     InterpreterValue,
     _NamedSubgraphProtocol,
     _SubgraphInputsProtocol,
@@ -213,7 +312,24 @@ def _extract_subgraph_nodes(subgraph: SubgraphCandidate) -> list[LogicalNode]:
     Returns:
         list[LogicalNode]: Extracted nodes list.
     """
-    assert _has_subgraph_nodes(subgraph)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not _has_subgraph_nodes(subgraph):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="interpreter.op_handlers",
+                    invariant="subgraph_nodes_required",
+                    context=describe_type_name(subgraph),
+                )
+            )
+        )
     raw_nodes = list(subgraph.nodes.values()) if isinstance(subgraph.nodes, Mapping) else list(subgraph.nodes)
     return [_coerce_logical_node(n) for n in raw_nodes]
 
@@ -248,9 +364,7 @@ def _handle_slice(
         in_vals (Sequence[InterpreterValue]): Input tensor values to be sliced.
         kwargs (Mapping[str, AttributeValue]): Slice keyword arguments (`slices`, `dim`, `start`, `end`, `step`).
     """
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
-    arr: OpValue = adapt_backend_module(backend).require_op("asarray")(in_vals[0])
+    arr: OpValue = _invoke_backend_asarray(backend, in_vals[0])
     if "slices" in kwargs:
         parsed_key = _parse_slice_string(str(kwargs["slices"]))
         env.set(node.id, _eval_getitem(arr, parsed_key))
@@ -288,11 +402,9 @@ def _handle_getitem(
         in_vals (Sequence[InterpreterValue]): Input tensor sequence.
         kwargs (Mapping[str, AttributeValue]): Keyword arguments containing the `key` expression.
     """
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
     key = kwargs.get("key")
     parsed_key = _parse_slice_string(str(key))
-    arr: OpValue = adapt_backend_module(backend).require_op("asarray")(in_vals[0])
+    arr: OpValue = _invoke_backend_asarray(backend, in_vals[0])
     env.set(node.id, _eval_getitem(arr, parsed_key))
 
 
@@ -312,11 +424,9 @@ def _handle_index_put(
         in_vals (Sequence[InterpreterValue]): Base tensor and update value sequence.
         kwargs (Mapping[str, AttributeValue]): Keyword arguments containing target `key` or `index`.
     """
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
     key = kwargs.get("key", kwargs.get("index", 0))
     parsed_key = _parse_slice_string(str(key))
-    arr = as_eval_value(adapt_backend_module(backend).require_op("execute_op")("Clone", in_vals[0]))
+    arr = as_eval_value(_invoke_backend_execute_op(backend, "Clone", in_vals[0]))
     val = in_vals[1]
     _eval_setitem(arr, parsed_key, val)
     env.set(node.id, arr)
@@ -381,11 +491,9 @@ def _handle_meshgrid(
         in_vals (Sequence[InterpreterValue]): Input 1D coordinate arrays.
         kwargs (dict[str, AttributeValue]): Keyword arguments including `output_index`.
     """
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
     raw_idx = kwargs.pop("output_index", 0)
     idx = int(raw_idx) if isinstance(raw_idx, (int, float, str)) else 0
-    result = adapt_backend_module(backend).require_op("execute_op")("Meshgrid", *in_vals, **kwargs)
+    result = _invoke_backend_execute_op(backend, "Meshgrid", *in_vals, **kwargs)
     env.set(node.id, as_eval_value(coerce_operand_list(result)[idx]))
 
 

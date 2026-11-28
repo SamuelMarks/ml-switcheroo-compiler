@@ -291,12 +291,29 @@ def _try_create_array(
     Returns:
         OpValue: Computed `OpValue` output.
     """
-    assert _is_array_backend(backend)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not _is_array_backend(backend):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="ops.creation",
+                    invariant="array_backend_required",
+                    context=describe_type_name(backend),
+                )
+            )
+        )
     if dtype_val is None:
         try:
             return backend.array(obj)
         except ValueError:
-            return backend.array(obj, dtype="Any")
+            return backend.array(obj, dtype="object")
     try:
         return backend.array(obj, dtype=dtype_val)
     except TypeError:
@@ -466,7 +483,24 @@ def _extract_fill_value(fill_value: float | int | bool | Tensor) -> float | int 
     val: OpValue = raw_fill.data if _is_data_holder_obj(raw_fill) else raw_fill
     if _is_item_holder_obj(val):
         val = val.item()
-    assert isinstance(val, (float, int, bool))
+    if not isinstance(val, (float, int, bool)):
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="ops.creation",
+                    invariant="numeric_or_bool_fill_value",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
@@ -674,7 +708,24 @@ def convert_to_numpy(x: Tensor) -> OpValue:
     raw_x: OpValue = x
     if _is_numpy_method_obj(raw_x):
         return raw_x.numpy()
-    assert _is_asarray_backend(backend)
+    if not _is_asarray_backend(backend):
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="ops.creation",
+                    invariant="asarray_backend_required",
+                    context=describe_type_name(backend),
+                )
+            )
+        )
     return backend.asarray(extract_data(x))
 
 

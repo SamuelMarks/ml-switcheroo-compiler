@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading  # noqa: F401
 import types
 
 import pydantic
@@ -49,10 +48,8 @@ def _np_fft3d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-3, -2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .fftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.fftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -76,10 +73,8 @@ def _np_ifft3d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-3, -2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .ifftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.ifftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -103,10 +98,8 @@ def _np_rfft2d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .rfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.rfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -130,10 +123,8 @@ def _np_rfft3d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-3, -2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .rfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.rfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -157,10 +148,8 @@ def _np_irfft2d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .irfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.irfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -184,10 +173,8 @@ def _np_irfft3d(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=(-3, -2, -1))
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .irfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.irfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -211,10 +198,8 @@ def _np_fftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=None)
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .fftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.fftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -238,10 +223,8 @@ def _np_ifftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=None)
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .ifftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.ifftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -265,10 +248,8 @@ def _np_rfftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=None)
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .rfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.rfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -292,10 +273,8 @@ def _np_irfftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     config = config or FFTConfig(axes=None)
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("fft")
-        .irfftn(a, s=config.s, axes=config.axes, norm=config.norm)
+    return adapt_backend_module(backend_module).require_op("fft.irfftn")(
+        a, s=config.s, axes=config.axes, norm=config.norm
     )
 
 
@@ -376,14 +355,10 @@ def _np_stft(
     shape: tuple[int, ...] = x_arr.shape[:-1] + ((x_arr.shape[-1] - noverlap) // step, nfft)
     raw_strides: tuple[int, ...] = tuple(int(s) for s in x_arr.strides)
     strides: tuple[int, ...] = raw_strides[:-1] + (step * raw_strides[-1], raw_strides[-1])
-    frames: EagerTensorProtocol = (
-        adapt_backend_module(backend_module)
-        .require_symbol("lib")
-        .stride_tricks.as_strided(x_arr, shape=shape, strides=strides)
+    frames: EagerTensorProtocol = adapt_backend_module(backend_module).require_op("lib.stride_tricks.as_strided")(
+        x_arr, shape=shape, strides=strides
     )
-    stft_res: EagerTensorProtocol = (
-        adapt_backend_module(backend_module).require_symbol("fft").rfft(frames, n=nfft, axis=-1)
-    )
+    stft_res: EagerTensorProtocol = adapt_backend_module(backend_module).require_op("fft.rfft")(frames, n=nfft, axis=-1)
     return adapt_backend_module(backend_module).require_symbol("swapaxes")(stft_res, -1, -2)
 
 
@@ -421,8 +396,8 @@ def _np_istft(
     T = x_arr.shape[-1]
     L = (T - 1) * step + nfft
     x_frames: EagerTensorProtocol = adapt_backend_module(backend_module).require_symbol("swapaxes")(x_arr, -1, -2)
-    frames: EagerTensorProtocol = (
-        adapt_backend_module(backend_module).require_symbol("fft").irfft(x_frames, n=nfft, axis=-1)
+    frames: EagerTensorProtocol = adapt_backend_module(backend_module).require_op("fft.irfft")(
+        x_frames, n=nfft, axis=-1
     )
     out_shape: tuple[int, ...] = x_arr.shape[:-2] + (L,)
     out: EagerTensorProtocol = adapt_backend_module(backend_module).require_symbol("zeros")(

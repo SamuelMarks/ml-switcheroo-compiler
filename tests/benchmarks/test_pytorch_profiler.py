@@ -61,13 +61,13 @@ def _test_pytorch_profiler_exhaustive_part_1(_state: _TestPytorchProfilerExhaust
     # 2. cuda device fallback when unavailable
     with patch("torch.cuda.is_available", return_value=False):
         dev = profiler._resolve_device("cuda")
-        assert dev.type == "cpu"
+        assert str(dev) == "cpu"
 
     # 3. mps device fallback when unavailable
     with patch.object(torch.backends, "mps", create=True) as mock_mps:
         mock_mps.is_available.return_value = False
         dev = profiler._resolve_device("mps")
-        assert dev.type == "cpu"
+        assert str(dev) == "cpu"
 
     # 4. Existing torch.Tensor input branch
     t_in = torch.tensor([1.0, 2.0], dtype=torch.float32)

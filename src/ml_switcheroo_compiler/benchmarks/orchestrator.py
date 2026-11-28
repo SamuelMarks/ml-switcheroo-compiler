@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing
 import pathlib
+import types
 import typing
 from collections.abc import Mapping, Sequence
 
@@ -41,11 +42,11 @@ def _to_metric_float(val: float | list[float] | int | str | None) -> float:
 class _ProfilerFactoryProtocol(typing.Protocol):
     """Protocol for zero-argument profiler class constructors."""
 
-    def __call__(self) -> _ProfilerProtocol:
+    def __call__(self) -> _ProfilerProtocol | OpValue:
         """Instantiate profiler.
 
         Returns:
-            _ProfilerProtocol: Profiler instance.
+            _ProfilerProtocol | OpValue: Profiler instance.
         """
         ...
 
@@ -95,6 +96,177 @@ class _ExecuteOpBackendProtocol(typing.Protocol):
         ...
 
 
+@typing.runtime_checkable
+class _HasNumpyProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `NumpyProfiler`."""
+
+    NumpyProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasPyTorchProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `PyTorchProfiler`."""
+
+    PyTorchProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasJAXProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `JAXProfiler`."""
+
+    JAXProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasMLXProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `MLXProfiler`."""
+
+    MLXProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasCupyProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `CupyProfiler`."""
+
+    CupyProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasTensorFlowProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `TensorFlowProfiler`."""
+
+    TensorFlowProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasKerasProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `KerasProfiler`."""
+
+    KerasProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasDaskProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `DaskProfiler`."""
+
+    DaskProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasCppProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `CppProfiler`."""
+
+    CppProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasNumbaProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `NumbaProfiler`."""
+
+    NumbaProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasSparseProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `SparseProfiler`."""
+
+    SparseProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasEdgeProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `EdgeProfiler`."""
+
+    EdgeProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _HasDpnpProfilerProto(typing.Protocol):
+    """Protocol for modules exposing `DpnpProfiler`."""
+
+    DpnpProfiler: _ProfilerFactoryProtocol
+
+
+@typing.runtime_checkable
+class _SingleProfilerProto(typing.Protocol):
+    """Protocol for profiler modules exposing `create_profiler`."""
+
+    create_profiler: _ProfilerFactoryProtocol
+
+
+def _resolve_dense_profiler_factory(mod: types.ModuleType | OpValue, cls_name: str) -> _ProfilerFactoryProtocol | None:
+    """Resolve dense framework profiler class `cls_name` on `mod` via narrow structural protocols.
+
+    Args:
+        mod (types.ModuleType | OpValue): Imported backend profiler module.
+        cls_name (str): Declared profiler class identifier.
+
+    Returns:
+        _ProfilerFactoryProtocol | None: Zero-arg profiler constructor or `None`.
+    """
+    result: _ProfilerFactoryProtocol | None = None
+    if cls_name == "NumpyProfiler" and isinstance(mod, _HasNumpyProfilerProto):
+        result = mod.NumpyProfiler
+    elif cls_name == "PyTorchProfiler" and isinstance(mod, _HasPyTorchProfilerProto):
+        result = mod.PyTorchProfiler
+    elif cls_name == "JAXProfiler" and isinstance(mod, _HasJAXProfilerProto):
+        result = mod.JAXProfiler
+    elif cls_name == "MLXProfiler" and isinstance(mod, _HasMLXProfilerProto):
+        result = mod.MLXProfiler
+    elif cls_name == "CupyProfiler" and isinstance(mod, _HasCupyProfilerProto):
+        result = mod.CupyProfiler
+    elif cls_name == "TensorFlowProfiler" and isinstance(mod, _HasTensorFlowProfilerProto):
+        result = mod.TensorFlowProfiler
+    elif cls_name == "KerasProfiler" and isinstance(mod, _HasKerasProfilerProto):
+        result = mod.KerasProfiler
+    return result
+
+
+def _resolve_domain_profiler_factory(mod: types.ModuleType | OpValue, cls_name: str) -> _ProfilerFactoryProtocol | None:
+    """Resolve domain/native/edge profiler class `cls_name` on `mod` via narrow structural protocols.
+
+    Args:
+        mod (types.ModuleType | OpValue): Imported backend profiler module.
+        cls_name (str): Declared profiler class identifier.
+
+    Returns:
+        _ProfilerFactoryProtocol | None: Zero-arg profiler constructor or `None`.
+    """
+    result: _ProfilerFactoryProtocol | None = None
+    if cls_name == "DaskProfiler" and isinstance(mod, _HasDaskProfilerProto):
+        result = mod.DaskProfiler
+    elif cls_name == "CppProfiler" and isinstance(mod, _HasCppProfilerProto):
+        result = mod.CppProfiler
+    elif cls_name == "NumbaProfiler" and isinstance(mod, _HasNumbaProfilerProto):
+        result = mod.NumbaProfiler
+    elif cls_name == "SparseProfiler" and isinstance(mod, _HasSparseProfilerProto):
+        result = mod.SparseProfiler
+    elif cls_name == "EdgeProfiler" and isinstance(mod, _HasEdgeProfilerProto):
+        result = mod.EdgeProfiler
+    elif cls_name == "DpnpProfiler" and isinstance(mod, _HasDpnpProfilerProto):
+        result = mod.DpnpProfiler
+    return result
+
+
+def _resolve_profiler_factory(mod: types.ModuleType | OpValue, cls_name: str) -> _ProfilerFactoryProtocol | None:
+    """Resolve profiler class `cls_name` on module `mod` via narrow structural protocols.
+
+    Args:
+        mod (types.ModuleType | OpValue): Imported backend profiler module.
+        cls_name (str): Declared profiler class identifier.
+
+    Returns:
+        _ProfilerFactoryProtocol | None: Zero-arg profiler constructor or `None`.
+    """
+    dense = _resolve_dense_profiler_factory(mod, cls_name)
+    if dense is not None and callable(dense):
+        return dense
+    domain = _resolve_domain_profiler_factory(mod, cls_name)
+    if domain is not None and callable(domain):
+        return domain
+    return None
+
+
 def _instantiate_profiler(mod_name: str, cls_name: str) -> _ProfilerProtocol:
     """Import ``mod_name`` and instantiate profiler class ``cls_name``.
 
@@ -104,13 +276,35 @@ def _instantiate_profiler(mod_name: str, cls_name: str) -> _ProfilerProtocol:
 
     Returns:
         _ProfilerProtocol: Instantiated profiler.
-    """
-    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 
-    mod = BackendRegistry.load_scoped_module(mod_name)
-    cls_fn = adapt_backend_module(mod).require_op(cls_name)
+    Raises:
+        AttributeError: If ``cls_name`` is absent on ``mod_name``.
+    """
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    mod: types.ModuleType | OpValue = BackendRegistry.load_scoped_module(mod_name)
+    cls_fn: _ProfilerFactoryProtocol | None = (
+        mod.create_profiler if isinstance(mod, _SingleProfilerProto) else _resolve_profiler_factory(mod, cls_name)
+    )
+    if cls_fn is None:
+        raise AttributeError(f"Module '{mod_name}' has no profiler class '{cls_name}'")
     inst: OpValue | _ProfilerProtocol = cls_fn()
-    assert isinstance(inst, _ProfilerProtocol)
+    if not isinstance(inst, _ProfilerProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="benchmarks.orchestrator",
+                    invariant="_ProfilerProtocol",
+                    context=describe_type_name(inst),
+                )
+            )
+        )
     return inst
 
 

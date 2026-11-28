@@ -14,6 +14,7 @@ from ml_switcheroo_ir import IRGraph
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.benchmarks.metrics import ProfileMetricsDict
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 
@@ -113,9 +114,9 @@ class DpnpProfiler:
         """
         dpnp_inputs: dict[str, BackendArg] = {}
         for k, val in inputs.items():
-            if type(val).__name__ == "Tensor" and adapt_backend_module(val).has_symbol("data"):
+            if describe_type_name(val) == "Tensor" and adapt_backend_module(val).has_symbol("data"):
                 dpnp_inputs[k] = adapt_backend_module(val).require_symbol("data")
-            elif type(val).__name__ == "ndarray" or adapt_backend_module(val).has_symbol("ndim"):
+            elif describe_type_name(val) == "ndarray" or adapt_backend_module(val).has_symbol("ndim"):
                 dpnp_inputs[k] = val
             elif isinstance(val, (list, tuple)):
                 from ml_switcheroo_compiler.backends.dpnp.types import asarray

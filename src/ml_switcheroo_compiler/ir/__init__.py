@@ -8,6 +8,15 @@ external ``ml_switcheroo_ir`` package and must be imported directly from there.
 
 from __future__ import annotations
 
+from ml_switcheroo_ir import (
+    LOGICAL_GRAPH_EQ,
+    LOGICAL_GRAPH_PRETTY,
+    LOGICAL_NODE_EQ,
+    LOGICAL_NODE_REWRITE,
+    fold_logical_graph,
+    rewrite_logical_graph_bottom_up,
+)
+
 from ml_switcheroo_compiler.ir.callback_registry import (
     CustomRuleHandle,
     clear_custom_rule_handles,
@@ -29,7 +38,6 @@ from ml_switcheroo_compiler.ir.core import (
     ensure_attrs,
     ensure_graph,
     ensure_graph_result,
-    fold_logical_graph_monoid,
     normalize_shape_metadata,
 )
 from ml_switcheroo_compiler.ir.law_verifiers import (
@@ -51,9 +59,11 @@ from ml_switcheroo_compiler.ir.shape_system import (
     COMPILER_POLYNOMIAL_HASH,
     COMPILER_POLYNOMIAL_RING,
     COMPILER_POLYNOMIAL_SEMIRING,
+    COMPILER_SHAPE_REGISTRY,
     COMPILER_SYM_NODE_EQ,
     COMPILER_SYM_NODE_HASH,
     COMPILER_SYM_NODE_REWRITE,
+    DIMENSION_SEMIRING,
     AlgebraicRuleModel,
     AlgebraicRuleSetModel,
     BroadcastShapeElem,
@@ -69,6 +79,7 @@ from ml_switcheroo_compiler.ir.shape_system import (
     SymVar,
     broadcast_many_shapes_result,
     broadcast_shapes_result,
+    infer_compiler_op_specs_result,
     load_algebraic_rules,
     matmul_shape_result,
     normalize_axis_result,
@@ -98,11 +109,17 @@ __all__ = [
     "COMPILER_POLYNOMIAL_HASH",
     "COMPILER_POLYNOMIAL_RING",
     "COMPILER_POLYNOMIAL_SEMIRING",
+    "COMPILER_SHAPE_REGISTRY",
     "COMPILER_SYM_NODE_EQ",
     "COMPILER_SYM_NODE_HASH",
     "COMPILER_SYM_NODE_REWRITE",
     "CustomRuleHandle",
+    "DIMENSION_SEMIRING",
     "IRAttrValue",
+    "LOGICAL_GRAPH_EQ",
+    "LOGICAL_GRAPH_PRETTY",
+    "LOGICAL_NODE_EQ",
+    "LOGICAL_NODE_REWRITE",
     "Polynomial",
     "READ_VARIABLE_OP",
     "SCATTER_UPDATE_OP",
@@ -133,13 +150,15 @@ __all__ = [
     "ensure_attrs",
     "ensure_graph",
     "ensure_graph_result",
-    "fold_logical_graph_monoid",
+    "fold_logical_graph",
+    "infer_compiler_op_specs_result",
     "load_algebraic_rules",
     "matmul_shape_result",
     "normalize_axis_result",
     "normalize_shape_metadata",
     "register_custom_rule_handle",
     "resolve_custom_rule_handle",
+    "rewrite_logical_graph_bottom_up",
     "verify_bounded_lattice_laws",
     "verify_codec_roundtrip_laws",
     "verify_eq_laws",

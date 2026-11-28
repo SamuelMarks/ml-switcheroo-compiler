@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
-from collections.abc import Callable  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -174,7 +171,7 @@ def _norm(
     if adapt_backend_module(backend_module).has_symbol("linalg") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("linalg")
     ).has_symbol("norm"):
-        _typed_ret_6: BackendArg = adapt_backend_module(mod).require_symbol("linalg").norm(*args, **kwargs)
+        _typed_ret_6: BackendArg = adapt_backend_module(mod).require_op("linalg.norm")(*args, **kwargs)
         return _typed_ret_6
     from ml_switcheroo_compiler.backends.eager_registry import coerce_numeric
 
@@ -320,7 +317,7 @@ def _segment_sum(
     )
 
     out = adapt_backend_module(mod).require_symbol("zeros")((num_segments,) + data.shape[1:], dtype=data.dtype)
-    adapt_backend_module(mod).require_symbol("add").at(out, segment_ids, data)
+    adapt_backend_module(mod).require_op("add.at")(out, segment_ids, data)
     return adapt_backend_module(mod).require_symbol("asarray")(out)
 
 
@@ -340,7 +337,7 @@ def _apply_softmax(backend_module: BackendModuleProtocol | types.ModuleType | No
     if adapt_backend_module(backend_module).has_symbol("nn") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("nn")
     ).has_symbol("softmax"):
-        _typed_ret_8: BackendArg = adapt_backend_module(mod).require_symbol("nn").softmax(scores, axis=-1)
+        _typed_ret_8: BackendArg = adapt_backend_module(mod).require_op("nn.softmax")(scores, axis=-1)
         return _typed_ret_8
     if (
         adapt_backend_module(backend_module).has_symbol("exp")
@@ -505,7 +502,7 @@ def _householder_product(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("householder_product"):
-        return func.householder_product(*args, **kwargs)
+        return adapt_backend_module(func).require_op("householder_product")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("householder_product"):
         return adapt_backend_module(mod).require_symbol("householder_product")(*args, **kwargs)
 
@@ -565,12 +562,10 @@ def _cummax(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("maximum", None)
     if func and adapt_backend_module(func).has_symbol("accumulate"):
-        return func.accumulate(*args, **kwargs)
+        return adapt_backend_module(func).require_op("accumulate")(*args, **kwargs)
 
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("maximum")
-        .accumulate(adapt_backend_module(mod).require_symbol("asarray")(args[0]), **kwargs)
+    return adapt_backend_module(mod).require_op("maximum.accumulate")(
+        adapt_backend_module(mod).require_symbol("asarray")(args[0]), **kwargs
     )
 
 
@@ -591,12 +586,10 @@ def _cummin(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("minimum", None)
     if func and adapt_backend_module(func).has_symbol("accumulate"):
-        return func.accumulate(*args, **kwargs)
+        return adapt_backend_module(func).require_op("accumulate")(*args, **kwargs)
 
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("minimum")
-        .accumulate(adapt_backend_module(mod).require_symbol("asarray")(args[0]), **kwargs)
+    return adapt_backend_module(mod).require_op("minimum.accumulate")(
+        adapt_backend_module(mod).require_symbol("asarray")(args[0]), **kwargs
     )
 
 
@@ -622,10 +615,8 @@ def _cumlogsumexp(
     x = adapt_backend_module(mod).require_symbol("asarray")(args[0])
     axis = kwargs.get("axis", 0)
 
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("ufunc")
-        .accumulate(adapt_backend_module(mod).require_symbol("logaddexp"), x, axis=axis)
+    return adapt_backend_module(mod).require_op("ufunc.accumulate")(
+        adapt_backend_module(mod).require_symbol("logaddexp"), x, axis=axis
     )
 
 
@@ -664,7 +655,7 @@ def _psumscatter(
     if adapt_backend_module(backend_module).has_symbol("lax") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("lax")
     ).has_symbol("psum_scatter"):
-        _typed_ret_9: BackendArg = adapt_backend_module(mod).require_symbol("lax").psum_scatter(*args, **kwargs)
+        _typed_ret_9: BackendArg = adapt_backend_module(mod).require_op("lax.psum_scatter")(*args, **kwargs)
         return _typed_ret_9
     return args[0] if args else None
 

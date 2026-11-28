@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Callable, Iterable
-from types import ModuleType
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.assertions import record_assertion
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     extract_data,
     extract_device,
     extract_dtype,
     extract_shape,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.vmap import vmap
@@ -40,7 +39,7 @@ def _index_cf_data(val: OpValue, index: int) -> OpValue:
     if isinstance(val, Iterable) and not isinstance(val, (str, bytes, dict)):
         items: list[OpValue] = list(val)
         return items[index]
-    raise TypeError(f"'{type(val).__name__}' object is not subscriptable")
+    raise TypeError(f"'{describe_type_name(val)}' object is not subscriptable")
 
 
 def _ensure_cf_list(val: OpValue) -> list[OpValue]:
@@ -66,12 +65,12 @@ def cond_eager(pred: Tensor, true_fn: OpValue, false_fn: OpValue) -> OpValue:
     Returns:
         OpValue: Evaluated result of the selected branch.
     """
+    from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
     if bool(pred.data):
-        _callable_fn_1: OpValue = true_fn
-        assert is_variadic_callable(_callable_fn_1)
+        _callable_fn_1 = require_variadic_callable(true_fn, "ops.control_flow.eager", "true_fn")
         return _callable_fn_1()
-    _callable_fn_2: OpValue = false_fn
-    assert is_variadic_callable(_callable_fn_2)
+    _callable_fn_2 = require_variadic_callable(false_fn, "ops.control_flow.eager", "false_fn")
     return _callable_fn_2()
 
 
@@ -163,8 +162,9 @@ def scan_eager(
             if xs is not None
             else None
         )
-        _callable_fn_3: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_3)
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+        _callable_fn_3 = require_variadic_callable(fn_callable, "ops.control_flow.eager", "scan_fn")
         carry, y = _ensure_cf_list(_callable_fn_3(carry, x))
         ys.append(extract_data(y))
 
@@ -198,13 +198,13 @@ def _map_fn_eager_execute(fn: OpValue, elems: Tensor, length: int) -> list[OpVal
     Returns:
         list: Computed `list` output.
     """
-    fn_callable = fn
+    from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+    fn_callable = require_variadic_callable(fn, "ops.control_flow.eager", "map_fn")
     ys: list[OpValue] = []
     for i in range(length):
         x = Tensor(_index_cf_data(elems.data, i), TensorConfig(elems.shape[1:], elems.dtype, elems.device))
-        _callable_fn_4: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_4)
-        y = _callable_fn_4(x)
+        y = fn_callable(x)
         ys.append(extract_data(y))
     return ys
 
@@ -267,9 +267,10 @@ def pmap_eager(func: OpValue, axis_name: str | None = None) -> OpValue:
         Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
         """
-        assert callable(func) and not isinstance(func, ModuleType)
-        _callable_fn_5: OpValue = vmap(func)
-        assert is_variadic_callable(_callable_fn_5)
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+        callable_func = require_variadic_callable(func, "ops.control_flow.eager", "pmap_func")
+        _callable_fn_5 = require_variadic_callable(vmap(callable_func), "ops.control_flow.eager", "pmap_vmap")
         return _callable_fn_5(*args)
 
     return wrapped

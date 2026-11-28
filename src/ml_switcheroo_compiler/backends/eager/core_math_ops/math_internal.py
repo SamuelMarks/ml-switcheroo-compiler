@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (

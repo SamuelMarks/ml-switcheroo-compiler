@@ -10,6 +10,7 @@ import pytest
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.nn.conv_utils import (
@@ -55,9 +56,9 @@ def test_build_conv_config() -> None:
         "batch_group_count": 1,
     }
     c = _build_conv_config(kwargs, ((0, 1), (0, 1), (0, 1)))
-    assert type(c).__name__ == "ConvConfig"
+    assert describe_type_name(c) == "ConvConfig"
     c = _build_conv_config({}, ((0, 1), (0, 1), (0, 1)))
-    assert type(c).__name__ == "ConvConfig"
+    assert describe_type_name(c) == "ConvConfig"
 
 
 def test_calculate_conv_transpose_padding() -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
@@ -114,15 +113,13 @@ def _slogdet(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("slogdet"):
-        return func.slogdet(*args, **kwargs)
+        return adapt_backend_module(func).require_op("slogdet")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("slogdet"):
         return adapt_backend_module(backend_module).require_symbol("slogdet")(*args, **kwargs)
 
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .slogdet(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.slogdet")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 

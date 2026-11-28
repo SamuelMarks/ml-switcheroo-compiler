@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import MockTestStub, require_callable
 
 if typing.TYPE_CHECKING:
@@ -131,10 +132,10 @@ def test_init_other_methods() -> None:
     assert _infer_weight_format("x.safetensors") == "safetensors"
     assert _infer_weight_format("x.npz") == "npz"
     assert _infer_weight_format("x.bin") == "pickle"
-    assert type(_get_format_handler("h5")).__name__ == "H5WeightFormat"
-    assert type(_get_format_handler("safetensors")).__name__ == "SafetensorsWeightFormat"
-    assert type(_get_format_handler("npz")).__name__ == "NpzWeightFormat"
-    assert type(_get_format_handler("pickle")).__name__ == "PickleWeightFormat"
+    assert describe_type_name(_get_format_handler("h5")) == "H5WeightFormat"
+    assert describe_type_name(_get_format_handler("safetensors")) == "SafetensorsWeightFormat"
+    assert describe_type_name(_get_format_handler("npz")) == "NpzWeightFormat"
+    assert describe_type_name(_get_format_handler("pickle")) == "PickleWeightFormat"
     get_registered_name(list)
     get_registered_object("list")
     with custom_object_scope({}):

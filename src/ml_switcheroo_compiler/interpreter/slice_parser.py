@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import builtins
-import sys
 import typing
 from types import ModuleType
 
@@ -12,12 +11,9 @@ from ml_switcheroo_compiler.core.shape import OpValue, Scalar, SliceProtocol
 from ml_switcheroo_compiler.interpreter.environment import InterpreterValue, as_eval_value
 
 if typing.TYPE_CHECKING:
-    if sys.version_info >= (3, 10):  # noqa: UP036
-        from types import EllipsisType as _EllipsisType
-    else:
-        from builtins import ellipsis as _EllipsisType
+    from types import EllipsisType as _EllipsisType
 
-SliceKey = typing.Union[  # noqa: UP007
+SliceKey = typing.Union[
     Scalar,
     str,
     None,
@@ -85,7 +81,24 @@ def _as_eval_sliceable(arr: OpValue | InterpreterValue | _EvalSliceableProtocol)
     Returns:
         _EvalSliceableProtocol: Verified sliceable array.
     """
-    assert isinstance(arr, _EvalSliceableProtocol) and not isinstance(arr, ModuleType)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(arr, _EvalSliceableProtocol) or isinstance(arr, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="interpreter.slice_parser",
+                    invariant="_EvalSliceableProtocol",
+                    context=describe_type_name(arr),
+                )
+            )
+        )
     return arr
 
 
@@ -98,7 +111,24 @@ def _as_eval_settable(arr: OpValue | InterpreterValue | _EvalSettableProtocol) -
     Returns:
         _EvalSettableProtocol: Verified mutable array.
     """
-    assert isinstance(arr, _EvalSettableProtocol) and not isinstance(arr, ModuleType)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(arr, _EvalSettableProtocol) or isinstance(arr, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="interpreter.slice_parser",
+                    invariant="_EvalSettableProtocol",
+                    context=describe_type_name(arr),
+                )
+            )
+        )
     return arr
 
 
@@ -198,8 +228,25 @@ def _parse_constant(node: ast.Constant) -> SliceKey:
     val = node.value
     if isinstance(val, bytes):
         return val.decode("utf-8", errors="replace")
-    assert val is Ellipsis or val is None or isinstance(val, (int, float, str, bool))
-    return val
+    if val is Ellipsis or val is None or isinstance(val, (int, float, str, bool)):
+        return val
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    return raise_compiler_boundary(
+        Err(
+            InvariantViolationFault(
+                subsystem="interpreter.slice_parser",
+                invariant="valid_slice_constant",
+                context=describe_type_name(val),
+            )
+        )
+    )
 
 
 def _parse_name(node: ast.Name) -> SliceKey:

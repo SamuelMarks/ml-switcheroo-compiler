@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,10 +12,6 @@ from ml_switcheroo_compiler.ops.linalg.einsum_api import (
     _tensordot_einsum_routing,
     _validate_tensordot_axes,
 )
-from tests.testing_utils import EagerTensorProtocol
-
-if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
 
 
 def test_validate_tensordot_axes() -> None:
@@ -44,11 +39,11 @@ def test_generate_tensordot_einsum_strings() -> None:
 
 
 @patch("ml_switcheroo_compiler.ops.linalg.einsum_api.einsum")
-def test_tensordot_einsum_routing(mock_einsum: EagerTensorProtocol) -> None:
+def test_tensordot_einsum_routing(mock_einsum: MagicMock) -> None:
     """Test the tensordot einsum routing behavior.
 
     Args:
-        mock_einsum (EagerTensorProtocol): The mock_einsum parameter.
+        mock_einsum (MagicMock): The mock_einsum parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.

@@ -8,7 +8,7 @@ from types import ModuleType
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 
 from .jvp_vjp import _unpack_pair, jvp, vjp
@@ -99,8 +99,24 @@ def _as_mutable_ravel_array(val: OpValue | _MutableRavelArrayProtocol) -> _Mutab
 
     Returns:
         _MutableRavelArrayProtocol: Verified mutable array.
+
+    Raises:
+        CompilerError: If ``val`` does not satisfy ``_MutableRavelArrayProtocol``.
     """
-    assert isinstance(val, _MutableRavelArrayProtocol) and not isinstance(val, ModuleType)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    if not isinstance(val, _MutableRavelArrayProtocol) or isinstance(val, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="grad.testing",
+                    invariant="MutableRavelArrayProtocol",
+                    context=repr(type(val)),
+                )
+            )
+        )
     return val
 
 
@@ -120,8 +136,24 @@ def _as_supports_float(val: OpValue | PrimalTree | typing.SupportsFloat) -> typi
 
     Returns:
         typing.SupportsFloat: Verified float-convertible value.
+
+    Raises:
+        CompilerError: If ``val`` is not ``SupportsFloat``.
     """
-    assert isinstance(val, typing.SupportsFloat)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    if not isinstance(val, typing.SupportsFloat):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="grad.testing",
+                    invariant="SupportsFloat",
+                    context=repr(type(val)),
+                )
+            )
+        )
     return val
 
 
@@ -168,9 +200,11 @@ def check_numerical_grads(
         out, vjp_fn_cand = _unpack_pair(vjp_res)
         out_arr = get_active_backend().asarray(_unwrap_data(out))
         cotangent = get_active_backend().execute_op("Ones_like", out_arr)
-        assert is_variadic_callable(vjp_fn_cand)
-        assert is_variadic_callable(call_f)
-        analytical_grads_raw = vjp_fn_cand(cotangent)
+        from .utils import require_variadic_callable
+
+        vjp_callable = require_variadic_callable(vjp_fn_cand, "grad.testing", "check_numerical_grads[vjp_fn]")
+        f_callable = require_variadic_callable(call_f, "grad.testing", "check_numerical_grads[f]")
+        analytical_grads_raw = vjp_callable(cotangent)
         analytical_grads: list[OpValue] = (
             list(analytical_grads_raw) if isinstance(analytical_grads_raw, (list, tuple)) else [analytical_grads_raw]
         )
@@ -198,7 +232,7 @@ def check_numerical_grads(
                     if isinstance(arg, Tensor)
                     else arg_arr.reshape(arg_arr.shape).copy()
                 )
-                out_pos_arr = get_active_backend().asarray(_unwrap_data(call_f(*args_pos)))
+                out_pos_arr = get_active_backend().asarray(_unwrap_data(f_callable(*args_pos)))
 
                 flat_arg[i] = orig_val - opts.step
                 args_neg: list[OpValue] = list(args_seq)
@@ -210,7 +244,7 @@ def check_numerical_grads(
                     if isinstance(arg, Tensor)
                     else arg_arr.reshape(arg_arr.shape).copy()
                 )
-                out_neg_arr = get_active_backend().asarray(_unwrap_data(call_f(*args_neg)))
+                out_neg_arr = get_active_backend().asarray(_unwrap_data(f_callable(*args_neg)))
 
                 flat_arg[i] = orig_val
 
@@ -261,11 +295,12 @@ def check_jvp_vjp_duality(
     from ml_switcheroo_compiler.core.errors import SwitcherooError
 
     with ConfigContext(eager_mode=True):
+        from .utils import require_variadic_callable
+
         backend = get_active_backend()
         primals_seq: list[PrimalTree] = list(primals) if isinstance(primals, (list, tuple)) else [primals]
-        _callable_fn_4: OpValue = f
-        assert is_variadic_callable(_callable_fn_4)
-        out = _callable_fn_4(*primals_seq)
+        f_callable = require_variadic_callable(f, "grad.testing", "check_jvp_vjp_duality[f]")
+        out = f_callable(*primals_seq)
         out_arr = backend.asarray(_unwrap_data(out))
 
         tangents_seq: list[PrimalTree] = []
@@ -302,9 +337,8 @@ def check_jvp_vjp_duality(
 
         vjp_pair = vjp(f, *primals_seq)
         _, vjp_fn_cand = _unpack_pair(vjp_pair)
-        _callable_fn_5: OpValue = vjp_fn_cand
-        assert is_variadic_callable(_callable_fn_5)
-        vjp_out = _callable_fn_5(cotangents_val)
+        vjp_callable = require_variadic_callable(vjp_fn_cand, "grad.testing", "check_jvp_vjp_duality[vjp_fn]")
+        vjp_out = vjp_callable(cotangents_val)
         vjp_list = list(vjp_out) if isinstance(vjp_out, (list, tuple)) else [vjp_out]
 
         rhs = 0.0

@@ -1,15 +1,16 @@
-# ruff: noqa: E402
 """Implementations of functional optimizer update steps for various algorithms."""
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
 import pydantic
 
+from ml_switcheroo_compiler.backends.registry import get_active_backend
+from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
+from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import add, divide, maximum, multiply, subtract
+from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 from ml_switcheroo_compiler.ops.unary import abs as abs_op
 from ml_switcheroo_compiler.ops.unary import sign, sqrt, square
 
@@ -543,12 +544,6 @@ def muon_update(
     # Muon uses Newton-Schulz iteration
     new_param = subtract(param, multiply(grad, lr))
     return new_param, state
-
-
-from ml_switcheroo_compiler.backends.registry import get_active_backend
-from ml_switcheroo_compiler.core.config import config
-from ml_switcheroo_compiler.ops.base import OpDef, register_op
-from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
 @register_op("ApplyAdam")

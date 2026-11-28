@@ -7,7 +7,7 @@ import typing
 import pytest
 
 from ml_switcheroo_compiler.backends.mlx.types import array, asarray, item, zeros
-from tests.testing_utils import adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -17,10 +17,10 @@ pytest.importorskip("mlx.core", exc_type=ImportError)
 
 def test_mlx_types() -> None:
     """Test mlx types."""
-    assert array.__name__ == "array"
-    assert asarray.__name__ == "asarray"
-    assert item.__name__ == "item"
-    assert zeros.__name__ == "zeros"
+    assert describe_callable_name(array) == "array"
+    assert describe_callable_name(asarray) == "asarray"
+    assert describe_callable_name(item) == "item"
+    assert describe_callable_name(zeros) == "zeros"
     import mlx.core as mx
 
     array(None, [1, 2])
@@ -53,6 +53,8 @@ def test_mlx_init_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
     # Force the module to be reloaded without mlx
     monkeypatch.delitem(sys.modules, "ml_switcheroo_compiler.backends.mlx", raising=False)
 
+    orig_find_spec = importlib.util.find_spec
+
     def mock_find_spec(name: BackendArg, package: BackendArg = None) -> BackendArg:
         """Test function mock_find_spec.
 
@@ -63,9 +65,9 @@ def test_mlx_init_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
         Returns:
             BackendArg: Computed output value from `mock_find_spec`.
         """
-        if name == "mlx":
+        if name in ("mlx", "pytest", "sphinx"):
             return None
-        return adapt_backend_module(importlib.util).require_symbol("_find_spec")(name, package)
+        return orig_find_spec(str(name), str(package) if isinstance(package, str) else None)
 
     monkeypatch.setattr(importlib.util, "find_spec", mock_find_spec)
     monkeypatch.delitem(sys.modules, "pytest", raising=False)

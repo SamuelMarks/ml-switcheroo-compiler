@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand as AttributeValue
 from ml_switcheroo_compiler.backends.mapping_loader import (
     _MAPPING_CACHE,
     BackendMappingSchema,
@@ -86,21 +87,21 @@ def test_read_and_merge_variations(tmp_path: Path) -> None:
     # Dict with operations key
     f1 = tmp_path / "f1.yaml"
     f1.write_text("operations:\n  op1:\n    target_api: a.b\n", encoding="utf-8")
-    t1: dict[str, BackendArg] = {}
+    t1: dict[str, AttributeValue] = {}
     _read_and_merge(str(f1), t1)
     assert "op1" in t1
 
     # Dict without operations key
     f2 = tmp_path / "f2.yaml"
     f2.write_text("op2:\n  target_api: c.d\n", encoding="utf-8")
-    t2: dict[str, BackendArg] = {}
+    t2: dict[str, AttributeValue] = {}
     _read_and_merge(str(f2), t2)
     assert "op2" in t2
 
     # Non-dict data (e.g. list)
     f3 = tmp_path / "f3.yaml"
     f3.write_text("- item1\n- item2\n", encoding="utf-8")
-    t3: dict[str, BackendArg] = {}
+    t3: dict[str, AttributeValue] = {}
     _read_and_merge(str(f3), t3)
     assert t3 == {}
 
@@ -116,12 +117,12 @@ def test_load_yaml_dir(tmp_path: Path) -> None:
     (d / "ignored.txt").write_text("hello", encoding="utf-8")
     (d / "valid.yaml").write_text("opX: {target_api: x.y}\n", encoding="utf-8")
 
-    res: dict[str, BackendArg] = {}
+    res: dict[str, AttributeValue] = {}
     _load_yaml_dir(str(d), res)
     assert "opX" in res
 
     # Non-directory
-    empty_res: dict[str, BackendArg] = {}
+    empty_res: dict[str, AttributeValue] = {}
     _load_yaml_dir(str(tmp_path / "not_a_dir"), empty_res)
     assert empty_res == {}
 
@@ -481,6 +482,6 @@ def test_read_and_merge_with_operation(tmp_path: pathlib.Path) -> None:
     """
     yaml_file = tmp_path / "op.yaml"
     yaml_file.write_text("operation: test_single_op\ntarget_api: foo.bar\n")
-    target: dict[str, BackendArg] = {}
+    target: dict[str, AttributeValue] = {}
     _read_and_merge(str(yaml_file), target)
     assert "test_single_op" in target

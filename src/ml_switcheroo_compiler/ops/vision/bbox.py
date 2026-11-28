@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable  # noqa: F401
-
 import pydantic
 
 from ml_switcheroo_compiler.backends.registry import (

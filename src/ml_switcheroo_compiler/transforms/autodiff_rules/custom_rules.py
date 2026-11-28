@@ -92,8 +92,12 @@ from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_los
 from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_loss import (
     zeros_like_jvp as zeros_like_jvp,
 )
+from ml_switcheroo_compiler.transforms.autodiff_rules.common import snapshot_registered_op_witnesses
+
+CUSTOM_OP_DICTIONARIES = snapshot_registered_op_witnesses()
 
 __all__ = [
+    "CUSTOM_OP_DICTIONARIES",
     "_assoc_scan_jvp",
     "_assoc_scan_vjp",
     "_coerce_node_attrs",

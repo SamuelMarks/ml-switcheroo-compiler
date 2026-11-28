@@ -10,6 +10,7 @@ import pytest
 import ml_switcheroo_compiler.ops.shape.pad_and_tile as sm
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.ir.shape_system import SymVar
 from ml_switcheroo_compiler.ops.nn.loss import CategoricalGeneralizedCrossEntropy, CircleLoss
@@ -35,7 +36,13 @@ from ml_switcheroo_compiler.ops.shape.pad_and_tile import (
     sort_complex,
     unique,
 )
-from tests.testing_utils import EagerTensorProtocol, MockTestStub, adapt_backend_module, require_callable
+from tests.testing_utils import (
+    EagerTensorProtocol,
+    MockTestStub,
+    adapt_backend_module,
+    get_module_all,
+    require_callable,
+)
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg, EagerTensorProtocol
@@ -267,7 +274,11 @@ def test_shape_misc_coverage() -> None:
     ]
     from ml_switcheroo_compiler.ops.registry import _REGISTRY
 
-    sm_classes = {cls.__name__: cls for cls in set(_REGISTRY.values()) if cls.__name__ in sm.__all__}
+    sm_classes = {
+        describe_callable_name(cls): cls
+        for cls in set(_REGISTRY.values())
+        if describe_callable_name(cls) in get_module_all(sm)
+    }
     inferred_count = 0
     for op_name in ops:
         if op_name in sm_classes:

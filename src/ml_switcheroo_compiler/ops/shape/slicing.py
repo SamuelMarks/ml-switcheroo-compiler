@@ -7,7 +7,6 @@ import math
 from collections.abc import Sequence
 
 from ml_switcheroo_compiler.backends.registry import (
-    adapt_backend_module,
     coerce_int,
     get_active_backend,
 )
@@ -18,6 +17,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.shape.dynamic_slicing import _slice_backend_buffer
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node, _extract_shape_or_seq
 
 
@@ -43,7 +43,7 @@ def slice(
     if config.eager_mode:
         sl = [builtins.slice(None)] * len(input.shape)
         sl[axis] = builtins.slice(start, end, step)
-        data = adapt_backend_module(get_active_backend()).asarray(input.data)[tuple(sl)]
+        data = _slice_backend_buffer(get_active_backend().asarray(input.data), tuple(sl))
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     inputs = [input]
     base_shape = extract_shape(inputs[0])
@@ -100,7 +100,7 @@ def strided_slice(
     """
     if config.eager_mode:
         idx = tuple(builtins.slice(b, e, s) for b, e, s in zip(begin, end, strides))
-        data = adapt_backend_module(get_active_backend()).asarray(input.data)[idx]
+        data = _slice_backend_buffer(get_active_backend().asarray(input.data), idx)
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     inputs = [input]
     base_shape = extract_shape(inputs[0])

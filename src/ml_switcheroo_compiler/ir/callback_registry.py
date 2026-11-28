@@ -17,6 +17,8 @@ import uuid
 from collections.abc import Iterator
 from contextvars import ContextVar
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
+
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core._shape_protocols import VariadicCallableProtocol
     from ml_switcheroo_compiler.core._shape_types import OpValue
@@ -161,7 +163,7 @@ def register_custom_rule_handle(
     if isinstance(fn, CustomRuleHandle):
         return fn
     if not is_variadic_callable(fn):
-        raise TypeError(f"Expected callable custom rule, got {type(fn).__name__}")
+        raise TypeError(f"Expected callable custom rule, got {describe_type_name(fn)}")
     rid = f"rule_{uuid.uuid4().hex}"
     scoped = _SCOPED_CALLBACK_TABLE.get()
     if scoped is not None:

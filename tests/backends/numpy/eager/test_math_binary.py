@@ -9,6 +9,7 @@ import numpy as np
 
 import ml_switcheroo_compiler.backends.eager.reference_math.math_binary as mb
 from ml_switcheroo_compiler.backends.numpy.eager.scipy_special_kernels import _np_polygamma, _np_zeta
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from tests.testing_utils import BackendArg, BackendOperand, MockTestStub
 
 
@@ -19,7 +20,8 @@ def test_math_binary_coverage() -> None:
     ops = [
         fn
         for fn in global_eager_registry._registry.values()
-        if fn.__module__.startswith(mb.__name__) and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith(describe_callable_name(mb))
+        and describe_callable_name(fn).startswith("_")
     ]
     arg = np.array([1.0, 2.0])
     evaluated_outputs = 0

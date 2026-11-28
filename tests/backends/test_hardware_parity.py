@@ -198,8 +198,10 @@ def test_cross_backend_eager_parity_against_numpy_reference() -> None:
         from ml_switcheroo_compiler.backends.pytorch.generator import PyTorchCodeGenerator
 
         torch_res = PyTorchCodeGenerator.execute_op("MatMul", torch.tensor(a_np), torch.tensor(b_np))
+        detached = adapt_backend_module(torch_res).require_symbol("detach")()
+        cpu_tensor = adapt_backend_module(detached).require_symbol("cpu")()
         np.testing.assert_allclose(
-            ensure_ndarray(adapt_backend_module(torch_res).require_symbol("detach")().cpu().numpy()),
+            ensure_ndarray(adapt_backend_module(cpu_tensor).require_symbol("numpy")()),
             ref_matmul,
             rtol=1e-05,
             atol=1e-05,

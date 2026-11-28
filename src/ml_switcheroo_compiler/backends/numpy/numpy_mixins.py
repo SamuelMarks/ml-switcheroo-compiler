@@ -5,14 +5,20 @@ from __future__ import annotations
 from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.common.audio_utils import (
-    extract_mel_attributes,  # noqa: F401
-    extract_stft_attributes,  # noqa: F401
+    extract_mel_attributes as extract_mel_attributes,
+)
+from ml_switcheroo_compiler.backends.common.audio_utils import (
+    extract_stft_attributes as extract_stft_attributes,
 )
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.generator_utils import (
-    _extract_extract_boxes_attributes,  # noqa: F401
-    _extract_filter_attributes,  # noqa: F401
-    _extract_vision_transform_attributes,  # noqa: F401
+    _extract_extract_boxes_attributes as _extract_extract_boxes_attributes,
+)
+from ml_switcheroo_compiler.backends.generator_utils import (
+    _extract_filter_attributes as _extract_filter_attributes,
+)
+from ml_switcheroo_compiler.backends.generator_utils import (
+    _extract_vision_transform_attributes as _extract_vision_transform_attributes,
 )
 
 

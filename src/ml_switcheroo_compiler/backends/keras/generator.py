@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 """Keras backend generator that maps LogicalNodes and IR layers to Keras equivalent code representations."""
 
 from __future__ import annotations

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from ml_switcheroo_compiler.backends.registry import EagerTensorProtocol, coerce_int, get_active_backend
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeProtocol,
@@ -32,7 +33,7 @@ def shard_tensor(tensor: Tensor, device_mesh: OpValue, layout: OpValue) -> OpVal
         backend = get_active_backend()
         data = backend.execute_op(
             "ShardTensor",
-            (tensor.data if type(tensor).__name__ == "Tensor" else tensor),
+            (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
             device_mesh=device_mesh,
             layout=layout,
         )
@@ -75,7 +76,7 @@ def nccl_all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValue:
         backend = get_active_backend()
         kw_nccl: dict[str, OpValue] = {"op_type": op_type}
         data = backend.execute_op(
-            "NcclAllReduce", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), **kw_nccl
+            "NcclAllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_nccl
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("NcclAllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
@@ -114,7 +115,7 @@ def hierarchical_copy_all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValu
         backend = get_active_backend()
         kw_hier: dict[str, OpValue] = {"op_type": op_type}
         data = backend.execute_op(
-            "HierarchicalCopyAllReduce", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), **kw_hier
+            "HierarchicalCopyAllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_hier
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("HierarchicalCopyAllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
@@ -152,7 +153,7 @@ def broadcast(tensor: Tensor, root_rank: int = 0) -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         data = backend.execute_op(
-            "Broadcast", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), root_rank=root_rank
+            "Broadcast", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), root_rank=root_rank
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("Broadcast", [tensor], {"root_rank": root_rank}, tensor.shape, tensor.dtype)
@@ -190,7 +191,7 @@ def all_gather(tensor: Tensor, axis: int = 0) -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         data = backend.execute_op(
-            "AllGather", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), axis=axis
+            "AllGather", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), axis=axis
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("AllGather", [tensor], {"axis": axis}, tensor.shape, tensor.dtype)  # simplified shape
@@ -236,7 +237,7 @@ def reduce(tensor: Tensor, root_rank: int = 0, op_type: str = "sum") -> OpValue:
         kw_red: dict[str, OpValue] = {"root_rank": root_rank, "op_type": op_type}
         data = backend.execute_op(
             "Reduce",
-            (tensor.data if type(tensor).__name__ == "Tensor" else tensor),
+            (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
             **kw_red,
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
@@ -277,7 +278,9 @@ def all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         kw_ar: dict[str, OpValue] = {"op_type": op_type}
-        data = backend.execute_op("AllReduce", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), **kw_ar)
+        data = backend.execute_op(
+            "AllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_ar
+        )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("AllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
 
@@ -316,7 +319,7 @@ def reduce_scatter(tensor: Tensor, op_type: str = "sum", axis: int = 0) -> OpVal
         backend = get_active_backend()
         kw_rs: dict[str, OpValue] = {"op_type": op_type, "axis": axis}
         data = backend.execute_op(
-            "ReduceScatter", (tensor.data if type(tensor).__name__ == "Tensor" else tensor), **kw_rs
+            "ReduceScatter", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_rs
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("ReduceScatter", [tensor], {"op_type": op_type, "axis": axis}, tensor.shape, tensor.dtype)

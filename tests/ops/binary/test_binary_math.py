@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from ml_switcheroo_ir import AttributeValue, LogicalNode
 
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from tests.testing_utils import MockTestStub, adapt_backend_module
 
 if typing.TYPE_CHECKING:
@@ -65,20 +66,20 @@ def test_eager_eval_branches() -> None:
     )
 
     ops_and_names: list[tuple[str, str]] = [
-        (Diff().op_name, Diff.__name__),
-        (Digitize().op_name, Digitize.__name__),
-        (ArrayEquiv().op_name, ArrayEquiv.__name__),
-        (Betainc().op_name, Betainc.__name__),
-        (Polyadd().op_name, Polyadd.__name__),
-        (Polysub().op_name, Polysub.__name__),
-        (Polymul().op_name, Polymul.__name__),
-        (Polydiv().op_name, Polydiv.__name__),
-        (Polyval().op_name, Polyval.__name__),
-        (Poly().op_name, Poly.__name__),
-        (Polyder().op_name, Polyder.__name__),
-        (Polyfit().op_name, Polyfit.__name__),
-        (Polyint().op_name, Polyint.__name__),
-        (Roots().op_name, Roots.__name__),
+        (Diff().op_name, describe_callable_name(Diff)),
+        (Digitize().op_name, describe_callable_name(Digitize)),
+        (ArrayEquiv().op_name, describe_callable_name(ArrayEquiv)),
+        (Betainc().op_name, describe_callable_name(Betainc)),
+        (Polyadd().op_name, describe_callable_name(Polyadd)),
+        (Polysub().op_name, describe_callable_name(Polysub)),
+        (Polymul().op_name, describe_callable_name(Polymul)),
+        (Polydiv().op_name, describe_callable_name(Polydiv)),
+        (Polyval().op_name, describe_callable_name(Polyval)),
+        (Poly().op_name, describe_callable_name(Poly)),
+        (Polyder().op_name, describe_callable_name(Polyder)),
+        (Polyfit().op_name, describe_callable_name(Polyfit)),
+        (Polyint().op_name, describe_callable_name(Polyint)),
+        (Roots().op_name, describe_callable_name(Roots)),
     ]
     for op_name, expected in ops_and_names:
         assert str(op_name) == expected

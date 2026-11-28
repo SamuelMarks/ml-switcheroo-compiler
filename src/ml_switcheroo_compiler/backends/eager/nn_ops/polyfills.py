@@ -84,7 +84,7 @@ def _np_all_candidate_sampler(
 
     rng = adapt_backend_module(arr_mod.random).require_symbol("default_rng")(seed)
     replace = not unique
-    sampled = rng.choice(num_classes, size=num_sampled, replace=replace)
+    sampled = adapt_backend_module(rng).require_op("choice")(num_classes, size=num_sampled, replace=replace)
 
     prob = num_sampled / max(1, num_classes)
     true_expected_count = arr_mod.full(t.shape, prob, dtype=arr_mod.float32)

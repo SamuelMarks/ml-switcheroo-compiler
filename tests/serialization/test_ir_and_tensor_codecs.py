@@ -141,9 +141,10 @@ def test_snapshot_grounding_validate_endpoints_batch_checked(tmp_path: Path) -> 
         ["torch.add", "torch.adx", "torch.completely_unrelated_symbol_name"],
     )
     assert isinstance(bad_batch, Invalid)
-    assert len(bad_batch.errors) == 2
-    assert "did you mean 'torch.add'?" in bad_batch.errors[0]
-    assert "completely_unrelated_symbol_name" in bad_batch.errors[1]
+    err_tup = bad_batch.errors.to_tuple()
+    assert len(err_tup) == 2
+    assert "did you mean 'torch.add'?" in err_tup[0]
+    assert "completely_unrelated_symbol_name" in err_tup[1]
 
     fn_batch = validate_endpoints_batch_checked("pytorch", ["torch.add"], engine=engine)
     assert isinstance(fn_batch, Valid) and fn_batch.value == ("torch.add",)

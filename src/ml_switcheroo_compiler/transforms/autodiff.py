@@ -15,6 +15,9 @@ from ml_switcheroo_compiler.transforms._autodiff_grad_api import (
 from ml_switcheroo_compiler.transforms._autodiff_grad_api import (
     grad as grad,
 )
+from ml_switcheroo_compiler.transforms._autodiff_grad_api import (
+    grad_proven as grad_proven,
+)
 from ml_switcheroo_compiler.transforms._autodiff_jvp_api import (
     _forward_pass_jvp as _forward_pass_jvp,
 )
@@ -22,7 +25,13 @@ from ml_switcheroo_compiler.transforms._autodiff_jvp_api import (
     hvp as hvp,
 )
 from ml_switcheroo_compiler.transforms._autodiff_jvp_api import (
+    hvp_proven as hvp_proven,
+)
+from ml_switcheroo_compiler.transforms._autodiff_jvp_api import (
     jvp as jvp,
+)
+from ml_switcheroo_compiler.transforms._autodiff_jvp_api import (
+    jvp_proven as jvp_proven,
 )
 from ml_switcheroo_compiler.transforms._autodiff_jvp_core import (
     JvpRuleCallable as JvpRuleCallable,
@@ -100,12 +109,20 @@ from ml_switcheroo_compiler.transforms._autodiff_vjp_core import (
     _should_rematerialize as _should_rematerialize,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients as UnconnectedGradients
-from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import JVPRuleCallable as JVPRuleCallable
+from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import (
+    JVPRuleCallable as JVPRuleCallable,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import (
+    get_jvp_dictionary as get_jvp_dictionary,
+)
 from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import (
     _VJP_REGISTRY as _VJP_REGISTRY,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import (
     get_vjp as get_vjp,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import (
+    get_vjp_dictionary as get_vjp_dictionary,
 )
 
 __all__ = [
@@ -142,8 +159,13 @@ __all__ = [
     "_should_rematerialize",
     "conv2d_vjp_input",
     "conv2d_vjp_weight",
+    "get_jvp_dictionary",
     "get_vjp",
+    "get_vjp_dictionary",
     "grad",
+    "grad_proven",
     "hvp",
+    "hvp_proven",
     "jvp",
+    "jvp_proven",
 ]

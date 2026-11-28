@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -98,7 +96,7 @@ def _pswapaxes(
     if adapt_backend_module(backend_module).has_symbol("lax") and adapt_backend_module(
         adapt_backend_module(backend_module).require_symbol("lax")
     ).has_symbol("pswapaxes"):
-        return adapt_backend_module(backend_module).require_symbol("lax").pswapaxes(*args, **kwargs)
+        return adapt_backend_module(backend_module).require_op("lax.pswapaxes")(*args, **kwargs)
     return args[0] if args else None
 
 

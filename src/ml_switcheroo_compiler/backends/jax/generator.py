@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-import typing  # noqa: F401
+import typing
 from types import ModuleType
 
 from ml_switcheroo_ir import IRGraph
@@ -27,6 +27,7 @@ from ml_switcheroo_compiler.backends.protocols import (
     adapt_backend_module,
 )
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 
 
 @typing.runtime_checkable
@@ -154,11 +155,11 @@ class JAXCodeGenerator(BaseGenerator):
         if savez_comp_fn is not None:
             require_callable(savez_comp_fn)(file, *args, **kwds)
 
-    def __init__(self, graph: IRGraph) -> None:
+    def __init__(self, graph: GraphInputType) -> None:
         """Init.
 
         Args:
-            graph (IRGraph): Input `graph` argument (graph).
+            graph (GraphInputType): Input `graph` argument (IRGraph or ProvenGraph).
         """
         super().__init__(graph)
         self.visitors.extend(

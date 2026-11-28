@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import typing  # noqa: F401
+import typing
 from collections.abc import Mapping, Sequence
 
 import pydantic
@@ -265,27 +265,29 @@ def _parse_serialization_dict(data: Mapping[str, AttributeValue]) -> IRGraph:
     Returns:
         IRGraph: Reconstructed intermediate representation graph.
     """
-    graph = IRGraph(name=str(data.get("name", "graph")))
-
     raw_inputs = data.get("inputs", [])
-    if isinstance(raw_inputs, list):
-        graph.inputs = [str(inp) for inp in raw_inputs]
+    inputs_list: list[str] = [str(inp) for inp in raw_inputs] if isinstance(raw_inputs, list) else []
 
     raw_outputs = data.get("outputs", [])
-    if isinstance(raw_outputs, list):
-        graph.outputs = [str(out) for out in raw_outputs]
+    outputs_list: list[str] = [str(out) for out in raw_outputs] if isinstance(raw_outputs, list) else []
 
-    raw_inits = data.get("initializers", {})
-    if isinstance(raw_inits, dict):
-        for k, v in raw_inits.items():
-            graph.initializers[str(k)] = v
-
+    parsed_nodes: list[IRNode] = []
     raw_nodes = data.get("nodes", {})
     if isinstance(raw_nodes, dict):
         for node_id, raw_node in raw_nodes.items():
             if isinstance(raw_node, dict):
-                graph.nodes[str(node_id)] = _parse_single_serialized_node(str(node_id), raw_node)
+                parsed_nodes.append(_parse_single_serialized_node(str(node_id), raw_node))
 
+    graph = IRGraph(
+        name=str(data.get("name", "graph")),
+        inputs=inputs_list,
+        outputs=outputs_list,
+        nodes=parsed_nodes,
+    )
+    raw_inits = data.get("initializers", {})
+    if isinstance(raw_inits, dict):
+        for k, v in raw_inits.items():
+            graph.initializers[str(k)] = v
     return graph
 
 
@@ -357,7 +359,7 @@ def graph_to_json_result(graph: IRGraph) -> Result[CodecError, str]:
             CodecError(
                 path=(),
                 expected="IRGraph",
-                actual_description=type(graph).__name__,
+                actual_description="invalid graph",
                 message=str(exc),
             )
         )
@@ -381,7 +383,7 @@ def json_to_graph_result(json_str: str) -> Result[CodecError, IRGraph]:
             CodecError(
                 path=(),
                 expected="JSON object",
-                actual_description=type(parsed).__name__,
+                actual_description="non-object JSON",
                 message="Serialized IRGraph payload must be a JSON object.",
             )
         )
@@ -417,7 +419,7 @@ def yaml_to_graph_result(yaml_str: str) -> Result[CodecError, IRGraph]:
             CodecError(
                 path=(),
                 expected="YAML mapping",
-                actual_description=type(payload).__name__,
+                actual_description="non-mapping YAML",
                 message="Serialized IRGraph YAML payload must be a mapping.",
             )
         )

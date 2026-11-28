@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Callable, Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.reference_math.math_string_io import _parse_scanop_args
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -16,6 +15,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 @global_eager_registry.register("PopulationCount")
@@ -39,7 +39,7 @@ def _np_population_count(
     arr_mod = _resolve_eager_mod(backend_module)
     x_arr = arr_mod.asarray(x)
     return arr_mod.array(
-        [bin(bool(n) if type(n).__name__ in ("bool", "bool_") else n).count("1") for n in x_arr.flat]
+        [bin(bool(n) if describe_type_name(n) in ("bool", "bool_") else n).count("1") for n in x_arr.flat]
     ).reshape(x_arr.shape)
 
 

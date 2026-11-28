@@ -14,7 +14,7 @@ from ml_switcheroo_compiler.ir.shape_system import SymInt, SymNode
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core._shape_types import OpValue
 
-ShapeDim = typing.Union[int, str, SymNode, SymInt, None]  # noqa: UP007
+ShapeDim = typing.Union["int", str, SymNode, SymInt, None]
 ShapeTuple = tuple[ShapeDim, ...]
 
 DimT = typing.TypeVar(

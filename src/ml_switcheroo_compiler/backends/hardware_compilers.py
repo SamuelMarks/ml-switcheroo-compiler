@@ -14,6 +14,17 @@ import tempfile
 import typing
 
 import pydantic
+from ml_switcheroo_ir import NonEmpty, Validation
+
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
+from ml_switcheroo_compiler.backends.typeclasses import (
+    AOTCompilerDictionary,
+    BackendCapabilityBundle,
+    CodeEmitterDictionary,
+    verify_capability_bundle,
+)
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
+from ml_switcheroo_compiler.core.shape import OpValue, VariadicCallableProtocol
 
 
 class HardwareCompilationResult(pydantic.BaseModel):
@@ -225,6 +236,90 @@ class BaseHardwareCompiler:
 
     target_name: str = "base"
     executable_name: str = ""
+
+    def compile(
+        self,
+        source_code: str,
+        output_path: str | None = None,
+        options: list[str] | None = None,
+    ) -> HardwareCompilationResult:
+        """Compile accelerator source code into executable binary or intermediate ISA.
+
+        Args:
+            source_code (str): Hardware kernel source code.
+            output_path (str | None): Optional path for compiled binary output.
+            options (list[str] | None): Optional additional compiler flags.
+
+        Returns:
+            HardwareCompilationResult: Compilation diagnostic result.
+        """
+        _ = source_code, output_path, options
+        return HardwareCompilationResult(
+            success=False,
+            compiler_cli=self.executable_name or self.target_name,
+            returncode=1,
+        )
+
+    def capability_bundle(
+        self,
+        source_code: str = "",
+        options: list[str] | None = None,
+    ) -> BackendCapabilityBundle[BackendOperand]:
+        """Construct an explicit ``BackendCapabilityBundle`` for this hardware compiler driver.
+
+        Args:
+            source_code (str): Kernel source text bound to the code-emitter and AOT witnesses.
+            options (list[str] | None): Optional hardware compiler flags.
+
+        Returns:
+            BackendCapabilityBundle[BackendOperand]: Composed code-emitter and AOT-compiler bundle.
+        """
+
+        def _make_aot_runner() -> VariadicCallableProtocol:
+            """Compile ``source_code`` and return a uniform runner callable.
+
+            Returns:
+                VariadicCallableProtocol: Callable returning ``HardwareCompilationResult``.
+            """
+            comp_res = self.compile(source_code, options=options)
+
+            def _runner(*_args: OpValue, **_kwargs: OpValue) -> OpValue:
+                """Return pre-compiled ``HardwareCompilationResult``.
+
+                Args:
+                    *_args (OpValue): Ignored positional arguments.
+                    **_kwargs (OpValue): Ignored keyword arguments.
+
+                Returns:
+                    OpValue: ``HardwareCompilationResult`` metadata payload.
+                """
+                return comp_res
+
+            return _runner
+
+        return BackendCapabilityBundle(
+            backend_name=f"hardware_{self.target_name}",
+            code_emitter=CodeEmitterDictionary(generate_fn=lambda: source_code),
+            aot_compiler=AOTCompilerDictionary(compile_aot_fn=_make_aot_runner),
+            core_eager=None,
+        )
+
+    def verify_bundle(
+        self,
+        source_code: str = "",
+        options: list[str] | None = None,
+    ) -> Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[BackendOperand]]:
+        """Validate this hardware compiler's ``BackendCapabilityBundle`` via ``verify_capability_bundle``.
+
+        Args:
+            source_code (str): Kernel source text bound to the bundle.
+            options (list[str] | None): Optional hardware compiler flags.
+
+        Returns:
+            Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[BackendOperand]]:
+                ``Valid(bundle)`` or ``Invalid`` fault list.
+        """
+        return verify_capability_bundle(self.capability_bundle(source_code=source_code, options=options))
 
     def is_available(self) -> bool:
         """Check if target compiler CLI is installed on system.

@@ -6,12 +6,6 @@ import types
 import typing
 from collections.abc import Callable, Generator
 
-from .domain_ops_a_f import _DomainOpsAFProto
-from .domain_ops_g_n import _DomainOpsGNProto
-from .domain_ops_o_s import _DomainOpsOSProto
-from .domain_ops_private import _DomainOpsPrivateProto
-from .domain_ops_t_z import _DomainOpsTZProto
-from .domain_symbols_upper import _UpperCaseSymbolProto
 from .dunders_bitwise import _ArrayBitwiseAndReverseDundersProto, _ExtendedTensorDundersProto
 from .dunders_numeric import _ArrayArithmeticAndIndexingProto
 from .types_base import BackendArg, BackendOperand, _passthrough_tensor_val
@@ -109,11 +103,11 @@ class EagerOpCallable(typing.Protocol):
         """
         ...
 
-    def __call__(self, *args: BackendOperand, **kwargs: BackendOperand) -> EagerTensorProtocol:
+    def __call__(self, *args: types.ModuleType | BackendOperand, **kwargs: BackendOperand) -> EagerTensorProtocol:
         """Invoke the eager backend callable with positional and keyword operands.
 
         Args:
-            *args (BackendOperand): Positional operands.
+            *args (types.ModuleType | BackendOperand): Positional operands.
             **kwargs (BackendOperand): Keyword operands.
 
         Returns:
@@ -214,6 +208,8 @@ class _BaseTensorProto(
     real: EagerTensorProtocol
     imag: EagerTensorProtocol
     flat: EagerTensorProtocol
+    size: int
+    strides: tuple[int, ...]
     tolist: Callable[[], list[int]]
     tobytes: Callable[[], bytes]
     __name__: str
@@ -221,6 +217,58 @@ class _BaseTensorProto(
     __wrapped__: EagerCallableProtocol
     __all__: list[str]
     __abstractmethods__: frozenset[str]
+
+    def astype(self, dtype: BackendArg) -> EagerTensorProtocol:
+        """Cast tensor elements to `dtype`.
+
+        Args:
+            dtype (BackendArg): Target data type descriptor.
+
+        Returns:
+            EagerTensorProtocol: Cast tensor.
+        """
+        ...
+
+    def copy(self) -> EagerTensorProtocol:
+        """Return a copy of the tensor buffer.
+
+        Returns:
+            EagerTensorProtocol: Copied tensor.
+        """
+        ...
+
+    def reshape(self, *shape: BackendArg) -> EagerTensorProtocol:
+        """Reshape tensor into `shape`.
+
+        Args:
+            *shape (BackendArg): Target shape tuple or dimensions.
+
+        Returns:
+            EagerTensorProtocol: Reshaped tensor view or copy.
+        """
+        ...
+
+    def transpose(self, *axes: BackendArg) -> EagerTensorProtocol:
+        """Permute tensor dimensions according to `axes`.
+
+        Args:
+            *axes (BackendArg): Optional axis permutation.
+
+        Returns:
+            EagerTensorProtocol: Transposed tensor view.
+        """
+        ...
+
+    def view(self, dtype: BackendArg = None) -> EagerTensorProtocol:
+        """Reinterpret tensor buffer with optional `dtype`.
+
+        Args:
+            dtype (BackendArg): Optional reinterpreted dtype or array subclass.
+
+        Returns:
+            EagerTensorProtocol: Tensor view.
+        """
+        ...
 
     def item(self, *args: int) -> float | int | bool | complex | str | bytes:
         """Extract Python scalar value from a 0-D or indexed array element.
@@ -261,11 +309,11 @@ class _BaseTensorProto(
         schema_dict: dict[str, BackendArg] = {"type": "function-plain", "function": fn_dict}
         return schema_dict
 
-    def __call__(self, *args: BackendOperand, **kwargs: BackendOperand) -> EagerTensorProtocol:
+    def __call__(self, *args: types.ModuleType | BackendOperand, **kwargs: BackendOperand) -> EagerTensorProtocol:
         """Invoke when the protocol reference represents a callable backend function or module.
 
         Args:
-            *args (BackendOperand): Positional operands.
+            *args (types.ModuleType | BackendOperand): Positional operands.
             **kwargs (BackendOperand): Keyword operands.
 
         Returns:
@@ -276,17 +324,42 @@ class _BaseTensorProto(
 
 class EagerTensorProtocol(
     _BaseTensorProto,
-    _UpperCaseSymbolProto,
-    _DomainOpsAFProto,
-    _DomainOpsGNProto,
-    _DomainOpsOSProto,
-    _DomainOpsTZProto,
-    _DomainOpsPrivateProto,
     typing.Protocol,
 ):
-    """Composite eager backend tensor and namespace protocol."""
+    """Composite eager backend tensor protocol."""
 
     ndim: int
+
+    def flatten(self) -> EagerTensorProtocol:
+        """Return a flattened 1-D copy of the tensor.
+
+        Returns:
+            EagerTensorProtocol: Flattened 1-D tensor.
+        """
+        ...
+
+    def squeeze(self, axis: BackendArg = None) -> EagerTensorProtocol:
+        """Remove singleton dimensions from the tensor shape.
+
+        Args:
+            axis (BackendArg): Optional axis or tuple of axes to squeeze.
+
+        Returns:
+            EagerTensorProtocol: Squeezed tensor view.
+        """
+        ...
+
+    def swapaxes(self, axis1: int, axis2: int) -> EagerTensorProtocol:
+        """Interchange two axes of a tensor.
+
+        Args:
+            axis1 (int): First axis index.
+            axis2 (int): Second axis index.
+
+        Returns:
+            EagerTensorProtocol: Tensor view with swapped axes.
+        """
+        ...
 
 
 BackendArray = EagerTensorProtocol

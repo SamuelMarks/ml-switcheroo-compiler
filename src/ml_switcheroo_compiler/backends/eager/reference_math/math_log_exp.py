@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg as _get_np_arg
 from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (

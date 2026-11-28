@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AcyclicSortedPhase, AttributeValue, LogicalGraph, LogicalNode, Ok, ProvenGraph
 
 from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.backends.registry import get_active_backend
+from ml_switcheroo_compiler.core.errors import raise_compiler_boundary
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 from ml_switcheroo_compiler.interpreter.environment import Environment, InterpreterValue, as_eval_value
@@ -40,24 +42,76 @@ from ml_switcheroo_compiler.interpreter.slice_parser import (
     _parse_tuple,
     _parse_unary,
 )
+from ml_switcheroo_compiler.interpreter.typeclass_evaluator import (
+    TYPECLASS_CORE_OPS,
+    EvalEnv,
+    eval_core_node_with_env,
+    resolve_backend_core_eager_dict,
+)
 
 TensorLike = EagerTensorProtocol
 IndexableArray = TensorLike
 
+_ALLOWED_CORE_NODE_ATTRS: dict[str, frozenset[str]] = {
+    "Zeros": frozenset({"shape", "dtype"}),
+    "Ones": frozenset({"shape", "dtype"}),
+    "Identity": frozenset(),
+    "Abs": frozenset(),
+    "Exp": frozenset(),
+    "Log": frozenset(),
+    "Sqrt": frozenset(),
+    "Sin": frozenset(),
+    "Cos": frozenset(),
+    "Tanh": frozenset(),
+    "Reshape": frozenset({"shape"}),
+    "Transpose": frozenset({"perm", "axes"}),
+    "Sum": frozenset({"axis", "keepdims"}),
+    "ReduceSum": frozenset({"axis", "keepdims"}),
+    "Mean": frozenset({"axis", "keepdims"}),
+    "ReduceMean": frozenset({"axis", "keepdims"}),
+    "Add": frozenset(),
+    "Sub": frozenset(),
+    "Subtract": frozenset(),
+    "Mul": frozenset(),
+    "Multiply": frozenset(),
+    "Div": frozenset(),
+    "Divide": frozenset(),
+    "MatMul": frozenset(),
+}
 
-def evaluate_graph(
-    graph: LogicalGraph,
-    inputs: Mapping[str, InterpreterValue | OpValue],
-    backend: InterpreterBackend | None = None,
-) -> dict[str, InterpreterValue]:
-    """Execute a logical computation graph using eager mode evaluation.
+
+def _can_dispatch_via_typeclass(node: LogicalNode) -> bool:
+    """Return True when ``node`` has an exact ``CoreEagerTypeclass`` signature without extra kwargs.
 
     Args:
-        graph (LogicalGraph): The directed acyclic graph defining the operations to evaluate.
+        node (LogicalNode): Candidate IR node.
+
+    Returns:
+        bool: True if ``node`` maps 1-to-1 onto ``CoreEagerTypeclass`` without specialized attributes.
+    """
+    if node.op_type not in TYPECLASS_CORE_OPS:
+        return False
+    allowed = _ALLOWED_CORE_NODE_ATTRS.get(node.op_type, frozenset())
+    meaningful_keys = {k for k in node.attributes if not k.startswith("_") and k != "var_name"}
+    return meaningful_keys <= allowed
+
+
+def evaluate_graph(
+    graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
+    inputs: Mapping[str, InterpreterValue | OpValue],
+    backend: InterpreterBackend | None = None,
+    reader_env: EvalEnv[BackendOperand] | None = None,
+) -> dict[str, InterpreterValue]:
+    """Execute a logical computation graph using Reader/typeclass-backed eager evaluation.
+
+    Args:
+        graph (LogicalGraph | ProvenGraph[AcyclicSortedPhase]): The directed acyclic graph or proven graph.
         inputs (Mapping[str, InterpreterValue | OpValue]): Mapping of input node IDs to concrete tensor or scalar
             values.
         backend (InterpreterBackend | None): The compute backend generator or protocol to dispatch ops to. Defaults to
             the active backend.
+        reader_env (EvalEnv[BackendOperand] | None): Optional explicit Reader environment holding a
+            ``CoreEagerTypeclass`` dictionary and input bindings.
 
     Returns:
         dict[str, InterpreterValue]: Dictionary mapping output node IDs to their computed tensor or scalar results.
@@ -65,18 +119,34 @@ def evaluate_graph(
     Raises:
         RuntimeError: If an output node was never evaluated during the graph execution.
     """
-    initial_env: dict[str, InterpreterValue] = {str(k): as_eval_value(v) for k, v in (graph.initializers or {}).items()}
+    raw_graph = graph.graph if isinstance(graph, ProvenGraph) else graph
+    initial_env: dict[str, InterpreterValue] = {
+        str(k): as_eval_value(v) for k, v in (raw_graph.initializers or {}).items()
+    }
     for key, raw_val in inputs.items():
         initial_env[key] = as_eval_value(raw_val)
     env = Environment(initial_env)
-    sorted_nodes = topological_sort(graph)
+    sorted_nodes = list(graph.ordered_nodes) if isinstance(graph, ProvenGraph) else topological_sort(raw_graph)
     active_backend: InterpreterBackend = backend if backend is not None else get_active_backend()
+    explicit_env = reader_env is not None
+    active_reader_env: EvalEnv[BackendOperand] | None = reader_env
+    if active_reader_env is None:
+        resolved_tc = resolve_backend_core_eager_dict(active_backend)
+        if resolved_tc is not None:
+            operand_inputs: dict[str, BackendOperand] = dict(initial_env)
+            active_reader_env = EvalEnv(eager_dict=resolved_tc, inputs=operand_inputs)
 
     for node in sorted_nodes:
-        _evaluate_node(node, env, active_backend)
+        _evaluate_node(
+            node,
+            env,
+            active_backend,
+            reader_env=active_reader_env,
+            strict_reader_env=explicit_env,
+        )
 
     outputs: dict[str, InterpreterValue] = {}
-    for out_id in graph.outputs:
+    for out_id in raw_graph.outputs:
         if out_id not in env:
             msg = f"Output node '{out_id}' was never evaluated."
             raise RuntimeError(msg)
@@ -113,9 +183,9 @@ def _dispatch_op(
     elif target_op == "Meshgrid":
         _handle_meshgrid(node, env, backend, in_vals, kwargs)
     else:
-        from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+        from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_execute_op
 
-        result = adapt_backend_module(backend).require_op("execute_op")(target_op, *in_vals, **kwargs)
+        result = _invoke_backend_execute_op(backend, target_op, *in_vals, **kwargs)
         env.set(node.id, as_eval_value(result))
 
 
@@ -284,13 +354,78 @@ def _evaluate_recompute_node(node: LogicalNode, env: Environment, backend: Inter
     _dispatch_op(resolved_node, env, backend, target_op, in_vals, kwargs)
 
 
-def _evaluate_node(node: LogicalNode, env: Environment, backend: InterpreterBackend) -> None:
+def _evaluate_constant_node(
+    node: LogicalNode,
+    env: Environment,
+    backend: InterpreterBackend,
+    reader_env: EvalEnv[BackendOperand] | None,
+    strict_reader_env: bool,
+) -> None:
+    """Evaluate a ``Constant`` node via ``reader_env`` (when strict) or active backend ``array``.
+
+    Args:
+        node (LogicalNode): Target Constant node.
+        env (Environment): Active evaluation environment.
+        backend (InterpreterBackend): Active compute backend.
+        reader_env (EvalEnv[BackendOperand] | None): Optional Reader environment.
+        strict_reader_env (bool): Whether explicit ``reader_env`` mode is active.
+    """
+    if reader_env is not None and strict_reader_env:
+        const_res = eval_core_node_with_env(node, (), reader_env)
+        env.set(node.id, as_eval_value(raise_compiler_boundary(const_res)))
+        return
+    from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_array
+
+    const_val = node.attributes["value"]
+    arr_val = _invoke_backend_array(backend, const_val)
+    env.set(node.id, as_eval_value(arr_val))
+
+
+def _evaluate_standard_op_node(
+    node: LogicalNode,
+    env: Environment,
+    backend: InterpreterBackend,
+    reader_env: EvalEnv[BackendOperand] | None,
+    strict_reader_env: bool,
+) -> None:
+    """Evaluate a standard operation node via ``CoreEagerTypeclass`` first, falling back to ``_dispatch_op``.
+
+    Args:
+        node (LogicalNode): Target operation node.
+        env (Environment): Active evaluation environment.
+        backend (InterpreterBackend): Active compute backend.
+        reader_env (EvalEnv[BackendOperand] | None): Optional Reader environment.
+        strict_reader_env (bool): Whether explicit ``reader_env`` mode is active.
+    """
+    in_vals = [env.get(inp) for inp in node.inputs]
+    if reader_env is not None and _can_dispatch_via_typeclass(node):
+        operand_args: list[BackendOperand] = list(in_vals)
+        tc_res = eval_core_node_with_env(node, operand_args, reader_env)
+        if isinstance(tc_res, Ok):
+            env.set(node.id, as_eval_value(tc_res.value))
+            return
+        if strict_reader_env:
+            raise_compiler_boundary(tc_res)
+    target_op = _get_op_alias(node.op_type)
+    kwargs = _prepare_node_kwargs(node, target_op)
+    _dispatch_op(node, env, backend, target_op, in_vals, kwargs)
+
+
+def _evaluate_node(
+    node: LogicalNode,
+    env: Environment,
+    backend: InterpreterBackend,
+    reader_env: EvalEnv[BackendOperand] | None = None,
+    strict_reader_env: bool = False,
+) -> None:
     """Execute a single logical node and update the local environment with its result.
 
     Args:
         node (LogicalNode): The graph node to evaluate.
         env (Environment): The local variable environment acting as memory for the execution.
         backend (InterpreterBackend): The underlying backend engine to dispatch computation to.
+        reader_env (EvalEnv[BackendOperand] | None): Optional Reader environment with ``CoreEagerTypeclass``.
+        strict_reader_env (bool): When True, surface ``CompilerDomainError`` via ``raise_compiler_boundary``.
     """
     op_type = node.op_type
     if op_type == "Input":
@@ -307,18 +442,11 @@ def _evaluate_node(node: LogicalNode, env: Environment, backend: InterpreterBack
     elif op_type in ("WhileLoop", "Loop"):
         _evaluate_loop_node(node, env, backend)
     elif op_type == "Constant":
-        from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
-        const_val = node.attributes["value"]
-        arr_val = adapt_backend_module(backend).require_op("array")(const_val)
-        env.set(node.id, as_eval_value(arr_val))
+        _evaluate_constant_node(node, env, backend, reader_env, strict_reader_env)
     elif op_type == "Recompute":
         _evaluate_recompute_node(node, env, backend)
     else:
-        in_vals = [env.get(inp) for inp in node.inputs]
-        target_op = _get_op_alias(op_type)
-        kwargs = _prepare_node_kwargs(node, target_op)
-        _dispatch_op(node, env, backend, target_op, in_vals, kwargs)
+        _evaluate_standard_op_node(node, env, backend, reader_env, strict_reader_env)
 
 
 __all__ = [

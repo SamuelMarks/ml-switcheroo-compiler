@@ -106,7 +106,7 @@ def _test_pytorch_profiler_runtime_part_1(_state: _TestPytorchProfilerRuntimeSta
         assert res_linux["peak_memory_mb"] > 0.0
     with patch("torch.cuda.is_available", return_value=False):
         dev = profiler._resolve_device("cuda")
-        assert dev.type == "cpu"
+        assert str(dev) == "cpu"
     _state.update({"profiler": profiler})
     _state.update({"torch": torch})
 
@@ -121,7 +121,7 @@ def _test_pytorch_profiler_runtime_part_2(_state: _TestPytorchProfilerRuntimeSta
     with patch.object(torch.backends, "mps", create=True) as mock_mps:
         mock_mps.is_available.return_value = False
         dev = profiler._resolve_device("mps")
-        assert dev.type == "cpu"
+        assert str(dev) == "cpu"
     t_in = torch.tensor([1.0, 2.0], dtype=torch.float32)
     res_tensor = profiler.profile_graph(IRGraph(), {"t": t_in, "list": [3.0, 4.0]}, num_iters=2, warmup_iters=1)
     assert len(res_tensor["latencies"]) == 2
@@ -322,12 +322,7 @@ def _test_mlx_profiler_runtime_part_3(_state: _TestMlxProfilerRuntimeState) -> N
         _sync_mlx_result({"k1": 1, "k2": 2})
         assert mock_eval.eval.call_count == 2
 
-    class MockMlxArray(MockTestStub):
-        """Test class MockMlxArray."""
-
-        __module__ = "mlx.core"
-
-    MockMlxArray.__name__ = "array"
+    MockMlxArray = type("array", (MockTestStub,), {"__module__": "mlx.core"})
     m_arr = MockMlxArray()
     with patch("ml_switcheroo_compiler.backends.mlx.profiler.mx", MagicMock()):
         assert _prepare_mlx_inputs({"custom": m_arr}) == [m_arr]
@@ -406,9 +401,9 @@ class _TestCupyProfilerRuntimeState(typing.TypedDict, total=False):
     _get_cupy_peak_memory_mb: EagerBoundCallable
     _is_cupy_available: EagerBoundCallable
     _raise_cuda_error: EagerBoundCallable
-    mock_cp: EagerTensorProtocol
-    mock_cp_mem_err: EagerTensorProtocol
-    mock_cp_sync_err: EagerTensorProtocol
+    mock_cp: MagicMock
+    mock_cp_mem_err: MagicMock
+    mock_cp_sync_err: MagicMock
     mod_cuda_avail: _CustomCudaMod
     mod_cuda_err: _CustomCudaMod
     profiler: CupyProfiler

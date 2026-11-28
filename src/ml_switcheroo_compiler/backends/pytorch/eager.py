@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
-import sys
 import types
-import typing  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -23,10 +20,11 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 
-_has_torch = sys.modules.get("torch") is not None or (
-    "torch" not in sys.modules and importlib.util.find_spec("torch") is not None
-)
-torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch") if _has_torch else None
+try:
+    torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch")
+except ImportError:
+    torch = None
+_has_torch = torch is not None
 F: types.ModuleType | BackendModuleProtocol | None = (
     importlib.import_module("torch.nn.functional") if _has_torch else None
 )
@@ -592,10 +590,10 @@ def execute_op(cls: type | None, op_type: str, *args: BackendArg, **kwargs: Back
     if op_type in schema.operations and (
         schema.operations[op_type].target_api or schema.operations[op_type].custom_code
     ):
-        import sys
-
         func = resolve_target_api(
-            schema.operations[op_type].target_api, schema.operations[op_type].custom_code, sys.modules[__name__]
+            schema.operations[op_type].target_api,
+            schema.operations[op_type].custom_code,
+            importlib.import_module("ml_switcheroo_compiler.backends.pytorch.eager"),
         )
         if func:
             return require_callable(func)(*args, **kwargs)

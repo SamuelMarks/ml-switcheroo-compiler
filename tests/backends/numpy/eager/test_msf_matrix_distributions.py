@@ -15,6 +15,7 @@ import ml_switcheroo_compiler.ops as ops
 import tests.backends.numpy.eager._math_advanced_test_ns as _mod_raw
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.backends.numpy.eager._math_advanced_test_ns import global_eager_registry
 from tests.testing_utils import (
     EagerBoundCallable,
@@ -674,5 +675,5 @@ def test_math_matrix_utils_simple_forwards() -> None:
     assert _np_diagonal_(db) == 4
     assert _np_indices_(db) == 5
     assert _np_mask_indices_(db) == 6
-    assert type(_np_linearoperatorblockdiag(db)).__name__ == "LinearOperatorBlockDiag"
-    assert type(_np_linearoperatordiag(db)).__name__ == "LinearOperatorDiag"
+    assert describe_type_name(_np_linearoperatorblockdiag(db)) == "LinearOperatorBlockDiag"
+    assert describe_type_name(_np_linearoperatordiag(db)) == "LinearOperatorDiag"

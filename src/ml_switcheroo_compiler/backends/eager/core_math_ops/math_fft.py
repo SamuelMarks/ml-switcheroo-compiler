@@ -2,16 +2,42 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
+import typing
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
+    BackendOperand,
+    EagerCallableProtocol,
     global_eager_registry,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+
+
+@typing.runtime_checkable
+class _FftfreqNamespaceProto(typing.Protocol):
+    """Protocol for FFT namespaces exposing `fftfreq`."""
+
+    fftfreq: EagerCallableProtocol
+
+
+def _call_fftfreq(
+    fft_ns: BackendOperand | _FftfreqNamespaceProto,
+    *args: BackendArg,
+    **kwargs: BackendArg,
+) -> BackendArg:
+    """Invoke `fftfreq` when `fft_ns` exposes a callable `fftfreq` attribute.
+
+    Args:
+        fft_ns (BackendOperand | _FftfreqNamespaceProto): Candidate FFT namespace or `None`.
+        *args (BackendArg): Positional arguments forwarded to `fftfreq`.
+        **kwargs (BackendArg): Keyword arguments forwarded to `fftfreq`.
+
+    Returns:
+        BackendArg: Discrete Fourier Transform sample frequencies, or `None` if unavailable.
+    """
+    return fft_ns.fftfreq(*args, **kwargs) if isinstance(fft_ns, _FftfreqNamespaceProto) else None
 
 
 @global_eager_registry.register("Fft")
@@ -29,7 +55,7 @@ def _fft(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.fft(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("fft")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Rfft")
@@ -47,7 +73,7 @@ def _rfft(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.rfft(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("rfft")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Fft2")
@@ -65,7 +91,7 @@ def _fft2(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.fft2(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("fft2")(*args, **kwargs) if fft_mod else None
 
 
 def _slice_fftconvolve_output(
@@ -150,16 +176,16 @@ def _fftconvolve(
     a2_nd = a2.reshape(s2)
     resolved_axes = tuple(range(ndim)) if axes is None else axes
     is_real = not (np_mod.iscomplexobj(a1_nd) or np_mod.iscomplexobj(a2_nd))
-    fft_lib = adapt_backend_module(np_mod).require_symbol("fft")
+    fft_lib = adapt_backend_module(np_mod)
 
     if is_real:
-        f1 = fft_lib.rfftn(a1_nd, s=conv_shape, axes=resolved_axes)
-        f2 = fft_lib.rfftn(a2_nd, s=conv_shape, axes=resolved_axes)
-        out = fft_lib.irfftn(f1 * f2, s=conv_shape, axes=resolved_axes)
+        f1 = fft_lib.require_op("fft.rfftn")(a1_nd, s=conv_shape, axes=resolved_axes)
+        f2 = fft_lib.require_op("fft.rfftn")(a2_nd, s=conv_shape, axes=resolved_axes)
+        out = fft_lib.require_op("fft.irfftn")(f1 * f2, s=conv_shape, axes=resolved_axes)
     else:
-        f1 = fft_lib.fftn(a1_nd, s=conv_shape, axes=resolved_axes)
-        f2 = fft_lib.fftn(a2_nd, s=conv_shape, axes=resolved_axes)
-        out = fft_lib.ifftn(f1 * f2, s=conv_shape, axes=resolved_axes)
+        f1 = fft_lib.require_op("fft.fftn")(a1_nd, s=conv_shape, axes=resolved_axes)
+        f2 = fft_lib.require_op("fft.fftn")(a2_nd, s=conv_shape, axes=resolved_axes)
+        out = fft_lib.require_op("fft.ifftn")(f1 * f2, s=conv_shape, axes=resolved_axes)
 
     return _slice_fftconvolve_output(out, mode, s1, s2, ndim, np_mod)
 
@@ -179,7 +205,7 @@ def _fftfreq(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.fftfreq(*args, **kwargs) if fft_mod else None
+    return _call_fftfreq(fft_mod, *args, **kwargs)
 
 
 @global_eager_registry.register("Fftn")
@@ -197,7 +223,7 @@ def _fftn(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.fftn(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("fftn")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Fftnd")
@@ -217,7 +243,7 @@ def _fftnd(
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
     if adapt_backend_module(fft_mod).has_symbol("fftnd"):
         return adapt_backend_module(fft_mod).require_symbol("fftnd")(*args, **kwargs)
-    return fft_mod.fftn(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("fftn")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Fftshift")
@@ -235,7 +261,7 @@ def _fftshift(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.fftshift(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("fftshift")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Ifft")
@@ -253,7 +279,7 @@ def _ifft(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.ifft(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("ifft")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Ifft2")
@@ -271,7 +297,7 @@ def _ifft2(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.ifft2(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("ifft2")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Ifftn")
@@ -289,7 +315,7 @@ def _ifftn(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.ifftn(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("ifftn")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("Ifftshift")
@@ -307,7 +333,7 @@ def _ifftshift(
             BackendArg: Computed `BackendArg` output.
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
-    return fft_mod.ifftshift(*args, **kwargs) if fft_mod else None
+    return adapt_backend_module(fft_mod).require_op("ifftshift")(*args, **kwargs) if fft_mod else None
 
 
 @global_eager_registry.register("NpHfft")
@@ -326,5 +352,5 @@ def _np_hfft(
     """
     fft_mod = adapt_backend_module(backend_module).get_symbol("fft", None)
     if fft_mod and adapt_backend_module(fft_mod).has_symbol("hfft"):
-        return fft_mod.hfft(*args, **kwargs)
+        return adapt_backend_module(fft_mod).require_op("hfft")(*args, **kwargs)
     return _resolve_eager_mod(backend_module).fft.hfft(*args, **kwargs)

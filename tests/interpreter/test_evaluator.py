@@ -9,7 +9,7 @@ import pytest
 from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, LogicalNode, NodeDict
 
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
-from ml_switcheroo_compiler.core.errors import UnimplementedMathError
+from ml_switcheroo_compiler.core.errors import UnimplementedMathError, describe_type_name
 from ml_switcheroo_compiler.interpreter.environment import Environment
 from ml_switcheroo_compiler.interpreter.evaluator import _evaluate_node, _prepare_node_kwargs, evaluate_graph
 from ml_switcheroo_compiler.ir.core import ensure_attrs
@@ -419,7 +419,7 @@ def test_evaluator_base_eval_missing() -> None:
         op_name = "dummy2"
 
     strat = EagerEvaluator._get_strategy(DummyOp2)
-    assert type(strat).__name__ == "BackendExecuteOpStrategy"
+    assert describe_type_name(strat) == "BackendExecuteOpStrategy"
 
 
 def test_evaluator_base_eval_missing2() -> None:
@@ -480,7 +480,7 @@ def test_evaluator_base_eval_missing4() -> None:
 
     pytest.MonkeyPatch().setattr(DummyOp6, "eager_eval", None, raising=False)
     strat = EagerEvaluator._get_strategy(DummyOp6)
-    assert type(strat).__name__ == "CustomEagerEvalStrategy"
+    assert describe_type_name(strat) == "CustomEagerEvalStrategy"
 
 
 def test_evaluator_base_eval_missing5() -> None:

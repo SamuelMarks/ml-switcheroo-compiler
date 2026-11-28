@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import types
 import typing
+from unittest.mock import patch
 
 import pytest
 from ml_switcheroo_ir import NodeDict
-
-from tests.testing_utils import EagerBoundCallable, require_callable
 
 if typing.TYPE_CHECKING:
     from unittest.mock import MagicMock
@@ -96,7 +95,6 @@ class _TestStrategyMoreCoverageState(typing.TypedDict, total=False):
     os: types.ModuleType
     p: PipelineParallelStrategy
     p_nonexist: PreemptionCheckpointHandler
-    patch: EagerBoundCallable
     strategy: PipelineParallelStrategy
     tempfile: types.ModuleType
 
@@ -107,7 +105,7 @@ def _test_strategy_more_coverage_part_1(_state: _TestStrategyMoreCoverageState) 
     Args:
         _state: Shared test state dictionary.
     """
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     from ml_switcheroo_ir import IRGraph, IRNode
 
@@ -142,7 +140,7 @@ def _test_strategy_more_coverage_part_1(_state: _TestStrategyMoreCoverageState) 
             "RemoteValue": RemoteValue,
         }
     )
-    _state.update({"os": os, "patch": require_callable(patch)})
+    _state.update({"os": os})
     _state.update({"tempfile": tempfile})
 
 
@@ -152,10 +150,9 @@ def _test_strategy_more_coverage_part_2(_state: _TestStrategyMoreCoverageState) 
     Args:
         _state: Shared test state dictionary.
     """
-    PreemptionCheckpointHandler, os, patch, tempfile = (
+    PreemptionCheckpointHandler, os, tempfile = (
         _state["PreemptionCheckpointHandler"],
         _state["os"],
-        _state["patch"],
         _state["tempfile"],
     )
     with tempfile.TemporaryDirectory() as tmp_cp_dir:
@@ -190,9 +187,7 @@ def _test_strategy_more_coverage_part_2(_state: _TestStrategyMoreCoverageState) 
 
     p_nonexist = PreemptionCheckpointHandler("res", "/non/existent/dir/for/testing")
     _state.update({"p_nonexist": p_nonexist})
-    _state.update(
-        {"PreemptionCheckpointHandler": PreemptionCheckpointHandler, "os": os, "patch": require_callable(patch)}
-    )
+    _state.update({"PreemptionCheckpointHandler": PreemptionCheckpointHandler, "os": os})
     _state.update({"tempfile": tempfile})
 
 
@@ -208,7 +203,7 @@ def _test_strategy_more_coverage_part_3(_state: _TestStrategyMoreCoverageState) 
         _state["PipelineParallelismStrategy"],
         _state["RemoteValue"],
     )
-    os, p_nonexist, patch = _state["os"], _state["p_nonexist"], _state["patch"]
+    os, p_nonexist = _state["os"], _state["p_nonexist"]
     assert p_nonexist.restore_latest_checkpoint() is None
 
     from ml_switcheroo_compiler.distributed.config_models import load_distributed_topologies
@@ -258,7 +253,6 @@ def _test_strategy_more_coverage_part_3(_state: _TestStrategyMoreCoverageState) 
         }
     )
     _state.update({"RemoteValue": RemoteValue, "os": os, "p_nonexist": p_nonexist})
-    _state.update({"patch": require_callable(patch)})
 
 
 def _test_strategy_more_coverage_part_4(_state: _TestStrategyMoreCoverageState) -> None:
@@ -267,8 +261,6 @@ def _test_strategy_more_coverage_part_4(_state: _TestStrategyMoreCoverageState) 
     Args:
         _state: Shared test state dictionary.
     """
-    from unittest.mock import patch
-
     IRNode, MagicMock, g, p = _state["IRNode"], _state["MagicMock"], _state["g"], _state["p"]
     with pytest.raises(ValueError):
         p.split_into_stages(g, 0)
@@ -301,7 +293,6 @@ def _test_strategy_more_coverage_part_4(_state: _TestStrategyMoreCoverageState) 
     _state.update(
         {"IRGraph": IRGraph, "IRNode": IRNode, "PipelineParallelismStrategy": PipelineParallelismStrategy, "g": g}
     )
-    _state.update({"patch": require_callable(patch)})
     _state.update({"strategy": strategy})
     _state.update({"MagicMock": MagicMock, "p": p})
 

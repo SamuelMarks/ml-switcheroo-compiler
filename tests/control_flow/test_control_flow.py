@@ -36,6 +36,7 @@ from ml_switcheroo_compiler.ops.control_flow_utils import _trace_function
 from ml_switcheroo_compiler.ops.unary.arithmetic import Negative
 from ml_switcheroo_compiler.tracing import ProxyTensor, global_tracing_state
 from tests.testing_utils import (
+    extract_test_data,
     extract_test_dtype,
     extract_test_shape,
     require_callable,
@@ -276,7 +277,7 @@ def test_vmap_eager() -> None:
             return t * 2
 
         res = require_callable(vmap)(func)(x)
-        assert np.array_equal(ensure_ndarray(res.data), np.array([2, 4, 6]))
+        assert np.array_equal(ensure_ndarray(extract_test_data(res)), np.array([2, 4, 6]))
 
 
 def test_pmap_eager() -> None:
@@ -300,7 +301,7 @@ def test_pmap_eager() -> None:
             return t * 2
 
         res = require_callable(pmap)(func)(x)
-        assert np.array_equal(ensure_ndarray(res.data), np.array([2, 4, 6]))
+        assert np.array_equal(ensure_ndarray(extract_test_data(res)), np.array([2, 4, 6]))
 
 
 def test_vmap_trace() -> None:
@@ -467,7 +468,7 @@ def test_vmap_tuple_axes() -> None:
         vmap_f = vmap(f, in_axes=(0,), out_axes=(0,))
         x = Tensor(np.array([1, 2]), TensorConfig((2,), DType.Int32, device))
         y = require_callable(vmap_f)(x)
-        assert np.array_equal(ensure_ndarray(y.data), np.array([-1, -2]))
+        assert np.array_equal(ensure_ndarray(extract_test_data(y)), np.array([-1, -2]))
 
 
 def test_new_control_flow_fori() -> None:

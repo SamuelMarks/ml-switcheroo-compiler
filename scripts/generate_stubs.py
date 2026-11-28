@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+import gc
 import inspect
 import json
 import keyword
 import os
+import types
 import typing
 
 from ml_switcheroo_compiler.backends.snapshot_grounding import (
@@ -14,6 +16,7 @@ from ml_switcheroo_compiler.backends.snapshot_grounding import (
     _resolve_default_snapshot_dir,
 )
 from ml_switcheroo_compiler.core.shape import IRAttrValue as AttributeValue
+from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 
 
 def _sanitize_default(default_str: str) -> str:
@@ -207,27 +210,41 @@ CORE_OPS: list[str] = [
 ]
 
 TENSOR_CLASS_STUB: list[str] = [
+    "StubIntOrFloat = builtins.int | builtins.float | builtins.bool",
+    "StubScalar = StubIntOrFloat | builtins.str | builtins.bytes | builtins.complex | None",
+    "StubSlice = builtins.slice[builtins.int | None, builtins.int | None, builtins.int | None]",
+    "",
     "class Tensor:",
-    "    shape: tuple[int, ...]",
-    "    dtype: str",
-    "    device: str",
-    "    ndim: int",
-    "    size: int",
-    (
-        "    def __init__(self, data: object = ..., shape: Sequence[int] | None = ..., dtype: str | "
-        "None = ...) -> None: ..."
-    ),
-    "    def __len__(self) -> int: ...",
-    "    def __getitem__(self, item: object) -> Tensor: ...",
-    "    def __add__(self, other: Tensor | float | int) -> Tensor: ...",
-    "    def __sub__(self, other: Tensor | float | int) -> Tensor: ...",
-    "    def __mul__(self, other: Tensor | float | int) -> Tensor: ...",
-    "    def __truediv__(self, other: Tensor | float | int) -> Tensor: ...",
+    "    shape: builtins.tuple[builtins.int, ...]",
+    "    dtype: builtins.str",
+    "    device: builtins.str",
+    "    ndim: builtins.int",
+    "    size: builtins.int",
+    "    def __init__(",
+    "        self,",
+    "        data: StubScalar | Sequence[StubScalar] | Sequence[Sequence[StubScalar]] | Tensor = ...,",
+    "        shape: Sequence[builtins.int] | None = ...,",
+    "        dtype: builtins.str | None = ...,",
+    "    ) -> None: ...",
+    "    def __len__(self) -> builtins.int: ...",
+    "    def __getitem__(",
+    "        self,",
+    "        item: builtins.int | StubSlice | Tensor | None"
+    " | builtins.tuple[builtins.int | StubSlice | Tensor | None, ...],",
+    "    ) -> Tensor: ...",
+    "    def __add__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...",
+    "    def __sub__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...",
+    "    def __mul__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...",
+    "    def __truediv__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...",
     "    def __neg__(self) -> Tensor: ...",
-    "    def numpy(self) -> object: ...",
-    "    def to(self, device: str) -> Tensor: ...",
-    "    def reshape(self, shape: Sequence[int]) -> Tensor: ...",
-    "    def transpose(self, axes: Sequence[int] | None = ...) -> Tensor: ...",
+    "    def numpy(self) -> Tensor: ...",
+    "    def to(self, device: builtins.str) -> Tensor: ...",
+    "    def reshape(self, shape: Sequence[builtins.int]) -> Tensor: ...",
+    "    def transpose(self, axes: Sequence[builtins.int] | None = ...) -> Tensor: ...",
+    "",
+    "StubInitData = StubScalar | Sequence[StubScalar] | Sequence[Sequence[StubScalar]] | Tensor",
+    "StubSliceElem = builtins.int | StubSlice | Tensor | None",
+    "StubSliceKey = StubSliceElem | builtins.tuple[StubSliceElem, ...]",
     "",
 ]
 
@@ -249,8 +266,13 @@ OP_SIGNATURES: dict[str, str] = {
     "clip": "(x: Tensor, min_val: Tensor | float, max_val: Tensor | float) -> Tensor",
     "concat": "(tensors: Sequence[Tensor], axis: int = ...) -> Tensor",
     "conv2d": (
-        "(input: Tensor, weight: Tensor, bias: Tensor | None = ..., stride: int | tuple[int, int] = "
-        "..., padding: str | int | tuple[int, int] = ...) -> Tensor"
+        "(\n"
+        "    input: Tensor,\n"
+        "    weight: Tensor,\n"
+        "    bias: Tensor | None = ...,\n"
+        "    stride: int | tuple[int, int] = ...,\n"
+        "    padding: str | int | tuple[int, int] = ...,\n"
+        ") -> Tensor"
     ),
     "cos": "(x: Tensor) -> Tensor",
     "cosh": "(x: Tensor) -> Tensor",
@@ -451,6 +473,24 @@ def _partition_item_params(params_data: AttributeValue) -> list[str]:
     return param_strs or ["*args: Tensor", "**kwargs: Tensor"]
 
 
+def _format_def_stub(name: str, param_strs: typing.Sequence[str], ret_type: str = "Tensor") -> str:
+    """Format a top-level `.pyi` `def` stub, wrapping parameters across lines when exceeding 120 characters.
+
+    Args:
+        name (str): Function identifier.
+        param_strs (typing.Sequence[str]): Formatted parameter strings.
+        ret_type (str): Return type annotation string.
+
+    Returns:
+        str: Single-line or multi-line PEP 484 function stub.
+    """
+    single = f"def {name}({', '.join(param_strs)}) -> {ret_type}: ..."
+    if len(single) <= 120:
+        return single
+    joined = ",\n    ".join(param_strs)
+    return f"def {name}(\n    {joined},\n) -> {ret_type}: ..."
+
+
 def _format_snapshot_item_stub(item: dict[str, AttributeValue], seen_funcs: set[str]) -> str | None:
     """Format a single snapshot item dictionary into a stub function line.
 
@@ -478,7 +518,7 @@ def _format_snapshot_item_stub(item: dict[str, AttributeValue], seen_funcs: set[
         raw_ret if (isinstance(raw_ret, str) and raw_ret.isidentifier() and raw_ret in SAFE_TYPES) else "Tensor"
     )
     seen_funcs.add(name)
-    return f"def {name}({', '.join(param_strs)}) -> {ret_type}: ..."
+    return _format_def_stub(name, param_strs, ret_type)
 
 
 def _generate_stubs_from_snapshot(data: typing.Mapping[str, AttributeValue], be_name: str, out_path: str) -> int:
@@ -495,6 +535,9 @@ def _generate_stubs_from_snapshot(data: typing.Mapping[str, AttributeValue], be_
     lines: list[str] = [
         f'"""Auto-generated high-fidelity type stubs for {be_name} from ml-ecosystem-snapshots."""',
         "",
+        "from __future__ import annotations",
+        "",
+        "import builtins",
         "from collections.abc import Sequence",
         "",
     ] + list(TENSOR_CLASS_STUB)
@@ -510,8 +553,6 @@ def _generate_stubs_from_snapshot(data: typing.Mapping[str, AttributeValue], be_
                     if stub_line is not None:
                         lines.append(stub_line)
 
-    lines.append("def __getattr__(name: str) -> Tensor: ...")
-
     stub_content: str = "\n".join(lines) + "\n"
     validate_pyi_stub(stub_content)
     with open(out_path, "w", encoding="utf-8") as f:
@@ -520,22 +561,63 @@ def _generate_stubs_from_snapshot(data: typing.Mapping[str, AttributeValue], be_
     return len(seen_funcs) - 4
 
 
-def _format_live_attr_stub(mod: AttributeValue, attr: str) -> str | None:
-    """Format a live module attribute into a stub function line.
+@typing.runtime_checkable
+class _LiveStubExportsProtocol(typing.Protocol):
+    """Protocol for synthetic modules exposing an explicit `stub_exports` symbol map."""
+
+    stub_exports: typing.Mapping[str, AttributeValue]
+
+
+def _format_ast_func_stub(func_node: ast.FunctionDef) -> str:
+    """Format an `ast.FunctionDef` node into a PEP 484 stub line.
 
     Args:
-        mod (AttributeValue): Imported module object.
-        attr (str): Attribute name on module.
+        func_node (ast.FunctionDef): Top-level function AST node.
 
     Returns:
-        str | None: Stub line or None if not callable.
+        str: Formatted `def name(...) -> Tensor: ...` stub line.
     """
-    try:
-        from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+    pos_nodes = [*func_node.args.posonlyargs, *func_node.args.args]
+    num_defaults = len(func_node.args.defaults)
+    first_default_idx = len(pos_nodes) - num_defaults
+    pos_args = [
+        f"{arg.arg}: Tensor{' = ...' if idx >= first_default_idx else ''}"
+        for idx, arg in enumerate(pos_nodes)
+        if arg.arg != "self"
+    ]
+    var_pos = f"*{func_node.args.vararg.arg}: Tensor" if func_node.args.vararg is not None else None
+    kw_only = [
+        f"{kw_arg.arg}: Tensor{' = ...' if kw_def is not None else ''}"
+        for kw_arg, kw_def in zip(func_node.args.kwonlyargs, func_node.args.kw_defaults)
+    ]
+    var_kw = f"**{func_node.args.kwarg.arg}: Tensor" if func_node.args.kwarg is not None else None
+    param_strs = list(pos_args)
+    if var_pos is not None:
+        param_strs.append(var_pos)
+    elif kw_only:
+        param_strs.append("*")
+    param_strs.extend(kw_only)
+    if var_kw is not None:
+        param_strs.append(var_kw)
+    return _format_def_stub(func_node.name, param_strs)
 
-        found, raw_obj = adapt_backend_module(mod).resolve_symbol(attr)
-        if not found or not callable(raw_obj):
-            return None
+
+def _format_live_callable_stub(
+    attr: str,
+    raw_obj: AttributeValue | TypedVariadicCallable[AttributeValue],
+) -> str | None:
+    """Format a live callable object into a stub function line using `inspect.signature`.
+
+    Args:
+        attr (str): Exported function identifier.
+        raw_obj (AttributeValue | TypedVariadicCallable[AttributeValue]): Candidate callable object.
+
+    Returns:
+        str | None: Stub line or `None` if `raw_obj` is not callable.
+    """
+    if not callable(raw_obj):
+        return None
+    try:
         sig = inspect.signature(raw_obj)
         pos_args: list[str] = []
         var_pos: str | None = None
@@ -561,7 +643,7 @@ def _format_live_attr_stub(mod: AttributeValue, attr: str) -> str | None:
         param_strs.extend(kw_only)
         if var_kw:
             param_strs.append(var_kw)
-        return f"def {attr}({', '.join(param_strs)}) -> Tensor: ..."
+        return _format_def_stub(attr, param_strs)
     except (
         AttributeError,
         ImportError,
@@ -573,7 +655,66 @@ def _format_live_attr_stub(mod: AttributeValue, attr: str) -> str | None:
         TypeError,
         ValueError,
     ):
-        return f"def {attr}(*args: Tensor, **kwargs: Tensor) -> Tensor: ..."
+        return _format_def_stub(attr, ["*args: Tensor", "**kwargs: Tensor"])
+
+
+def _collect_dict_callable_stubs(
+    sym_map: typing.Mapping[str, AttributeValue],
+    seen_funcs: set[str],
+) -> list[str]:
+    """Format callable entries from `sym_map` into stub lines while updating `seen_funcs`.
+
+    Args:
+        sym_map (typing.Mapping[str, AttributeValue]): Mapping of attribute names to live objects.
+        seen_funcs (set[str]): Mutable set of already emitted symbol names.
+
+    Returns:
+        list[str]: Newly emitted stub lines.
+    """
+    emitted: list[str] = []
+    for attr in sorted(sym_map.keys()):
+        if attr.startswith("_") or not attr.isidentifier() or keyword.iskeyword(attr) or attr in seen_funcs:
+            continue
+        stub_line = _format_live_callable_stub(attr, sym_map[attr])
+        if stub_line is not None:
+            emitted.append(stub_line)
+            seen_funcs.add(attr)
+    return emitted
+
+
+def _collect_live_module_stub_lines(
+    mod: AttributeValue | _LiveStubExportsProtocol | types.ModuleType,
+    seen_funcs: set[str],
+) -> list[str]:
+    """Collect stub function lines from a `_LiveStubExportsProtocol` or on-disk `types.ModuleType`.
+
+    Args:
+        mod (AttributeValue | _LiveStubExportsProtocol | types.ModuleType):
+            Imported module or synthetic stub export container.
+        seen_funcs (set[str]): Mutable set of already emitted symbol names.
+
+    Returns:
+        list[str]: Newly emitted stub lines.
+    """
+    emitted: list[str] = []
+    if isinstance(mod, _LiveStubExportsProtocol):
+        return _collect_dict_callable_stubs(mod.stub_exports, seen_funcs)
+    if isinstance(mod, types.ModuleType):
+        try:
+            fpath = inspect.getsourcefile(mod) or ""
+        except TypeError:
+            fpath = ""
+        if fpath and os.path.isfile(fpath):
+            with open(fpath, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=fpath)
+            for stmt in tree.body:
+                if isinstance(stmt, ast.FunctionDef) and not stmt.name.startswith("_") and stmt.name not in seen_funcs:
+                    emitted.append(_format_ast_func_stub(stmt))
+                    seen_funcs.add(stmt.name)
+            mod_dicts: list[dict[str, AttributeValue]] = [r for r in gc.get_referents(mod) if isinstance(r, dict)]
+            for ref in mod_dicts:
+                emitted.extend(_collect_dict_callable_stubs(ref, seen_funcs))
+    return emitted
 
 
 def _generate_stubs_from_live_module(fw_name: str | tuple[str, ...], be_name: str, out_path: str) -> int:
@@ -590,6 +731,9 @@ def _generate_stubs_from_live_module(fw_name: str | tuple[str, ...], be_name: st
     lines: list[str] = [
         f'"""Auto-generated high-fidelity type stubs for {be_name} from live module introspection."""',
         "",
+        "from __future__ import annotations",
+        "",
+        "import builtins",
         "from collections.abc import Sequence",
         "",
     ] + list(TENSOR_CLASS_STUB)
@@ -613,16 +757,8 @@ def _generate_stubs_from_live_module(fw_name: str | tuple[str, ...], be_name: st
             ValueError,
         ):
             continue
+        lines.extend(_collect_live_module_stub_lines(mod, seen_funcs))
 
-        for attr in sorted(dir(mod)):
-            if attr.startswith("_") or not attr.isidentifier() or keyword.iskeyword(attr) or attr in seen_funcs:
-                continue
-            stub_line = _format_live_attr_stub(mod, attr)
-            if stub_line is not None:
-                lines.append(stub_line)
-                seen_funcs.add(attr)
-
-    lines.append("def __getattr__(name: str) -> Tensor: ...")
     stub_content = "\n".join(lines) + "\n"
     if len(seen_funcs) > 2:
         validate_pyi_stub(stub_content)
@@ -645,15 +781,16 @@ def _generate_fallback_backend_stubs(be_name: str, out_path: str) -> int:
     lines: list[str] = [
         f'"""Auto-generated high-fidelity type stubs for {be_name} backend."""',
         "",
+        "from __future__ import annotations",
+        "",
+        "import builtins",
         "from collections.abc import Sequence",
         "",
     ] + list(TENSOR_CLASS_STUB)
 
     for op in sorted(CORE_OPS):
-        sig = OP_SIGNATURES.get(op, "(x: Tensor, *args: object, **kwargs: object) -> Tensor")
+        sig = OP_SIGNATURES.get(op, "(x: Tensor, *args: Tensor, **kwargs: Tensor) -> Tensor")
         lines.append(f"def {op}{sig}: ...")
-
-    lines.append("def __getattr__(name: str) -> Tensor: ...")
 
     fallback_content = "\n".join(lines) + "\n"
     validate_pyi_stub(fallback_content)

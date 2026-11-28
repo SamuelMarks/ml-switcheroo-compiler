@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import sys
 import threading
 import typing
 import weakref
@@ -466,8 +465,6 @@ class TracingState:
         Args:
             node (LogicalNode): The IR node to enrich.
         """
-        if "ml_switcheroo_compiler.core.config" not in sys.modules:
-            return
         from ml_switcheroo_compiler.core.config import config as active_config
 
         if _has_node_stream(node) and node.stream is None and active_config.current_stream != "default":

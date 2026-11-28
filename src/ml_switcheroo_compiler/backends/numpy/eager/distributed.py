@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os  # noqa: F401
+import os
 import time
 import types
 from multiprocessing.connection import Client, Connection, Listener
@@ -59,8 +59,6 @@ class TCPDistributedContext:
         self.listener: Listener | None = None
         self.recv_conns: list[Connection[BackendArg, BackendArg]] = []
         self.send_conns: list[Connection[BackendArg, BackendArg]] = []
-
-        import os  # noqa: F811
 
         import yaml
 
@@ -367,9 +365,9 @@ def _np_reduce_scatter(
         for t in all_tensors[1:]:
             reduced = reduced * t
     elif op_type == "max":
-        reduced = adapt_backend_module(backend_module).require_symbol("maximum").reduce(all_tensors)
+        reduced = adapt_backend_module(backend_module).require_op("maximum.reduce")(all_tensors)
     elif op_type == "min":
-        reduced = adapt_backend_module(backend_module).require_symbol("minimum").reduce(all_tensors)
+        reduced = adapt_backend_module(backend_module).require_op("minimum.reduce")(all_tensors)
     else:
         reduced = adapt_backend_module(backend_module).require_symbol("sum")(all_tensors, axis=0)
 
@@ -417,9 +415,9 @@ def _np_reduce(
         for t in all_tensors[1:]:
             reduced = reduced * t
     elif op_type == "max":
-        reduced = adapt_backend_module(backend_module).require_symbol("maximum").reduce(all_tensors)
+        reduced = adapt_backend_module(backend_module).require_op("maximum.reduce")(all_tensors)
     elif op_type == "min":
-        reduced = adapt_backend_module(backend_module).require_symbol("minimum").reduce(all_tensors)
+        reduced = adapt_backend_module(backend_module).require_op("minimum.reduce")(all_tensors)
     else:
         reduced = adapt_backend_module(backend_module).require_symbol("sum")(all_tensors, axis=0)
 

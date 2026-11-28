@@ -72,9 +72,7 @@ def _test_backward_tracing_sub_1(_state: _TestBackwardTracingState) -> None:
         _state: Shared test state dictionary.
     """
     mock_is_tracing = _state["mock_is_tracing"]
-    pytest.MonkeyPatch().setattr(
-        mock_is_tracing.__bool__, "return_value", True, raising=False
-    )  # Make truthy tests pass
+    assert bool(mock_is_tracing) is True
     _state.update({"mock_is_tracing": mock_is_tracing})
 
 

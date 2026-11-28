@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 """Parallel scan transformation pass converting sequential scan into parallel scan trees."""
 
 from __future__ import annotations

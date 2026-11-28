@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
@@ -190,7 +189,7 @@ def _cholesky_solve(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("cho_solve"):
-        return func.cho_solve(*args, **kwargs)
+        return adapt_backend_module(func).require_op("cho_solve")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("cho_solve"):
         return adapt_backend_module(mod).require_symbol("cho_solve")(*args, **kwargs)
 
@@ -221,7 +220,7 @@ def _banded_triangular_solve(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("solve_banded"):
-        return func.solve_banded(*args, **kwargs)
+        return adapt_backend_module(func).require_op("solve_banded")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("solve_banded"):
         return adapt_backend_module(mod).require_symbol("solve_banded")(*args, **kwargs)
 
@@ -253,15 +252,13 @@ def _matrix_power(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("matrix_power"):
-        return func.matrix_power(*args, **kwargs)
+        return adapt_backend_module(func).require_op("matrix_power")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("matrix_power"):
         return adapt_backend_module(mod).require_symbol("matrix_power")(*args, **kwargs)
 
     x, n = args[0], args[1]
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("linalg")
-        .matrix_power(adapt_backend_module(mod).require_symbol("asarray")(x), n)
+    return adapt_backend_module(mod).require_op("linalg.matrix_power")(
+        adapt_backend_module(mod).require_symbol("asarray")(x), n
     )
 
 
@@ -282,15 +279,13 @@ def _matrix_rank(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("matrix_rank"):
-        return func.matrix_rank(*args, **kwargs)
+        return adapt_backend_module(func).require_op("matrix_rank")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("matrix_rank"):
         return adapt_backend_module(mod).require_symbol("matrix_rank")(*args, **kwargs)
 
     x = args[0]
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("linalg")
-        .matrix_rank(adapt_backend_module(mod).require_symbol("asarray")(x))
+    return adapt_backend_module(mod).require_op("linalg.matrix_rank")(
+        adapt_backend_module(mod).require_symbol("asarray")(x)
     )
 
 
@@ -311,18 +306,14 @@ def _solve(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("solve"):
-        return func.solve(*args, **kwargs)
+        return adapt_backend_module(func).require_op("solve")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("solve"):
         return adapt_backend_module(mod).require_symbol("solve")(*args, **kwargs)
 
     a, b = args[0], args[1]
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("linalg")
-        .solve(
-            adapt_backend_module(mod).require_symbol("asarray")(a),
-            adapt_backend_module(mod).require_symbol("asarray")(b),
-        )
+    return adapt_backend_module(mod).require_op("linalg.solve")(
+        adapt_backend_module(mod).require_symbol("asarray")(a),
+        adapt_backend_module(mod).require_symbol("asarray")(b),
     )
 
 
@@ -343,19 +334,15 @@ def _tensorsolve(
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("tensorsolve"):
-        return func.tensorsolve(*args, **kwargs)
+        return adapt_backend_module(func).require_op("tensorsolve")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("tensorsolve"):
         return adapt_backend_module(mod).require_symbol("tensorsolve")(*args, **kwargs)
 
     a, b = args[0], args[1]
-    return (
-        adapt_backend_module(mod)
-        .require_symbol("linalg")
-        .tensorsolve(
-            adapt_backend_module(mod).require_symbol("asarray")(a),
-            adapt_backend_module(mod).require_symbol("asarray")(b),
-            **kwargs,
-        )
+    return adapt_backend_module(mod).require_op("linalg.tensorsolve")(
+        adapt_backend_module(mod).require_symbol("asarray")(a),
+        adapt_backend_module(mod).require_symbol("asarray")(b),
+        **kwargs,
     )
 
 

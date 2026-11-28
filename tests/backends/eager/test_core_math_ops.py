@@ -21,8 +21,9 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     EagerRegisteredCallable,
 )
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from ml_switcheroo_compiler.core.shape import OpValue
-from tests.testing_utils import EagerTensorProtocol, GenericNDArray, MockTestStub, extract_test_shape
+from tests.testing_utils import EagerTensorProtocol, GenericNDArray, MockTestStub, extract_test_shape, get_module_all
 
 
 class _BareMod(MockTestStub):
@@ -503,7 +504,7 @@ def FallbackBackend(hide_names: list[str]) -> MagicMock:
         MagicMock: Configured fallback backend mock.
     """
     hidden = set(hide_names)
-    allowed = [k for k in np.__all__ if k not in hidden] + ["nn"]
+    allowed = [k for k in get_module_all(np) if k not in hidden] + ["nn"]
     fb = MagicMock(spec=allowed, wraps=np)
     fb.nn = fb
     return fb
@@ -752,14 +753,16 @@ def test_all_core_math_ops_coverage() -> None:
         (
             fn
             for fn in global_eager_registry._registry.values()
-            if fn.__module__.startswith(cmo.__name__) and fn.__name__.startswith("_") and fn.__name__ in cmo.__all__
+            if describe_module_name(fn).startswith(describe_callable_name(cmo))
+            and describe_callable_name(fn).startswith("_")
+            and describe_callable_name(fn) in get_module_all(cmo)
         ),
-        key=lambda f: str(f.__name__),
+        key=lambda f: str(describe_callable_name(f)),
     )
     all_bk = AllBackend()
     arg = np.array([[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]])
     arg_int = np.array([[[1, 2], [3, 4]], [[5, 6], [7, 8]]])
-    hide = [fn.__name__[1:] for fn in ops]
+    hide = [describe_callable_name(fn)[1:] for fn in ops]
     fb = FallbackBackend(hide)
     for op in ops:
         _state: _TestAllCoreMathOpsCoverageState = {}
@@ -981,12 +984,13 @@ def test_empty_backend() -> None:
     ops = [
         fn
         for fn in global_eager_registry._registry.values()
-        if fn.__module__.startswith(mod.__name__) and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith(describe_callable_name(mod))
+        and describe_callable_name(fn).startswith("_")
     ]
     for op in ops:
         sig = inspect.signature(op)
         first_arg: int | np.ndarray[tuple[int, ...], np.dtype[np.float64]] = (
-            1 if "polygamma" in op.__name__ else arg.copy()
+            1 if "polygamma" in describe_callable_name(op) else arg.copy()
         )
         args_to_pass = [empty_bk, first_arg] + [arg.copy() for _ in range(max(len(sig.parameters) - 2, 0))]
         try:
@@ -1402,7 +1406,7 @@ def test_final_fftn() -> None:
 warnings.filterwarnings("ignore")
 
 
-class _BkSpecial:
+class _BkSpecial(MockTestStub):
     """Test class _BkSpecial."""
 
     class linalg:
@@ -1629,9 +1633,9 @@ class _BkSpecial:
 class _TestEvenMoreCoverageState(typing.TypedDict, total=False):
     """Typed shared state for `_test_even_more_coverage` split helpers."""
 
-    BkSpecial: type
+    BkSpecial: type[_BkSpecial]
     arg: GenericNDArray
-    bk: EagerTensorProtocol
+    bk: _BkSpecial
 
 
 def _test_even_more_coverage_sub_1(_state: _TestEvenMoreCoverageState) -> None:

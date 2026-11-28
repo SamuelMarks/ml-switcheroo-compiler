@@ -7,6 +7,7 @@ import collections.abc
 import sys
 import typing
 from collections.abc import Sequence
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -735,7 +736,6 @@ class _TestDispatchCollectiveExhaustiveState(typing.TypedDict, total=False):
     """Typed shared state for `_test_dispatch_collective_exhaustive` split helpers."""
 
     dispatch_collective: EagerBoundCallable
-    patch: EagerBoundCallable
     ranks_data: Sequence[NumpyTestArray]
     ranks_data_3: Sequence[NumpyTestArray]
     res_rs_sum: EagerTensorProtocol | OpValue
@@ -748,8 +748,6 @@ def _test_dispatch_collective_exhaustive_part_1(_state: _TestDispatchCollectiveE
     Args:
         _state: Shared test state dictionary.
     """
-    from unittest.mock import patch
-
     from ml_switcheroo_compiler.distributed.collectives import dispatch_collective
 
     t = np.array([1.0, 2.0], dtype=np.float32)
@@ -799,7 +797,6 @@ def _test_dispatch_collective_exhaustive_part_1(_state: _TestDispatchCollectiveE
     _state.update(
         {
             "dispatch_collective": require_callable(dispatch_collective),
-            "patch": require_callable(patch),
             "ranks_data": ranks_data,
             "ranks_data_3": ranks_data_3,
         }
@@ -814,9 +811,8 @@ def _test_dispatch_collective_exhaustive_part_2(_state: _TestDispatchCollectiveE
     Args:
         _state: Shared test state dictionary.
     """
-    dispatch_collective, patch, ranks_data, ranks_data_3 = (
+    dispatch_collective, ranks_data, ranks_data_3 = (
         _state["dispatch_collective"],
-        _state["patch"],
         _state["ranks_data"],
         _state["ranks_data_3"],
     )
@@ -867,7 +863,6 @@ def _test_dispatch_collective_exhaustive_part_2(_state: _TestDispatchCollectiveE
     _state.update(
         {
             "dispatch_collective": require_callable(dispatch_collective),
-            "patch": require_callable(patch),
             "ranks_data": ranks_data,
         }
     )
@@ -880,7 +875,7 @@ def _test_dispatch_collective_exhaustive_part_3(_state: _TestDispatchCollectiveE
     Args:
         _state: Shared test state dictionary.
     """
-    dispatch_collective, patch, t = _state["dispatch_collective"], _state["patch"], _state["t"]
+    dispatch_collective, t = _state["dispatch_collective"], _state["t"]
     with patch(
         "ml_switcheroo_compiler.backends.pytorch.distributed_collectives.pytorch_all_gather", return_value=t
     ) as mock_pt_ag:
@@ -910,9 +905,7 @@ def _test_dispatch_collective_exhaustive_part_3(_state: _TestDispatchCollectiveE
     ) as mock_jax_ar:
         dispatch_collective("AllReduce", t, backend="jax")
         assert mock_jax_ar.called
-    _state.update(
-        {"dispatch_collective": require_callable(dispatch_collective), "patch": require_callable(patch), "t": t}
-    )
+    _state.update({"dispatch_collective": require_callable(dispatch_collective), "t": t})
 
 
 def _test_dispatch_collective_exhaustive_part_4(_state: _TestDispatchCollectiveExhaustiveState) -> None:
@@ -921,7 +914,7 @@ def _test_dispatch_collective_exhaustive_part_4(_state: _TestDispatchCollectiveE
     Args:
         _state: Shared test state dictionary.
     """
-    dispatch_collective, patch, t = _state["dispatch_collective"], _state["patch"], _state["t"]
+    dispatch_collective, t = _state["dispatch_collective"], _state["t"]
     with patch(
         "ml_switcheroo_compiler.backends.jax.distributed_collectives.jax_all_gather", return_value=t
     ) as mock_jax_ag:

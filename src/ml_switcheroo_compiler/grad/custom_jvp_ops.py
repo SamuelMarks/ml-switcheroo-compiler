@@ -6,11 +6,17 @@ import typing
 import uuid
 from collections.abc import Sequence
 
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, Err, LogicalGraph, LogicalNode, Ok, Result
 
 from ml_switcheroo_compiler.core.config import ConfigContext, config
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import (
+    AutodiffFault,
+    CompilerDomainError,
+    CompilerError,
+    raise_compiler_boundary,
+)
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ir.callback_registry import register_custom_rule_handle
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
@@ -23,9 +29,10 @@ from .utils import (
     _IdDataProtocol,
     _unwrap_data,
     as_primal_tree,
+    require_variadic_callable,
 )
 
-CustomJVPRule = typing.Union[DifferentiableFn, LogicalGraph, None]  # noqa: UP007
+CustomJVPRule = typing.Union["None", DifferentiableFn, LogicalGraph]
 _EqT = typing.TypeVar("_EqT")
 
 
@@ -200,20 +207,19 @@ class CustomJVPFunction:
             PrimalTree: Computed output tensor or value.
         """
         if config.eager_mode or not global_tracing_state.is_tracing or self.jvp_rule is None:
-            _callable_fn_1: OpValue = self.fun
-            assert is_variadic_callable(_callable_fn_1)
-            return as_primal_tree(_callable_fn_1(*args, **kwargs))
+            callable_fn = require_variadic_callable(self.fun, "grad.custom_jvp", "CustomJVPFunction.__call__[eager]")
+            return as_primal_tree(callable_fn(*args, **kwargs))
 
         tensor_args = [a for a in args if isinstance(a, Tensor)]
         if not tensor_args:
-            _callable_fn_2: OpValue = self.fun
-            assert is_variadic_callable(_callable_fn_2)
-            return as_primal_tree(_callable_fn_2(*args, **kwargs))
+            callable_fn = require_variadic_callable(
+                self.fun, "grad.custom_jvp", "CustomJVPFunction.__call__[no_tensor]"
+            )
+            return as_primal_tree(callable_fn(*args, **kwargs))
 
         with ConfigContext(eager_mode=True):
-            _callable_fn_3: OpValue = self.fun
-            assert is_variadic_callable(_callable_fn_3)
-            sample_out = _callable_fn_3(*args, **kwargs)
+            callable_fn = require_variadic_callable(self.fun, "grad.custom_jvp", "CustomJVPFunction.__call__[sample]")
+            sample_out = callable_fn(*args, **kwargs)
 
         out_shape = _extract_shape(sample_out)
         out_dtype = _resolve_dtype_value(sample_out)
@@ -279,6 +285,42 @@ def custom_jvp(fun: DifferentiableFn) -> CustomJVPFunction:
     return CustomJVPFunction(fun)
 
 
+def _run_custom_jvp_rule_result(
+    fun: CustomJVPFunction,
+    primals_seq: Sequence[PrimalTree | OpValue],
+    tangents_seq: Sequence[PrimalTree | OpValue],
+) -> Result[CompilerDomainError, tuple[PrimalTree, PrimalTree]]:
+    """Execute a registered custom JVP rule returning ``Result[CompilerDomainError, ...]``.
+
+    Args:
+        fun (CustomJVPFunction): ``CustomJVPFunction`` with a registered ``jvp_rule``.
+        primals_seq (Sequence[PrimalTree | OpValue]): Sequence of primal arguments.
+        tangents_seq (Sequence[PrimalTree | OpValue]): Sequence of tangent arguments.
+
+    Returns:
+        Result[CompilerDomainError, tuple[PrimalTree, PrimalTree]]: ``Ok((primal_out, tangent_out))`` or ``Err``.
+    """
+    if fun.jvp_rule is None:
+        return Err(AutodiffFault(mode="jvp", op_type=None, node_id=None, reason="CustomJVPFunction has no jvp_rule"))
+    try:
+        with ConfigContext(eager_mode=True):
+            jvp_callable = require_variadic_callable(fun.jvp_rule, "grad.custom_jvp", "_run_custom_jvp_rule")
+            try:
+                res = jvp_callable(primals_seq, tangents_seq)
+            except TypeError:
+                res = jvp_callable(*primals_seq, *tangents_seq)
+
+            if isinstance(res, (tuple, list)) and len(res) == 2:
+                val = as_primal_tree(res[0])
+                out_tan = as_primal_tree(res[1])
+            else:
+                val = fun(*primals_seq)
+                out_tan = as_primal_tree(res)
+        return Ok((val, out_tan))
+    except CompilerError as exc:
+        return Err(exc.domain_error)
+
+
 def _run_custom_jvp_rule(
     fun: CustomJVPFunction,
     primals_seq: Sequence[PrimalTree | OpValue],
@@ -293,22 +335,8 @@ def _run_custom_jvp_rule(
 
     Returns:
         tuple[PrimalTree, PrimalTree]: Tuple of `(primal_output, tangent_output)`.
-    """
-    with ConfigContext(eager_mode=True):
-        assert fun.jvp_rule is not None
-        try:
-            _callable_fn_4: OpValue = fun.jvp_rule
-            assert is_variadic_callable(_callable_fn_4)
-            res = _callable_fn_4(primals_seq, tangents_seq)
-        except TypeError:
-            _callable_fn_5: OpValue = fun.jvp_rule
-            assert is_variadic_callable(_callable_fn_5)
-            res = _callable_fn_5(*primals_seq, *tangents_seq)
 
-        if isinstance(res, (tuple, list)) and len(res) == 2:
-            val = as_primal_tree(res[0])
-            out_tan = as_primal_tree(res[1])
-        else:
-            val = fun(*primals_seq)
-            out_tan = as_primal_tree(res)
-    return val, out_tan
+    Raises:
+        CompilerError: If ``fun.jvp_rule`` is missing or invalid.
+    """
+    return raise_compiler_boundary(_run_custom_jvp_rule_result(fun, primals_seq, tangents_seq))

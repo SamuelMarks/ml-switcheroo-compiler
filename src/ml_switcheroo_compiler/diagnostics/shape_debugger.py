@@ -15,7 +15,7 @@ from ml_switcheroo_ir import LogicalGraph
 
 from ml_switcheroo_compiler import ops
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 
 if typing.TYPE_CHECKING:
@@ -75,8 +75,10 @@ def debug_shapes(
         dummy_input = ops.zeros(input_shape, dtype=DType.Float64)
         res += row_fmt.format(name="input", shape=input_shape, dtype="float64")
 
-        assert is_variadic_callable(model_func)
-        raw_out = model_func(dummy_input)
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+        callable_model = require_variadic_callable(model_func, "diagnostics.shape_debugger", "model_func")
+        raw_out = callable_model(dummy_input)
         if isinstance(raw_out, _ShapedOutputProtocol):
             res += row_fmt.format(name="output", shape=raw_out.shape, dtype="float64")
         else:

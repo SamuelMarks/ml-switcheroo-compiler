@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sys
+import importlib
 import typing
 
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -21,15 +21,12 @@ def _get_keras_module() -> BackendArg | None:
     """Safely obtain or import keras module.
 
     Returns:
-        Optional[object]: Keras module if present, else None.
+        BackendArg | None: Keras module if present, else None.
     """
-    keras = sys.modules.get("keras")
-    if keras is None:
-        try:
-            keras = __import__("keras")
-        except ImportError:
-            keras = None
-    return keras
+    try:
+        return importlib.import_module("keras")
+    except ImportError:
+        return None
 
 
 def _convert_arg(arg: BackendArg, keras: BackendArg | None) -> BackendArg:

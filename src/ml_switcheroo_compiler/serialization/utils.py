@@ -10,7 +10,7 @@ from types import ModuleType
 from ml_switcheroo_ir import IRGraph
 
 from ml_switcheroo_compiler.backends.eager_registry import ShapeProtocol
-from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim
 
 TensorLike = OpValue
 
@@ -36,8 +36,39 @@ def _ensure_util_bytes(val: OpValue | bytes | bytearray | memoryview) -> bytes:
     Returns:
         bytes: Raw bytes.
     """
-    assert isinstance(val, bytes)
-    return val
+    from ml_switcheroo_compiler.core.errors import require_instance
+
+    return require_instance(val, bytes, "serialization.utils", "_ensure_util_bytes")
+
+
+def _require_weights_mapping(val: OpValue) -> dict[str, OpValue]:
+    """Narrow ``val`` to a weights dictionary or raise ``CompilerError`` (``InvariantViolationFault``).
+
+    Args:
+        val (OpValue): Candidate weights mapping.
+
+    Returns:
+        dict[str, OpValue]: Verified string-keyed weights dictionary.
+    """
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if isinstance(val, Mapping):
+        return {str(k): v for k, v in val.items()}
+    return raise_compiler_boundary(
+        Err(
+            InvariantViolationFault(
+                subsystem="serialization",
+                invariant="weights_mapping_required",
+                context=describe_type_name(val),
+            )
+        )
+    )
 
 
 @typing.runtime_checkable
@@ -278,9 +309,9 @@ def concatenate_arrays(arrays: list[TensorLike]) -> TensorLike:
         TensorLike: Concatenated array.
     """
     from ml_switcheroo_compiler import ops
+    from ml_switcheroo_compiler.core.shape import require_variadic_callable
 
-    _callable_fn_1: OpValue = ops.concatenate
-    assert is_variadic_callable(_callable_fn_1)
+    _callable_fn_1 = require_variadic_callable(ops.concatenate, "serialization.utils", "concatenate")
     return _callable_fn_1(arrays, axis=0)
 
 
@@ -293,9 +324,11 @@ def is_numpy_array(array: OpValue) -> bool:
     Returns:
         bool: True if array is a numpy array or array-like.
     """
+    from ml_switcheroo_compiler.core.errors import describe_module_name
+
     cand_arr: OpValue | _NumpyMethodProtocol | _ArrayInterfaceProtocol = array
     return (
-        type(cand_arr).__module__ == "numpy"
+        describe_module_name(cand_arr) == "numpy"
         or isinstance(cand_arr, _NumpyMethodProtocol)
         or isinstance(cand_arr, _ArrayInterfaceProtocol)
     )
@@ -489,10 +522,10 @@ def get_npz_bytes(weights: OpValue) -> bytes:
     if _is_get_npz_bytes_backend(backend):
         return _ensure_util_bytes(backend.get_npz_bytes(weights))
 
-    assert isinstance(weights, Mapping)
+    weights_map = _require_weights_mapping(weights)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
-        for k, v in weights.items():
+        for k, v in weights_map.items():
             k_str = str(k)
             name = k_str if k_str.endswith(".npy") else f"{k_str}.npy"
             zf.writestr(name, _tensor_to_npy_bytes(v))
@@ -593,11 +626,30 @@ def parse_npz(file_obj: str | bytes | io.IOBase | TensorLike) -> dict[str, Tenso
             target = file_obj
         if _is_get_module_backend(active_be):
             active_mod = active_be.get_module()
-            assert _is_loadable_mod(active_mod)
-            with active_mod.load(target) as data:
-                assert _is_npz_files(data)
-                return {k: data[k] for k in data.files}
-        assert isinstance(target, (str, os.PathLike, io.BytesIO))
+            if _is_loadable_mod(active_mod):
+                with active_mod.load(target) as data:
+                    if _is_npz_files(data):
+                        return {k: data[k] for k in data.files}
+                    from ml_switcheroo_compiler.core.errors import require_invariant
+
+                    require_invariant(False, "serialization.utils", "npz_files_protocol", "missing files attr")
+            from ml_switcheroo_compiler.core.errors import require_invariant
+
+            require_invariant(False, "serialization.utils", "loadable_backend_module", "missing load method")
+        if not isinstance(target, (str, os.PathLike, io.BytesIO)):
+            from ml_switcheroo_ir import Err
+
+            from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="serialization.utils",
+                        invariant="zipfile_target_type",
+                        context="invalid npz target",
+                    )
+                )
+            )
         with zipfile.ZipFile(target, "r") as zf:
             return {
                 name[:-4] if name.endswith(".npy") else name: _decode_npy_payload(zf.read(name))

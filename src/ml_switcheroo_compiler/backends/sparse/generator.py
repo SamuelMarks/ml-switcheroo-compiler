@@ -27,6 +27,7 @@ from ml_switcheroo_compiler.backends.sparse.types import (
 from ml_switcheroo_compiler.backends.sparse.types import (
     zeros as _sparse_zeros,
 )
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable, extract_data
 
 
@@ -499,7 +500,11 @@ class SparseGenerator(PythonStringGenerator):
                 if idx < len(graph.inputs):
                     feed_dict[graph.inputs[idx]] = extract_data(arg)
             active_be = get_active_backend()
-            eval_be = BackendRegistry.get("pure_python") if active_be.__name__ == "SparseCodeGenerator" else active_be
+            eval_be = (
+                BackendRegistry.get("pure_python")
+                if describe_callable_name(active_be) == "SparseCodeGenerator"
+                else active_be
+            )
             res_dict = evaluate_graph(graph, feed_dict, backend=eval_be)
             if not graph.outputs:
                 return res_dict

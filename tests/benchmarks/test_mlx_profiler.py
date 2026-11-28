@@ -173,12 +173,7 @@ def test_prepare_mlx_inputs_exhaustive() -> None:
             """
             pass
 
-    class CustomMlxArray(MockTestStub):
-        """Custom MLX array simulator."""
-
-        __module__ = "mlx.core"
-
-    CustomMlxArray.__name__ = "array"
+    CustomMlxArray = type("array", (MockTestStub,), {"__module__": "mlx.core"})
 
     mock_mx = MagicMock()
     mock_mx.array = DummyArrayType
@@ -217,12 +212,7 @@ def test_prepare_ordered_inputs_branches() -> None:
             """
             pass
 
-    class CustomMlxArray(MockTestStub):
-        """Custom MLX array simulator."""
-
-        __module__ = "mlx.core"
-
-    CustomMlxArray.__name__ = "array"
+    CustomMlxArray = type("array", (MockTestStub,), {"__module__": "mlx.core"})
 
     mock_mx = MagicMock()
     mock_mx.array = DummyArrayType
@@ -263,12 +253,7 @@ def _test_mlx_profiler_compile_and_execute_part_1(_state: _TestMlxProfilerCompil
         res_none = profiler.profile_graph(IRGraph(), {}, num_iters=2)
         assert res_none["latency_ms"] == 0.0
 
-    class CustomMlxArray:
-        """Custom MLX array simulator."""
-
-        __module__ = "mlx.core"
-
-    CustomMlxArray.__name__ = "array"
+    CustomMlxArray = type("array", (), {"__module__": "mlx.core"})
     CustomMlxArray()
 
     g_ops = IRGraph()

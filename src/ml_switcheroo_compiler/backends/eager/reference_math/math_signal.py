@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -543,7 +542,7 @@ def _np_softmax(
     e_x = adapt_backend_module(arr_mod).require_symbol("exp")(
         a - adapt_backend_module(arr_mod).require_symbol("max")(a, axis=axis, keepdims=True)
     )
-    return e_x / e_x.sum(axis=axis, keepdims=True)
+    return e_x / adapt_backend_module(e_x).require_op("sum")(axis=axis, keepdims=True)
 
 
 @global_eager_registry.register("Sigmoid")

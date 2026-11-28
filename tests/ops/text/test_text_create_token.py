@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import numpy as np
 
 import ml_switcheroo_compiler.ops.text as text_mod
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 from tests.testing_utils import GenericNDArray
 
@@ -233,8 +234,9 @@ def test_ops_text_create_token() -> None:
     Returns:
         None
     """
-    assert type(text_mod.CreateToken).__name__ == "type"
-    assert type(text_mod.create_token).__name__ == "function"
+    assert describe_type_name(text_mod.CreateToken) == "CreateToken"
+    assert describe_type_name(type(text_mod.CreateToken)) == "type"
+    assert describe_type_name(text_mod.create_token) == "function"
 
     from ml_switcheroo_compiler.core.shape import ShapeProtocol
 

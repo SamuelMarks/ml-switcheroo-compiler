@@ -11,7 +11,6 @@ import pytest
 from ml_switcheroo_compiler.backends.eager_registry import EagerOpRegistry, coerce_bytes
 from tests.testing_utils import (
     MockTestStub,
-    adapt_backend_module,
     coerce_numeric,
     coerce_operand_list,
     extract_test_shape,
@@ -255,9 +254,10 @@ def test_eager_registry_narrowing_and_schema_hooks() -> None:
     assert EagerOpCallable is not None
     assert "CustomVJP" in CORE_EAGER_OP_TABLE
 
+    import pydantic
+
     assert _passthrough_tensor_val(7) == 7
-    dummy_handler = adapt_backend_module(np).asarray([0.0])
-    schema = EagerTensorProtocol.__get_pydantic_core_schema__(int, dummy_handler)
+    schema = pydantic.TypeAdapter(EagerTensorProtocol).core_schema
     assert isinstance(schema, dict) and schema["type"] == "function-plain"
 
     assert coerce_int(5) == 5

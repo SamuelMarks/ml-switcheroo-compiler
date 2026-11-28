@@ -8,7 +8,7 @@ import ml_switcheroo_compiler.ops._vision_registry as vision_reg
 import ml_switcheroo_compiler.ops.audio as audio_pkg
 import ml_switcheroo_compiler.ops.image as image_mod
 import ml_switcheroo_compiler.ops.tensor as tensor_mod
-from tests.testing_utils import adapt_backend_module
+from tests.testing_utils import adapt_backend_module, get_module_all
 
 
 class _MockDimWithId:
@@ -64,18 +64,18 @@ def test_package_and_module_inits() -> None:
     # 1. ops.image exports
     assert adapt_backend_module(image_mod).has_symbol("resize")
     assert adapt_backend_module(image_mod).has_symbol("gaussian_blur")
-    assert len(image_mod.__all__) > 0
+    assert len(get_module_all(image_mod)) > 0
 
     # 2. ops.tensor exports
     assert adapt_backend_module(tensor_mod).has_symbol("allclose")
     assert adapt_backend_module(tensor_mod).has_symbol("take_along_axis")
-    assert "allclose" in tensor_mod.__all__
+    assert "allclose" in get_module_all(tensor_mod)
 
     # 3. ops.audio, _math_registry, _nn_registry, _vision_registry
-    assert audio_pkg.__all__ == []
-    assert math_reg.__all__ == []
-    assert nn_reg.__all__ == []
-    assert vision_reg.__all__ == []
+    assert get_module_all(audio_pkg) == []
+    assert get_module_all(math_reg) == []
+    assert get_module_all(nn_reg) == []
+    assert get_module_all(vision_reg) == []
 
     # 4. backends.pure_python
     import ml_switcheroo_compiler.backends.pure_python as pure_python_pkg

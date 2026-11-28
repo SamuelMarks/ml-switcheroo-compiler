@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, broadcast_shapes, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, register_op
@@ -54,7 +55,7 @@ def argsort(
         backend = _pt_mod.get_active_backend()
         kind = "stable" if is_stable else "quicksort"
         data = backend.execute_op(
-            "ArgSort", (operand.data if type(operand).__name__ == "Tensor" else operand), axis=axis, kind=kind
+            "ArgSort", (operand.data if describe_type_name(operand) == "Tensor" else operand), axis=axis, kind=kind
         )
         return Tensor(data, TensorConfig(operand.shape, DType.Int32, operand.device))
     inputs = [operand]
@@ -83,7 +84,7 @@ def sort(
         backend = _pt_mod.get_active_backend()
         kind = "stable" if is_stable else "quicksort"
         data = backend.execute_op(
-            "Sort", (operand.data if type(operand).__name__ == "Tensor" else operand), axis=axis, kind=kind
+            "Sort", (operand.data if describe_type_name(operand) == "Tensor" else operand), axis=axis, kind=kind
         )
         return Tensor(
             backend.array(data),

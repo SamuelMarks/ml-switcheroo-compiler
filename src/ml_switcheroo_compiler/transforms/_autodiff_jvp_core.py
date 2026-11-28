@@ -2,18 +2,34 @@
 
 from __future__ import annotations
 
+import ast
 import inspect
 import typing
 import uuid
-from collections.abc import Callable, Sequence  # noqa: F401
 
-from ml_switcheroo_ir import AttributeValue, IRGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, IRGraph, LogicalNode, Ok
 
 import ml_switcheroo_compiler.transforms.autodiff as _ad_mod
-from ml_switcheroo_compiler.core.errors import MissingJVPRuleError
+from ml_switcheroo_compiler.core.errors import AutodiffFault, MissingJVPRuleError, _opt_node_id, _opt_op_name
 from ml_switcheroo_compiler.core.shape import ShapeLike
+from ml_switcheroo_compiler.grad.typeclasses import (
+    SCALAR_TANGENT_MONOID,
+    GraphJvpRuleProtocol,
+    ScalarTangentElem,
+    TangentKind,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules import jvp_registry as _jvp_reg
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
-from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import JVPRuleCallable
+from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import JVPRuleCallable, get_jvp_dictionary
+
+_ORIG_GET_JVP = _jvp_reg.get_jvp
+
+_BINOP_TO_IR_OP: dict[type[ast.operator], str] = {
+    ast.Add: "Add",
+    ast.Sub: "Subtract",
+    ast.Mult: "Multiply",
+    ast.Div: "TrueDivide",
+}
 
 
 @typing.runtime_checkable
@@ -34,8 +50,58 @@ class JvpRuleCallable(typing.Protocol):
         ...
 
 
+def _scalar_tangent_for_node(graph: IRGraph, node_id: str) -> ScalarTangentElem | None:
+    """Extract a ``ScalarTangentElem`` if ``node_id`` is a scalar numeric ``Constant`` node.
+
+    Args:
+        graph (IRGraph): Computation graph.
+        node_id (str): Candidate tangent node identifier.
+
+    Returns:
+        ScalarTangentElem | None: ``ScalarTangentElem`` for scalar numeric constants, else ``None``.
+    """
+    node = graph.nodes.get(node_id)
+    if node is None or node.op_type != "Constant":
+        return None
+    val = node.attributes.get("value")
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        fval = float(val)
+        return ScalarTangentElem.zero() if fval == 0.0 else ScalarTangentElem.of(fval)
+    return None
+
+
+def _fold_scalar_add_tangents(graph: IRGraph, left_id: str, right_id: str) -> str | None:
+    """Simplify ``Add`` of scalar constant tangents using ``SCALAR_TANGENT_MONOID``.
+
+    Args:
+        graph (IRGraph): Target IR graph.
+        left_id (str): Left tangent node ID.
+        right_id (str): Right tangent node ID.
+
+    Returns:
+        str | None: Simplified tangent node ID when foldable, else ``None``.
+    """
+    lhs_tan = _scalar_tangent_for_node(graph, left_id)
+    rhs_tan = _scalar_tangent_for_node(graph, right_id)
+    if lhs_tan is not None and lhs_tan.kind == TangentKind.ZERO:
+        return right_id
+    if rhs_tan is not None and rhs_tan.kind == TangentKind.ZERO:
+        return left_id
+    if lhs_tan is not None and rhs_tan is not None:
+        combined = SCALAR_TANGENT_MONOID.semigroup.combine(lhs_tan, rhs_tan)
+        folded_id = f"jvp_const_{uuid.uuid4().hex[:6]}"
+        graph.nodes[folded_id] = LogicalNode(
+            id=folded_id,
+            op_type="Constant",
+            attributes={"value": combined.value},
+            shape_metadata=(),
+        )
+        return folded_id
+    return None
+
+
 def _get_input_tangents(new_graph: IRGraph, node: LogicalNode, tangents: dict[str, str]) -> list[str]:
-    """Get or create input tangents for a node.
+    """Get or create input tangents for a node using ``ScalarTangentElem.zero()`` materialization.
 
     Args:
         new_graph (IRGraph): The IR graph being constructed.
@@ -45,9 +111,8 @@ def _get_input_tangents(new_graph: IRGraph, node: LogicalNode, tangents: dict[st
     Returns:
         list[str]: A list of input tangent node IDs.
     """
-    from ml_switcheroo_ir import LogicalNode
-
-    input_tangents = []
+    zero_elem = SCALAR_TANGENT_MONOID.empty()
+    input_tangents: list[str] = []
     for inp in node.inputs:
         if inp in tangents:
             input_tangents.append(tangents[inp])
@@ -56,7 +121,7 @@ def _get_input_tangents(new_graph: IRGraph, node: LogicalNode, tangents: dict[st
             zeros_node = LogicalNode(
                 id=zero_id,
                 op_type="Constant",
-                attributes={"value": 0.0},
+                attributes={"value": zero_elem.value},
                 shape_metadata=new_graph.nodes[inp].shape_metadata,
             )
             new_graph.nodes[zero_id] = zeros_node
@@ -64,8 +129,42 @@ def _get_input_tangents(new_graph: IRGraph, node: LogicalNode, tangents: dict[st
     return input_tangents
 
 
+def _emit_jvp_binop(
+    graph: IRGraph,
+    op_node: ast.operator,
+    left_id: str,
+    right_id: str,
+    norm_shape: tuple[int | str, ...] | list[int | str] | None,
+) -> str:
+    """Emit or fold a binary operator AST node inside a JVP expression.
+
+    Args:
+        graph (IRGraph): Target IR graph.
+        op_node (ast.operator): Binary operator AST node.
+        left_id (str): Left operand IR node ID.
+        right_id (str): Right operand IR node ID.
+        norm_shape (tuple[int | str, ...] | list[int | str] | None): Expected shape metadata.
+
+    Returns:
+        str: Emitted or folded IR node ID.
+
+    Raises:
+        ValueError: If ``op_node`` is unsupported.
+    """
+    from ml_switcheroo_compiler.ops.base import emit_ir_node
+
+    if isinstance(op_node, ast.Add):
+        folded = _fold_scalar_add_tangents(graph, left_id, right_id)
+        if folded is not None:
+            return folded
+    op_type = _BINOP_TO_IR_OP.get(type(op_node))
+    if op_type is None:
+        raise ValueError(f"Unsupported binary operator in JVP expression: {type(op_node)}")
+    return emit_ir_node(graph, op_type, [left_id, right_id], norm_shape)
+
+
 def _compile_jvp_expr(expr_str: str, graph: IRGraph, shape_metadata: ShapeLike, inverse_map: dict[str, str]) -> str:
-    """Compile a JVP expression string into IR nodes.
+    """Compile a JVP expression string into IR nodes with ``SCALAR_TANGENT_MONOID`` simplification.
 
     Args:
         expr_str (str): The expression string.
@@ -76,11 +175,9 @@ def _compile_jvp_expr(expr_str: str, graph: IRGraph, shape_metadata: ShapeLike, 
     Returns:
         str: The ID of the final tangent node.
     """
-    import ast
-
     from ml_switcheroo_compiler.ops.base import emit_ir_node
 
-    node = ast.parse(expr_str, mode="eval").body
+    root = ast.parse(expr_str, mode="eval").body
     norm_shape: tuple[int | str, ...] | list[int | str] | None = (
         tuple(int(d) if isinstance(d, int) else str(d) for d in shape_metadata)
         if isinstance(shape_metadata, (list, tuple))
@@ -102,45 +199,31 @@ def _compile_jvp_expr(expr_str: str, graph: IRGraph, shape_metadata: ShapeLike, 
         if isinstance(ast_node, ast.Name):
             return inverse_map.get(ast_node.id, ast_node.id)
         if isinstance(ast_node, ast.BinOp):
-            left_id = _convert(ast_node.left)
-            right_id = _convert(ast_node.right)
-            op_map = {
-                ast.Add: "Add",
-                ast.Sub: "Subtract",
-                ast.Mult: "Multiply",
-                ast.Div: "TrueDivide",
-            }
-            op_type = op_map.get(type(ast_node.op))
-            if op_type is None:
-                raise ValueError(f"Unsupported binary operator in JVP expression: {type(ast_node.op)}")
-            return emit_ir_node(graph, op_type, [left_id, right_id], norm_shape)
+            return _emit_jvp_binop(graph, ast_node.op, _convert(ast_node.left), _convert(ast_node.right), norm_shape)
         if isinstance(ast_node, ast.UnaryOp):
             operand_id = _convert(ast_node.operand)
-            if isinstance(ast_node.op, ast.USub):
-                return emit_ir_node(graph, "Negative", [operand_id], norm_shape)
-            return operand_id
+            return (
+                emit_ir_node(graph, "Negative", [operand_id], norm_shape)
+                if isinstance(ast_node.op, ast.USub)
+                else operand_id
+            )
         if isinstance(ast_node, ast.Constant):
-            import uuid
-
-            from ml_switcheroo_ir import LogicalNode
-
             const_id = f"jvp_const_{uuid.uuid4().hex[:6]}"
             c_val: AttributeValue = ast_node.value if isinstance(ast_node.value, (int, float, str, bool)) else None
-            const_node = LogicalNode(
+            graph.nodes[const_id] = LogicalNode(
                 id=const_id,
                 op_type="Constant",
                 attributes={"value": c_val},
                 shape_metadata=(),
             )
-            graph.nodes[const_id] = const_node
             return const_id
         raise ValueError(f"Unsupported AST node in JVP expression: {type(ast_node)}")
 
-    return _convert(node)
+    return _convert(root)
 
 
 def _invoke_style2_jvp_rule(
-    jvp_func: JvpRuleCallable | JVPRuleCallable,
+    jvp_func: JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol,
     sig: inspect.Signature,
     new_graph: IRGraph,
     node: LogicalNode,
@@ -149,7 +232,7 @@ def _invoke_style2_jvp_rule(
     """Invoke a JVP rule using the 'style 2' parameter mapping.
 
     Args:
-        jvp_func (JvpRuleCallable | JVPRuleCallable): The JVP function.
+        jvp_func (JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol): The JVP function.
         sig (inspect.Signature): The signature of the JVP function.
         new_graph (IRGraph): The target IR graph.
         node (LogicalNode): The IR node.
@@ -159,8 +242,7 @@ def _invoke_style2_jvp_rule(
         str | tuple[str, ...] | UnconnectedGradients | None: The result of the JVP rule.
 
     Raises:
-        MissingJVPRuleError: If no forward-mode JVP rule is registered for the target operation in
-            `_invoke_style2_jvp_rule`.
+        MissingJVPRuleError: If executing ``jvp_func`` fails or ``jvp_func`` is not callable.
     """
     args = input_tangents + list(node.inputs)
     param_keys = [
@@ -170,8 +252,8 @@ def _invoke_style2_jvp_rule(
     ]
     call_args = args[: len(param_keys)]
 
-    safe_id_map = {}
-    inverse_map = {}
+    safe_id_map: dict[str, str] = {}
+    inverse_map: dict[str, str] = {}
     for i, orig_id in enumerate(call_args):
         safe_id = f"safe_id_{i}"
         safe_id_map[orig_id] = safe_id
@@ -180,7 +262,8 @@ def _invoke_style2_jvp_rule(
     safe_call_args = [safe_id_map[orig_id] for orig_id in call_args]
 
     try:
-        assert isinstance(jvp_func, JvpRuleCallable)
+        if not isinstance(jvp_func, JvpRuleCallable):
+            raise TypeError(f"JVP rule for {node.op_type} is not callable")
         expr = jvp_func(*safe_call_args)
         if isinstance(expr, str):
             return _ad_mod._compile_jvp_expr(expr, new_graph, node.shape_metadata, inverse_map)
@@ -196,11 +279,17 @@ def _invoke_style2_jvp_rule(
         TypeError,
         ValueError,
     ) as e:
-        raise MissingJVPRuleError(f"Failed to execute JVP rule for {node.op_type}: {e}") from e
+        fault = AutodiffFault(
+            mode="jvp",
+            op_type=_opt_op_name(node.op_type),
+            node_id=_opt_node_id(node.id),
+            reason=f"Failed to execute JVP rule for {node.op_type}: {e}",
+        )
+        raise MissingJVPRuleError(fault.reason, domain_error=fault) from e
 
 
 def _invoke_jvp_rule(
-    jvp_func: JvpRuleCallable | JVPRuleCallable,
+    jvp_func: JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol,
     new_graph: IRGraph,
     node: LogicalNode,
     input_tangents: list[str],
@@ -208,7 +297,7 @@ def _invoke_jvp_rule(
     """Invoke a JVP rule function, auto-detecting the style.
 
     Args:
-        jvp_func (JvpRuleCallable | JVPRuleCallable): The JVP function.
+        jvp_func (JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol): The JVP function.
         new_graph (IRGraph): The target IR graph.
         node (LogicalNode): The IR node.
         input_tangents (list[str]): The list of input tangents.
@@ -217,14 +306,13 @@ def _invoke_jvp_rule(
         str | tuple[str, ...] | UnconnectedGradients | None: The result of the JVP rule.
 
     Raises:
-        MissingJVPRuleError: If no forward-mode JVP rule is registered for the target operation in `_invoke_jvp_rule`.
+        MissingJVPRuleError: If no valid JVP signature matches or execution fails.
     """
-    import inspect
-
     sig = inspect.signature(jvp_func)
     if "graph" in sig.parameters and "node" in sig.parameters:
         try:
-            return jvp_func(new_graph, node, input_tangents[0] if len(input_tangents) == 1 else input_tangents)
+            tan_arg: list[str] | str = input_tangents[0] if len(input_tangents) == 1 else input_tangents
+            return jvp_func(new_graph, node, tan_arg)
         except (
             AttributeError,
             ImportError,
@@ -236,17 +324,84 @@ def _invoke_jvp_rule(
             TypeError,
             ValueError,
         ) as e:
-            raise MissingJVPRuleError(f"Failed to execute JVP rule for {node.op_type}: {e}") from e
+            fault = AutodiffFault(
+                mode="jvp",
+                op_type=_opt_op_name(node.op_type),
+                node_id=_opt_node_id(node.id),
+                reason=f"Failed to execute JVP rule for {node.op_type}: {e}",
+            )
+            raise MissingJVPRuleError(fault.reason, domain_error=fault) from e
 
-    # Style 2: real math rules with tangent parameters
     has_tangent_param = any("tangent" in p_name for p_name in sig.parameters)
     if len(sig.parameters) >= 2 and has_tangent_param:
         return _ad_mod._invoke_style2_jvp_rule(jvp_func, sig, new_graph, node, input_tangents)
 
     raw_node: LogicalNode | None = node
-    raise MissingJVPRuleError(
-        f"No valid JVP rule signature matched for {raw_node.op_type if raw_node is not None else None}"
+    reason = f"No valid JVP rule signature matched for {raw_node.op_type if raw_node is not None else None}"
+    fault = AutodiffFault(
+        mode="jvp",
+        op_type=_opt_op_name(raw_node.op_type if raw_node is not None else None),
+        node_id=_opt_node_id(raw_node.id if raw_node is not None else None),
+        reason=reason,
     )
+    raise MissingJVPRuleError(reason, domain_error=fault)
+
+
+def _emit_jvp_output_node(new_graph: IRGraph, node: LogicalNode, tangents: dict[str, str]) -> None:
+    """Emit a ``jvp_output_*`` ``Output`` node gathering or zero-filling output tangents.
+
+    Args:
+        new_graph (IRGraph): Target JVP graph.
+        node (LogicalNode): Primal ``Output`` node.
+        tangents (dict[str, str]): Mutable node-ID to tangent-ID mapping.
+    """
+    zero_elem = SCALAR_TANGENT_MONOID.empty()
+    out_tangent_ids: list[str] = []
+    for inp in node.inputs:
+        if inp in tangents:
+            out_tangent_ids.append(tangents[inp])
+        else:
+            zero_id = f"jvp_zeros_{uuid.uuid4().hex[:6]}"
+            new_graph.nodes[zero_id] = LogicalNode(
+                id=zero_id,
+                op_type="Constant",
+                attributes={"value": zero_elem.value},
+                shape_metadata=new_graph.nodes[inp].shape_metadata,
+            )
+            tangents[inp] = zero_id
+            out_tangent_ids.append(zero_id)
+
+    jvp_out_node_id = f"jvp_output_{uuid.uuid4().hex[:6]}"
+    new_graph.nodes[jvp_out_node_id] = LogicalNode(
+        id=jvp_out_node_id,
+        op_type="Output",
+        inputs=out_tangent_ids,
+        shape_metadata=(),
+    )
+    tangents[node.id] = jvp_out_node_id
+
+
+def _resolve_jvp_rule_witness(node: LogicalNode) -> JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol:
+    """Resolve the JVP rule witness for ``node`` via ``DifferentiableOpDictionary`` or patched ``get_jvp``.
+
+    Args:
+        node (LogicalNode): Primal node being differentiated.
+
+    Returns:
+        JvpRuleCallable | JVPRuleCallable | GraphJvpRuleProtocol: Resolved JVP rule callable.
+
+    Raises:
+        ValueError: If no JVP rule is registered for ``node.op_type``.
+    """
+    if _jvp_reg.get_jvp is _ORIG_GET_JVP:
+        dict_res = get_jvp_dictionary(node.op_type)
+        if not isinstance(dict_res, Ok) or dict_res.value.jvp_rule is None:
+            raise ValueError(f"Missing JVP rule for operation: {node.op_type}")
+        return _jvp_reg._JVP_REGISTRY.get(node.op_type, dict_res.value.jvp_rule)
+    try:
+        return _jvp_reg.get_jvp(node.op_type)
+    except ValueError:
+        raise ValueError(f"Missing JVP rule for operation: {node.op_type}") from None
 
 
 def _process_jvp_node(
@@ -254,7 +409,7 @@ def _process_jvp_node(
     node: LogicalNode,
     tangents: dict[str, str],
 ) -> None:
-    """Process a single node for JVP.
+    """Process a single node for forward-mode JVP via ``DifferentiableOpDictionary`` witnesses.
 
     Args:
         new_graph (IRGraph): The target IR graph.
@@ -263,57 +418,19 @@ def _process_jvp_node(
 
     Raises:
         ValueError: If a required JVP rule is missing.
+        MissingJVPRuleError: If the resolved JVP rule fails during invocation.
     """
-    from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import get_jvp
-
     if node.op_type == "Output":
-        import uuid
-
-        from ml_switcheroo_ir import LogicalNode
-
-        out_tangent_ids = []
-        for inp in node.inputs:
-            if inp in tangents:
-                out_tangent_ids.append(tangents[inp])
-            else:
-                zero_id = f"jvp_zeros_{uuid.uuid4().hex[:6]}"
-                zeros_node = LogicalNode(
-                    id=zero_id,
-                    op_type="Constant",
-                    attributes={"value": 0.0},
-                    shape_metadata=new_graph.nodes[inp].shape_metadata,
-                )
-                new_graph.nodes[zero_id] = zeros_node
-                tangents[inp] = zero_id
-                out_tangent_ids.append(zero_id)
-
-        jvp_out_node_id = f"jvp_output_{uuid.uuid4().hex[:6]}"
-        jvp_out_node = LogicalNode(
-            id=jvp_out_node_id,
-            op_type="Output",
-            inputs=out_tangent_ids,
-            shape_metadata=(),
-        )
-        new_graph.nodes[jvp_out_node_id] = jvp_out_node
-        tangents[node.id] = jvp_out_node_id
+        _emit_jvp_output_node(new_graph, node, tangents)
+        return
+    if node.op_type in ("Input", "Constant", "StopGradient") or not any(inp in tangents for inp in node.inputs):
         return
 
-    if node.op_type in ("Input", "Constant", "StopGradient"):
-        return
-
-    if not any(inp in tangents for inp in node.inputs):
-        return
-
-    try:
-        jvp_func: JvpRuleCallable | JVPRuleCallable = get_jvp(node.op_type)
-    except ValueError:
-        raise ValueError(f"Missing JVP rule for operation: {node.op_type}") from None
-
+    jvp_func = _resolve_jvp_rule_witness(node)
     input_tangents = _ad_mod._get_input_tangents(new_graph, node, tangents)
-
     try:
         out_tangent = _ad_mod._invoke_jvp_rule(jvp_func, new_graph, node, input_tangents)
-        if out_tangent is not None:
+        if out_tangent is not None and out_tangent != UnconnectedGradients.NONE:
             tangents[node.id] = str(out_tangent)
     except ValueError:
         raise ValueError(f"Missing JVP rule for operation: {node.op_type}") from None

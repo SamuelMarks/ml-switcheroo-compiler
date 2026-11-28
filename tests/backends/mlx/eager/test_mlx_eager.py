@@ -9,6 +9,7 @@ import pytest
 
 from ml_switcheroo_compiler.backends.mlx.eager import execute_op
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import MockTestStub, extract_test_shape
 
 if typing.TYPE_CHECKING:
@@ -91,7 +92,7 @@ def test_mlx_eager_coverage_part2() -> None:
         assert execute_op(cls, "Eye", n_mock, n_mock, k=1, dtype="float32") is not None
         with patch("mlx.core.take", side_effect=ValueError):
             res = execute_op(cls, "Take", mx.array([1, 2]), mx.array([0]), axis=0)
-            assert type(res).__name__ == "array"
+            assert describe_type_name(res) == "array"
         with (
             patch("mlx.core.take", side_effect=ValueError),
             patch("ml_switcheroo_compiler.backends.numpy.eager.execute_op", return_value=(1, 2)),

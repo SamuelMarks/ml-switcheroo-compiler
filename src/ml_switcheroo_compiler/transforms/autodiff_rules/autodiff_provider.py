@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.ops.base import emit_ir_node
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.grad.config_models import AutodiffRulesManifestModel
+    from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary
 
 
 @typing.runtime_checkable
@@ -194,21 +195,57 @@ def _resolve_variable_ref(
 
     Returns:
         str: Resolved node identifier or literal string.
+
+    Raises:
+        CompilerError: If a placeholder reference is malformed or missing its required AD context.
     """
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_node_id, _opt_op_name, raise_compiler_boundary
+
     if expr == "$cotangent":
-        assert cotangent is not None
+        if cotangent is None:
+            raise_compiler_boundary(
+                Err(
+                    AutodiffFault(
+                        mode="vjp",
+                        op_type=_opt_op_name(node.op_type),
+                        node_id=_opt_node_id(node.id),
+                        reason="$cotangent placeholder referenced without an active cotangent",
+                    )
+                )
+            )
         return cotangent
     if expr == "$output":
         raw_node: OpValue = node
         return str(raw_node.id) if isinstance(raw_node, _IdNodeProtocol) else ""
     if expr.startswith("$input["):
         match = re.match(r"\$input\[(\d+)\]", expr)
-        assert match is not None
+        if match is None:
+            raise_compiler_boundary(
+                Err(
+                    AutodiffFault(
+                        mode="vjp",
+                        op_type=_opt_op_name(node.op_type),
+                        node_id=_opt_node_id(node.id),
+                        reason=f"Malformed $input placeholder: {expr}",
+                    )
+                )
+            )
         return str(node.inputs[int(match.group(1))])
     if expr.startswith("$tangent["):
-        assert tangents is not None
         match = re.match(r"\$tangent\[(\d+)\]", expr)
-        assert match is not None
+        if tangents is None or match is None:
+            raise_compiler_boundary(
+                Err(
+                    AutodiffFault(
+                        mode="jvp",
+                        op_type=_opt_op_name(node.op_type),
+                        node_id=_opt_node_id(node.id),
+                        reason=f"Invalid or unbound $tangent placeholder: {expr}",
+                    )
+                )
+            )
         return tangents[int(match.group(1))]
     return expr
 
@@ -609,3 +646,38 @@ def get_jvp_from_data(op_type: str) -> Callable[[IRGraph, IRNode, typing.Sequenc
         return _parse_expression(graph, expr_str, node, tangents=tangents_list)
 
     return data_jvp
+
+
+def get_differentiable_op_from_data(
+    op_type: str,
+    *,
+    require_jvp: bool = False,
+    require_vjp: bool = False,
+) -> DifferentiableOpDictionary | None:
+    """Build a frozen ``DifferentiableOpDictionary`` witness from declarative AD manifests for ``op_type``.
+
+    Args:
+        op_type (str): Canonical IR operation name.
+        require_jvp (bool): When ``True``, require a resolved JVP rule.
+        require_vjp (bool): When ``True``, require a resolved VJP rule.
+
+    Returns:
+        DifferentiableOpDictionary | None: Frozen operator witness or ``None`` if required rules are absent.
+    """
+    from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary
+    from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import _adapt_jvp_witness
+
+    vjp_fn = get_vjp_from_data(op_type)
+    jvp_fn = get_jvp_from_data(op_type)
+    if require_vjp and vjp_fn is None:
+        return None
+    if require_jvp and jvp_fn is None:
+        return None
+    if vjp_fn is None and jvp_fn is None:
+        return None
+    adapted_jvp = _adapt_jvp_witness(jvp_fn) if jvp_fn is not None else None
+    return DifferentiableOpDictionary.from_graph_rules(
+        op_type,
+        jvp_rule=adapted_jvp,
+        vjp_rule=vjp_fn,
+    )

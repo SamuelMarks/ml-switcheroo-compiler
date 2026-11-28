@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 # auto-generate-all
-from ml_switcheroo_compiler.ops.reductions import adaptive_avg_pool2d, adaptive_max_pool2d  # noqa: F401
+from ml_switcheroo_compiler.ops.reductions import adaptive_avg_pool2d as adaptive_avg_pool2d
+from ml_switcheroo_compiler.ops.reductions import adaptive_max_pool2d as adaptive_max_pool2d
 
 from .attention import scaled_dot_product_attention as scaled_dot_product_attention
 from .conv import (

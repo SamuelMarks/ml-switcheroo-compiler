@@ -127,16 +127,18 @@ class ONNXCodeGenerator(_OnnxSerializerMixin, BaseGenerator):
             str: Text-proto or printable representation of the ONNX computation graph.
         """
         try:
-            from onnx import helper
+            import importlib
+
+            onnx_pkg = importlib.import_module("onnx")
+            helper = adapt_backend_module(onnx_pkg).require_symbol("helper")
 
             graph_def = self._build_onnx_graph(dynamic_axes)
             try:
-                from onnx import printer
-
-                res = printer.to_text(graph_def)
+                printer = adapt_backend_module(onnx_pkg).require_symbol("printer")
+                res = adapt_backend_module(printer).require_op("to_text")(graph_def)
                 return str(res)
             except (ImportError, AttributeError):
-                return str(helper.printable_graph(graph_def))
+                return str(adapt_backend_module(helper).require_op("printable_graph")(graph_def))
         except (ImportError, AttributeError):
             return self._generate_text_fallback()
 

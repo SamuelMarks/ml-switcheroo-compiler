@@ -11,6 +11,7 @@ import pytest
 from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, LogicalNode, NodeDict
 
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.ir.core import ensure_attrs
 from ml_switcheroo_compiler.transforms.passes.constant_folding import _evaluate_constant_node, constant_folding_pass
 from tests.testing_utils import GenericNDArray
@@ -199,7 +200,7 @@ def test_constant_folding_backend_item_branch() -> None:
         return_value={"n1": ScalarNoItem()},
     ):
         val2 = _evaluate_constant_node(node, ["c1"], graph, backend=None)
-        assert type(val2).__name__ == "ScalarNoItem"
+        assert describe_type_name(val2) == "ScalarNoItem"
 
     with mock.patch(
         "ml_switcheroo_compiler.transforms.passes.constant_folding.evaluate_graph",

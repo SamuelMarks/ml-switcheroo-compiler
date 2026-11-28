@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import ast
+import collections
 import contextvars
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import keyword
 import linecache
 import os
 import sys
 import tempfile
+import types
 import typing
 import uuid
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping, Sequence
 
 from ml_switcheroo_compiler.core.errors import CompilationError
 
@@ -21,6 +25,70 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core.shape import OpValue
 
 _NamespaceValT = typing.TypeVar("_NamespaceValT", "BackendArg", "OpValue")
+_MAX_CACHED_GENERATED_MODULES: int = 256
+_GENERATED_MODULES: collections.OrderedDict[str, types.ModuleType] = collections.OrderedDict()
+
+
+class _GeneratedKernelFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Meta-path finder resolving dynamically generated kernel modules for JIT/Dynamo introspection."""
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: types.ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        """Return a ``ModuleSpec`` when ``fullname`` matches a cached generated kernel module.
+
+        Args:
+            fullname (str): Fully qualified module name requested by ``importlib``.
+            path (Sequence[str] | None): Parent package search locations (unused for top-level kernels).
+            target (types.ModuleType | None): Optional reload target module.
+
+        Returns:
+            importlib.machinery.ModuleSpec | None: Module spec bound to ``self``, or ``None``.
+        """
+        _ = (path, target)
+        if fullname in _GENERATED_MODULES:
+            return importlib.machinery.ModuleSpec(fullname, self)
+        return None
+
+    def create_module(self, spec: importlib.machinery.ModuleSpec) -> types.ModuleType | None:
+        """Return the pre-executed ``types.ModuleType`` stored for ``spec.name``.
+
+        Args:
+            spec (importlib.machinery.ModuleSpec): Resolved module specification.
+
+        Returns:
+            types.ModuleType | None: Cached executed module instance.
+        """
+        return _GENERATED_MODULES.get(spec.name)
+
+    def exec_module(self, module: types.ModuleType) -> None:
+        """No-op loader execution hook because ``module`` was already executed on creation.
+
+        Args:
+            module (types.ModuleType): Pre-populated generated kernel module.
+        """
+        _ = module
+
+
+_GENERATED_FINDER = _GeneratedKernelFinder()
+sys.meta_path.append(_GENERATED_FINDER)
+
+
+def _register_generated_module(name: str, module: types.ModuleType) -> None:
+    """Register ``module`` in the bounded meta-path lookup cache, evicting oldest entries past capacity.
+
+    Args:
+        name (str): Unique synthetic module identifier.
+        module (types.ModuleType): Executed Python module object.
+    """
+    _GENERATED_MODULES[name] = module
+    while len(_GENERATED_MODULES) > _MAX_CACHED_GENERATED_MODULES:
+        _GENERATED_MODULES.popitem(last=False)
+
+
 _SEED_VAR: contextvars.ContextVar[Mapping[str, BackendArg | OpValue] | None] = contextvars.ContextVar(
     "_SEED_VAR",
     default=None,
@@ -185,7 +253,6 @@ def load_generated_code(
             raise CompilationError(f"Unable to construct module spec for generated kernel {module_name!r}.")
 
         module = importlib.util.module_from_spec(spec)
-        sys.modules[unique_mod_name] = module
         exported: dict[str, BackendArg] = {}
         seed_token = _SEED_VAR.set(namespace)
         sink_token = _EXPORT_SINK_VAR.set(exported)
@@ -195,6 +262,7 @@ def load_generated_code(
             _EXPORT_SINK_VAR.reset(sink_token)
             _SEED_VAR.reset(seed_token)
 
+        _register_generated_module(unique_mod_name, module)
         if namespace is not None:
             for k, v in exported.items():
                 namespace[k] = v

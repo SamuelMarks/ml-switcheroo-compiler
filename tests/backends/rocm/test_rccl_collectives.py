@@ -21,7 +21,6 @@ from ml_switcheroo_compiler.backends.rocm.rccl_collectives import (
     RCCLDriver,
 )
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
-from tests.testing_utils import EagerTensorProtocol
 
 
 def test_rccl_constants() -> None:
@@ -244,7 +243,7 @@ class _TestRcclDriverHipRtMemoryAndStreamsState(typing.TypedDict, total=False):
     ]
     dev_ptr: int
     driver: RCCLDriver
-    mock_rt: EagerTensorProtocol
+    mock_rt: MagicMock
 
 
 def _test_rccl_driver_hip_rt_memory_and_streams_part_1(_state: _TestRcclDriverHipRtMemoryAndStreamsState) -> None:

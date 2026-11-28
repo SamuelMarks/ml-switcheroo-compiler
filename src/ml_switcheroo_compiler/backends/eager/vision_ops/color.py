@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     EagerTensorProtocol,
     coerce_float,
     global_eager_registry,
+    unpack_pair,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 
@@ -173,17 +174,19 @@ def _np_equalization(
     out = arr_mod.empty_like(images_uint8)
     for b in range(img_arr.shape[0]):
         for c in range(img_arr.shape[-1]):
-            (hist, _) = adapt_backend_module(arr_mod).require_symbol("histogram")(
-                images_uint8[b, ..., c].flatten(), 256, [0, 256]
+            (hist, _) = unpack_pair(
+                adapt_backend_module(arr_mod).require_op("histogram")(images_uint8[b, ..., c].flatten(), 256, [0, 256])
             )
-            cdf = hist.cumsum()
+            cdf = adapt_backend_module(hist).require_op("cumsum")()
             cdf_m = adapt_backend_module(adapt_backend_module(arr_mod).require_symbol("ma")).require_symbol(
                 "masked_equal"
             )(cdf, 0)
-            if cdf_m.max() - cdf_m.min() == 0:
+            cdf_m_min = adapt_backend_module(cdf_m).require_op("min")()
+            cdf_m_max = adapt_backend_module(cdf_m).require_op("max")()
+            if cdf_m_max - cdf_m_min == 0:
                 out[b, ..., c] = images_uint8[b, ..., c]
             else:
-                cdf_m = (cdf_m - cdf_m.min()) * 255 / (cdf_m.max() - cdf_m.min())
+                cdf_m = (cdf_m - cdf_m_min) * 255 / (cdf_m_max - cdf_m_min)
                 cdf_filled = (
                     adapt_backend_module(adapt_backend_module(arr_mod).require_symbol("ma"))
                     .require_symbol("filled")(cdf_m, 0)

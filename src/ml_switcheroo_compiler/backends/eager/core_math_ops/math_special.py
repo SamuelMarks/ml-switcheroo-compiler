@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
 
 from ml_switcheroo_compiler.backends.eager_registry import (

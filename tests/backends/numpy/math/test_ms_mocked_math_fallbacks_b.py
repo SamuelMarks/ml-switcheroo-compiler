@@ -12,6 +12,7 @@ import pytest
 
 import ml_switcheroo_compiler.ops as _ops
 import tests.backends.numpy.eager._math_advanced_test_ns as _mm_raw
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name, describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue
 from tests.backends.numpy.eager._math_advanced_test_ns import (
     _np_confusion_matrix,
@@ -43,9 +44,9 @@ from ml_switcheroo_compiler.backends.eager_registry import global_eager_registry
 mm = _mm_raw
 mm_members = {
     **{
-        fn.__name__: fn
+        describe_callable_name(fn): fn
         for fn in (*global_eager_registry._registry.values(), *numpy_eager_registry._registry.values())
-        if fn.__module__.startswith(
+        if describe_module_name(fn).startswith(
             (
                 "ml_switcheroo_compiler.backends.eager.reference_math",
                 "ml_switcheroo_compiler.backends.numpy.eager.scipy_",
@@ -753,7 +754,7 @@ def test__np_affineconfig() -> None:
     """Test function test__np_affineconfig."""
     mm._np_affineconfig(np, np.ones((2, 2)))
     _out = mm._np_affineconfig(np)
-    assert type(_out).__name__ == "dict"
+    assert describe_type_name(_out) == "dict"
 
 
 def test__np_all_gather() -> None:

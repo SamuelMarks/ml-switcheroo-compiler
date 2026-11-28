@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ast
+import io
 import os
 import sys
+import tokenize
 from collections.abc import Sequence
+from pathlib import Path
 
 DEFAULT_TARGET_DIRS: tuple[str, ...] = (
     "src/ml_switcheroo_compiler",
@@ -22,7 +25,15 @@ _FORBIDDEN_BUILTIN_CALLS: frozenset[str] = frozenset(
         "vars",
         "globals",
         "locals",
+        "dir",
+        "eval",
+        "exec",
+        "compile",
         "cast",
+        "object",
+        "read_runtime_attr",
+        "has_runtime_attr",
+        "set_runtime_attr",
     }
 )
 
@@ -217,6 +228,61 @@ _FORBIDDEN_DUNDER_STRINGS: frozenset[str] = frozenset(
 )
 
 _GETATTR_DUNDER: str = _dunder("getattr")
+_EQ_DUNDER: str = _dunder("eq")
+_NE_DUNDER: str = _dunder("ne")
+_PYDANTIC_JSON_SCHEMA_DUNDER: str = _dunder("get_pydantic_json_schema")
+_MAX_PROTOCOL_MEMBERS: int = 25
+
+
+def _is_dunder_name(name: str) -> bool:
+    """Return True if ``name`` is a Python dunder identifier (``__<stem>__``).
+
+    Args:
+        name (str): Candidate identifier string.
+
+    Returns:
+        bool: True if ``name`` starts and ends with double underscores and has length > 4.
+    """
+    sep = "_" * 2
+    return len(name) > 4 and name.startswith(sep) and name.endswith(sep)
+
+
+def _is_super_call(node: ast.AST) -> bool:
+    """Return True when ``node`` is a direct ``super(...)`` call expression.
+
+    Args:
+        node (ast.AST): Candidate AST expression.
+
+    Returns:
+        bool: True if ``node`` represents ``super(...)``.
+    """
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "super"
+
+
+def _is_src_file(file_path: str) -> bool:
+    """Return True when ``file_path`` resides under a ``src`` directory component.
+
+    Args:
+        file_path (str): Path to the Python file being linted.
+
+    Returns:
+        bool: True when ``'src'`` is one of the path components.
+    """
+    return "src" in Path(file_path).parts
+
+
+def _returns_empty_dict(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Return True if ``__get_pydantic_json_schema__`` directly returns an empty ``{}`` dict literal.
+
+    Args:
+        node (ast.FunctionDef | ast.AsyncFunctionDef): Function definition node.
+
+    Returns:
+        bool: True if any return statement yields ``{}``.
+    """
+    return any(
+        isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict) and not sub.value.keys for sub in ast.walk(node)
+    )
 
 
 def _is_protocol_base(base: ast.expr) -> bool:
@@ -430,6 +496,8 @@ def _check_name_call(file_path: str, lineno: int, fname: str) -> list[str]:
     """
     if fname in _FORBIDDEN_BUILTIN_CALLS:
         return [f"{file_path}:{lineno}: prohibited reflection/cast call '{fname}()'"]
+    if fname == "FunctionType":
+        return [f"{file_path}:{lineno}: prohibited dynamic type reference 'FunctionType'"]
     if fname in _FORBIDDEN_REFLECTION_WRAPPERS:
         return [f"{file_path}:{lineno}: prohibited reflection wrapper call '{fname}()'"]
     if fname in _FORBIDDEN_DISGUISED_CASTS:
@@ -474,13 +542,41 @@ def _check_attr_call(file_path: str, node: ast.Call, func: ast.Attribute) -> lis
         attr == "as_tensor" and isinstance(func.value, ast.Name) and func.value.id == "torch"
     ):
         violations.append(f"{file_path}:{node.lineno}: prohibited disguised cast call '.{attr}()'")
-    elif attr in _FORBIDDEN_DUNDER_CALLS:
-        is_super = (
-            isinstance(func.value, ast.Call) and isinstance(func.value.func, ast.Name) and func.value.func.id == "super"
-        )
-        if not is_super:
-            violations.append(f"{file_path}:{node.lineno}: prohibited direct dunder call '.{attr}()'")
+    elif (_is_dunder_name(attr) or attr in _FORBIDDEN_DUNDER_CALLS) and not _is_super_call(func.value):
+        violations.append(f"{file_path}:{node.lineno}: prohibited direct dunder call '.{attr}()'")
     return violations
+
+
+def _is_module_type_expr(expr: ast.expr) -> bool:
+    """Return True if `expr` references `ModuleType` or `types.ModuleType`.
+
+    Args:
+        expr (ast.expr): Candidate argument AST expression.
+
+    Returns:
+        bool: True if `expr` denotes `ModuleType`.
+    """
+    if isinstance(expr, ast.Name):
+        return expr.id == "ModuleType"
+    return (
+        isinstance(expr, ast.Attribute)
+        and expr.attr == "ModuleType"
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id == "types"
+    )
+
+
+def _is_register_module_type_call(node: ast.Call, attr: str) -> bool:
+    """Return True if `node` calls `.register(ModuleType)` or `.register(types.ModuleType)`.
+
+    Args:
+        node (ast.Call): Call AST node.
+        attr (str): Method attribute name.
+
+    Returns:
+        bool: True when virtual-subclassing `ModuleType` via `.register(...)`.
+    """
+    return attr == "register" and any(_is_module_type_expr(arg) for arg in node.args)
 
 
 def _check_call_node(file_path: str, node: ast.Call) -> list[str]:
@@ -496,6 +592,8 @@ def _check_call_node(file_path: str, node: ast.Call) -> list[str]:
     if isinstance(node.func, ast.Name):
         return _check_name_call(file_path, node.lineno, node.func.id)
     if isinstance(node.func, ast.Attribute):
+        if _is_register_module_type_call(node, node.func.attr):
+            return [f"{file_path}:{node.lineno}: prohibited ABC '.register(ModuleType)' reflection laundering"]
         return _check_attr_call(file_path, node, node.func)
     return []
 
@@ -513,10 +611,12 @@ def _check_function_node(file_path: str, node: ast.FunctionDef | ast.AsyncFuncti
     violations: list[str] = []
     if node.name in _FORBIDDEN_REFLECTION_WRAPPERS:
         violations.append(f"{file_path}:{node.lineno}: prohibited reflection wrapper definition '{node.name}'")
-    if node.name in _FORBIDDEN_DISGUISED_CASTS:
+    if node.name in _FORBIDDEN_DISGUISED_CASTS and not file_path.endswith(".pyi"):
         violations.append(f"{file_path}:{node.lineno}: prohibited disguised cast definition '{node.name}'")
     if node.name == _GETATTR_DUNDER:
         violations.append(f"{file_path}:{node.lineno}: prohibited catch-all 'def {_GETATTR_DUNDER}' definition")
+    if node.name == _PYDANTIC_JSON_SCHEMA_DUNDER and _returns_empty_dict(node):
+        violations.append(f"{file_path}:{node.lineno}: prohibited empty '{{}}' JSON schema shim")
     tg_target = _extract_typeguard_target(node.returns)
     if tg_target is not None:
         all_args = [*node.args.posonlyargs, *node.args.args]
@@ -590,8 +690,26 @@ def _is_self_mod_ref(expr: ast.expr | None, self_mod_vars: set[str]) -> bool:
     return False
 
 
+def _collect_protocol_member_names(node: ast.ClassDef) -> set[str]:
+    """Collect distinct method and annotated attribute names declared directly on a `Protocol` class.
+
+    Args:
+        node (ast.ClassDef): Protocol class definition AST node.
+
+    Returns:
+        set[str]: Distinct member identifiers declared in `node.body`.
+    """
+    members: set[str] = set()
+    for stmt in node.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            members.add(stmt.name)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            members.add(stmt.target.id)
+    return members
+
+
 def _check_class_node(file_path: str, node: ast.ClassDef) -> list[str]:
-    """Inspect a class definition for empty/phantom `Protocol` classes or `StructuralOperandProtocol`.
+    """Inspect a class definition for empty/phantom/God `Protocol` classes or `StructuralOperandProtocol`.
 
     Args:
         file_path (str): File path for error reporting.
@@ -616,6 +734,12 @@ def _check_class_node(file_path: str, node: ast.ClassDef) -> list[str]:
         ]
         if not non_doc_body:
             violations.append(f"{file_path}:{node.lineno}: prohibited empty Protocol class '{node.name}'")
+        member_names = _collect_protocol_member_names(node)
+        if len(member_names) > _MAX_PROTOCOL_MEMBERS:
+            violations.append(
+                f"{file_path}:{node.lineno}: prohibited God-Protocol '{node.name}' with "
+                f"{len(member_names)} > {_MAX_PROTOCOL_MEMBERS} members; split into focused typeclasses/protocols"
+            )
         if _has_runtime_checkable_decorator(node) and any(
             isinstance(stmt, ast.If) and _is_type_checking_test(stmt.test) for stmt in node.body
         ):
@@ -654,49 +778,179 @@ def _is_negated_type_checking_test(test: ast.expr) -> bool:
     return isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not) and _is_type_checking_test(test.operand)
 
 
-def _check_misc_node(file_path: str, node: ast.AST, self_mod_vars: set[str]) -> list[str]:
-    """Inspect non-call/function/class AST nodes for prohibited attributes, names, constants, mutations, or imports.
+def _collect_allowed_eq_object_nodes(tree: ast.Module) -> set[int]:
+    """Collect ``id(ann)`` of allowed ``other: object`` annotations on ``__eq__`` and ``__ne__``.
+
+    Args:
+        tree (ast.Module): Parsed Python AST module.
+
+    Returns:
+        set[int]: Set of AST node IDs for allowed ``object`` parameter annotations.
+    """
+    allowed: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in (_EQ_DUNDER, _NE_DUNDER):
+            pos_args = [*node.args.posonlyargs, *node.args.args]
+            if len(pos_args) >= 2 and pos_args[1].annotation is not None:
+                ann = pos_args[1].annotation
+                if isinstance(ann, ast.Name) and ann.id == "object":
+                    allowed.add(id(ann))
+    return allowed
+
+
+_IMPORT_MOD_FORBIDDEN: dict[str, frozenset[str]] = {
+    "typing": frozenset({"Any", "cast"}),
+    "typing_extensions": frozenset({"Any", "cast"}),
+    "builtins": _FORBIDDEN_BUILTIN_CALLS,
+    "inspect": _FORBIDDEN_BUILTIN_CALLS,
+    "types": frozenset({"FunctionType"}),
+}
+
+
+def _check_attribute_node(file_path: str, node: ast.Attribute, is_src: bool) -> list[str]:
+    """Check an ``ast.Attribute`` node for dunders, ``any_schema``, ``sys.modules``, and ``Any``/``FunctionType``.
+
+    Args:
+        file_path (str): File path for error reporting.
+        node (ast.Attribute): Attribute AST node.
+        is_src (bool): Whether ``file_path`` resides under ``src/``.
+
+    Returns:
+        list[str]: Violation messages for ``node``.
+    """
+    if (_is_dunder_name(node.attr) or node.attr in _FORBIDDEN_DUNDER_ATTRS) and not _is_super_call(node.value):
+        return [f"{file_path}:{node.lineno}: prohibited dunder attribute '.{node.attr}'"]
+    if node.attr == "any_schema":
+        return [f"{file_path}:{node.lineno}: prohibited unconstrained Pydantic 'any_schema'"]
+    if is_src and isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr == "modules":
+        return [f"{file_path}:{node.lineno}: prohibited cross-module 'sys.modules' lookup in production source"]
+    if isinstance(node.value, ast.Name) and node.value.id in ("typing", "typing_extensions") and node.attr == "Any":
+        return [f"{file_path}:{node.lineno}: prohibited '{node.value.id}.Any'"]
+    if isinstance(node.value, ast.Name) and node.value.id == "types" and node.attr == "FunctionType":
+        return [f"{file_path}:{node.lineno}: prohibited dynamic type reference 'types.FunctionType'"]
+    return []
+
+
+def _check_import_from_node(file_path: str, node: ast.ImportFrom) -> list[str]:
+    """Check an ``ast.ImportFrom`` node for forbidden imported reflection or ``Any`` symbols.
+
+    Args:
+        file_path (str): File path for error reporting.
+        node (ast.ImportFrom): ImportFrom AST node.
+
+    Returns:
+        list[str]: Violation messages for ``node``.
+    """
+    always_bad = {"_DynamicAttrType", *_FORBIDDEN_OPERATOR_ATTRS}
+    mod_bad = _IMPORT_MOD_FORBIDDEN.get(node.module or "", frozenset())
+    return [
+        f"{file_path}:{node.lineno}: prohibited import '{alias.name}'"
+        for alias in node.names
+        if alias.name in always_bad or alias.name in mod_bad
+    ]
+
+
+def _check_name_node(file_path: str, node: ast.Name, allowed_object_ids: set[int]) -> list[str]:
+    """Check an ``ast.Name`` node for catch-all types, bare ``Any``, and bare ``object``.
+
+    Args:
+        file_path (str): File path for error reporting.
+        node (ast.Name): Name AST node.
+        allowed_object_ids (set[int]): AST node IDs of permitted ``other: object`` annotations.
+
+    Returns:
+        list[str]: Violation messages for ``node``.
+    """
+    if node.id in ("StructuralOperandProtocol", "TestMutableProtocol", "_DynamicAttrType"):
+        return [f"{file_path}:{node.lineno}: prohibited catch-all type '{node.id}'"]
+    if node.id == "Any":
+        return [f"{file_path}:{node.lineno}: prohibited bare 'Any' reference"]
+    if node.id == "object" and isinstance(node.ctx, ast.Load) and id(node) not in allowed_object_ids:
+        msg = "prohibited 'object' type/value; use an explicit union, TypeVar, or Protocol"
+        return [f"{file_path}:{node.lineno}: {msg}"]
+    return []
+
+
+def _is_self_mod_mutation(node: ast.AST, self_mod_vars: set[str]) -> bool:
+    """Return True if ``node`` mutates an attribute on ``sys.modules[__name__]``.
+
+    Args:
+        node (ast.AST): Candidate assignment AST node.
+        self_mod_vars (set[str]): Variable names bound to ``sys.modules[__name__]``.
+
+    Returns:
+        bool: True when ``node`` assigns to an attribute of ``sys.modules[__name__]``.
+    """
+    if isinstance(node, ast.Assign):
+        return any(isinstance(t, ast.Attribute) and _is_self_mod_ref(t.value, self_mod_vars) for t in node.targets)
+    return (
+        isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Attribute)
+        and _is_self_mod_ref(node.target.value, self_mod_vars)
+    )
+
+
+def _check_misc_node(
+    file_path: str,
+    node: ast.AST,
+    self_mod_vars: set[str],
+    allowed_object_ids: set[int],
+    is_src: bool,
+) -> list[str]:
+    """Inspect non-call/function/class AST nodes for prohibited attributes, names, asserts, mutations, or imports.
 
     Args:
         file_path (str): File path for error reporting.
         node (ast.AST): AST node to inspect.
         self_mod_vars (set[str]): Variable names bound to `sys.modules[__name__]`.
+        allowed_object_ids (set[int]): AST node IDs of permitted ``other: object`` annotations.
+        is_src (bool): Whether ``file_path`` resides under ``src/``.
 
     Returns:
         list[str]: Violation messages for `node`.
     """
     violations: list[str] = []
-    if isinstance(node, ast.Assign) and any(
-        isinstance(t, ast.Attribute) and _is_self_mod_ref(t.value, self_mod_vars) for t in node.targets
-    ):
+    if isinstance(node, ast.Assert) and is_src:
+        msg = "prohibited bare 'assert' in production source; raise explicit exception instead"
+        violations.append(f"{file_path}:{node.lineno}: {msg}")
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and _is_self_mod_mutation(node, self_mod_vars):
         violations.append(f"{file_path}:{node.lineno}: prohibited sys.modules[__name__] attribute mutation")
-    elif (
-        isinstance(node, ast.AnnAssign)
-        and isinstance(node.target, ast.Attribute)
-        and _is_self_mod_ref(node.target.value, self_mod_vars)
-    ):
-        violations.append(f"{file_path}:{node.lineno}: prohibited sys.modules[__name__] attribute mutation")
-    elif isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_DUNDER_ATTRS:
-        violations.append(f"{file_path}:{node.lineno}: prohibited dunder attribute '.{node.attr}'")
-    elif isinstance(node, ast.Name) and node.id in (
-        "StructuralOperandProtocol",
-        "TestMutableProtocol",
-        "_DynamicAttrType",
-    ):
-        violations.append(f"{file_path}:{node.lineno}: prohibited catch-all type '{node.id}'")
+    elif isinstance(node, ast.Attribute):
+        violations.extend(_check_attribute_node(file_path, node, is_src))
+    elif isinstance(node, ast.ImportFrom):
+        violations.extend(_check_import_from_node(file_path, node))
+    elif isinstance(node, ast.Name):
+        violations.extend(_check_name_node(file_path, node, allowed_object_ids))
     elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in _FORBIDDEN_DUNDER_STRINGS:
         violations.append(f"{file_path}:{node.lineno}: prohibited dunder string literal '{node.value}'")
     elif isinstance(node, ast.If) and (
         _is_negated_type_checking_test(node.test) or (_is_type_checking_test(node.test) and node.orelse)
     ):
         violations.append(f"{file_path}:{node.lineno}: prohibited 'if TYPE_CHECKING: ... else: ...' type-erasure block")
-    elif isinstance(node, ast.ImportFrom):
-        violations.extend(
-            f"{file_path}:{node.lineno}: prohibited import '{alias.name}'"
-            for alias in node.names
-            if alias.name
-            in ("_DynamicAttrType", "attrgetter", "itemgetter", "methodcaller", "getattr_static", "getmembers")
-        )
+    return violations
+
+
+def _scan_comments(file_path: str, source: str, is_src: bool) -> list[str]:
+    """Scan comment tokens for ``# type: ignore`` everywhere and ``# noqa`` inside ``src/``.
+
+    Args:
+        file_path (str): File path for error reporting.
+        source (str): Raw Python source text.
+        is_src (bool): Whether ``file_path`` resides under ``src/``.
+
+    Returns:
+        list[str]: Comment violation messages.
+    """
+    violations: list[str] = []
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type != tokenize.COMMENT:
+            continue
+        lowered = tok.string.lower()
+        lineno = tok.start[0]
+        if "type:" in lowered and "ignore" in lowered.split("type:", 1)[1]:
+            violations.append(f"{file_path}:{lineno}: prohibited '# type: ignore' suppression comment")
+        if is_src and "noqa" in lowered:
+            violations.append(f"{file_path}:{lineno}: prohibited '# noqa' suppression comment in production source")
     return violations
 
 
@@ -734,7 +988,9 @@ def _scan_strict_ast(file_path: str, tree: ast.Module) -> list[str]:
     Returns:
         list[str]: List of violation messages found in the AST.
     """
+    is_src = _is_src_file(file_path)
     self_mod_vars = _collect_self_mod_vars(tree)
+    allowed_object_ids = _collect_allowed_eq_object_nodes(tree)
     violations: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -751,7 +1007,7 @@ def _scan_strict_ast(file_path: str, tree: ast.Module) -> list[str]:
         elif isinstance(node, ast.ClassDef):
             violations.extend(_check_class_node(file_path, node))
         else:
-            violations.extend(_check_misc_node(file_path, node, self_mod_vars))
+            violations.extend(_check_misc_node(file_path, node, self_mod_vars, allowed_object_ids, is_src))
     return violations
 
 
@@ -774,7 +1030,9 @@ def scan_file(file_path: str, force_strict_reflection: bool = True) -> list[str]
     except SyntaxError:
         return []
 
-    return _scan_strict_ast(file_path, tree)
+    violations = _scan_strict_ast(file_path, tree)
+    violations.extend(_scan_comments(file_path, source, _is_src_file(file_path)))
+    return violations
 
 
 def scan_directory(target_dir: str) -> list[str]:
@@ -789,12 +1047,12 @@ def scan_directory(target_dir: str) -> list[str]:
     if not os.path.exists(target_dir):
         return []
     if os.path.isfile(target_dir):
-        return scan_file(target_dir) if target_dir.endswith(".py") else []
+        return scan_file(target_dir) if target_dir.endswith((".py", ".pyi")) else []
 
     violations: list[str] = []
     for root, _, files in sorted(os.walk(target_dir)):
         for fname in sorted(files):
-            if fname.endswith(".py"):
+            if fname.endswith((".py", ".pyi")):
                 violations.extend(scan_file(os.path.join(root, fname)))
     return violations
 

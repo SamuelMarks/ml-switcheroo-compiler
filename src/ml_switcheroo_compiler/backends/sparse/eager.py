@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import logging
 import typing
+from types import ModuleType
 
 from ml_switcheroo_compiler.backends import mapping_loader
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, global_eager_registry, require_callable
+from ml_switcheroo_compiler.backends.eager_registry import (
+    BackendArg,
+    BackendOperand,
+    global_eager_registry,
+    require_callable,
+)
 from ml_switcheroo_compiler.backends.sparse import kernels, types
 from ml_switcheroo_compiler.backends.sparse.types import (
     _SP_BACKEND,
@@ -14,11 +20,31 @@ from ml_switcheroo_compiler.backends.sparse.types import (
     CSCTensor,
     CSRTensor,
 )
+from ml_switcheroo_compiler.backends.static_module_bindings import register_module_binding_extractor
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 
 _T = typing.TypeVar("_T")
 
-_DIRECT_OPS = {
+
+def _make_sparse_coo_tensor(
+    indices: BackendArg,
+    values: BackendArg,
+    shape: tuple[int, ...],
+) -> COOTensor:
+    """Construct a `COOTensor` from `indices`, `values`, and `shape`.
+
+    Args:
+        indices (BackendArg): Integer coordinate array of shape `(ndim, nnz)`.
+        values (BackendArg): Non-zero values array of shape `(nnz,)`.
+        shape (tuple[int, ...]): Full dense tensor shape.
+
+    Returns:
+        COOTensor: Constructed sparse COO tensor.
+    """
+    return COOTensor(indices=indices, values=values, shape=shape)
+
+
+_DIRECT_OPS: dict[str, BackendOperand] = {
     "coo_fromdense": kernels.coo_fromdense,
     "coo_todense": kernels.coo_todense,
     "coo_matmat": kernels.coo_matmat,
@@ -70,7 +96,7 @@ _DIRECT_OPS = {
     "csr_to_csc": types.csr_to_csc,
     "csc_to_coo": types.csc_to_coo,
     "csc_to_csr": types.csc_to_csr,
-    "SparseCooTensor": lambda indices, values, shape: COOTensor(indices=indices, values=values, shape=shape),
+    "SparseCooTensor": _make_sparse_coo_tensor,
 }
 
 
@@ -178,7 +204,7 @@ def execute_op(
 
     func = global_eager_registry.get(op_type)
     if func is not None:
-        processed_args: list[BackendArg | BackendArg] = []
+        processed_args: list[BackendArg] = []
         for a in args:
             if isinstance(a, (COOTensor, CSRTensor, CSCTensor)):
                 processed_args.append(a.to_dense())
@@ -191,3 +217,103 @@ def execute_op(
 
     msg = f"Operation '{op_type}' is not implemented for Sparse COO backend."
     raise BackendNotSupportedError(msg)
+
+
+def _extract_sparse_kernels_module_bindings(mod: ModuleType) -> dict[str, BackendOperand | ModuleType]:
+    """Return static symbol bindings for `ml_switcheroo_compiler.backends.sparse.kernels`.
+
+    Args:
+        mod (ModuleType): Imported sparse kernels module.
+
+    Returns:
+        dict[str, BackendOperand | ModuleType]: Statically bound kernel symbol table.
+    """
+    del mod
+    return {
+        "coo_sum_duplicates": kernels.coo_sum_duplicates,
+        "coo_fromdense": kernels.coo_fromdense,
+        "coo_todense": kernels.coo_todense,
+        "coo_matmat": kernels.coo_matmat,
+        "coo_matvec": kernels.coo_matvec,
+        "coo_transpose": kernels.coo_transpose,
+        "coo_add": kernels.coo_add,
+        "coo_neg": kernels.coo_neg,
+        "coo_sub": kernels.coo_sub,
+        "coo_mul": kernels.coo_mul,
+        "coo_abs": kernels.coo_abs,
+        "coo_relu": kernels.coo_relu,
+        "coo_reshape": kernels.coo_reshape,
+        "coo_sum": kernels.coo_sum,
+        "coo_mean": kernels.coo_mean,
+        "coo_dot": kernels.coo_dot,
+        "spmm": kernels.spmm,
+        "spgemm": kernels.spgemm,
+        "spmm_grad": kernels.spmm_grad,
+        "spgemm_grad": kernels.spgemm_grad,
+        "dense_spmm": kernels.dense_spmm,
+        "csr_add": kernels.csr_add,
+        "csc_add": kernels.csc_add,
+        "csr_sub": kernels.csr_sub,
+        "csc_sub": kernels.csc_sub,
+        "sparse_mask": kernels.sparse_mask,
+        "sparse_conv2d_mask": kernels.sparse_conv2d_mask,
+        "sparse_softmax": kernels.sparse_softmax,
+        "graph_norm_adjacency": kernels.graph_norm_adjacency,
+        "gnn_spmm_attention": kernels.gnn_spmm_attention,
+        "sparse_dropout": kernels.sparse_dropout,
+    }
+
+
+def _extract_sparse_package_bindings(mod: ModuleType) -> dict[str, BackendOperand | ModuleType]:
+    """Return static symbol bindings for `ml_switcheroo_compiler.backends.sparse`.
+
+    Args:
+        mod (ModuleType): Imported sparse backend package module.
+
+    Returns:
+        dict[str, BackendOperand | ModuleType]: Statically bound package export table.
+    """
+    del mod
+    import ml_switcheroo_compiler.backends.sparse.eager as _eager_mod
+    import ml_switcheroo_compiler.backends.sparse.generator as _gen_mod
+
+    return {
+        "COOTensor": COOTensor,
+        "CSCTensor": CSCTensor,
+        "CSRTensor": CSRTensor,
+        "SparseGenerator": _gen_mod.SparseGenerator,
+        "array": types.array,
+        "asarray": types.asarray,
+        "coo_to_csc": types.coo_to_csc,
+        "coo_to_csr": types.coo_to_csr,
+        "csc_add": kernels.csc_add,
+        "csc_to_coo": types.csc_to_coo,
+        "csc_to_csr": types.csc_to_csr,
+        "csr_add": kernels.csr_add,
+        "csr_to_coo": types.csr_to_coo,
+        "csr_to_csc": types.csr_to_csc,
+        "dense_spmm": kernels.dense_spmm,
+        "eager": _eager_mod,
+        "execute_op": execute_op,
+        "generator": _gen_mod,
+        "item": types.item,
+        "kernels": kernels,
+        "sparse_conv2d_mask": kernels.sparse_conv2d_mask,
+        "sparse_mask": kernels.sparse_mask,
+        "spgemm": kernels.spgemm,
+        "spgemm_grad": kernels.spgemm_grad,
+        "spmm": kernels.spmm,
+        "spmm_grad": kernels.spmm_grad,
+        "types": types,
+        "zeros": types.zeros,
+    }
+
+
+register_module_binding_extractor(
+    "ml_switcheroo_compiler.backends.sparse.kernels",
+    _extract_sparse_kernels_module_bindings,
+)
+register_module_binding_extractor(
+    "ml_switcheroo_compiler.backends.sparse",
+    _extract_sparse_package_bindings,
+)

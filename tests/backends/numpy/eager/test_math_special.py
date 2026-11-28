@@ -8,6 +8,7 @@ import types
 import numpy as np
 
 import ml_switcheroo_compiler.backends.numpy.eager.scipy_special_kernels as ms
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from tests.testing_utils import BackendOperand, require_callable
 
 
@@ -69,13 +70,13 @@ def test_math_advanced_coverage() -> None:
     ops = [
         fn
         for fn in global_eager_registry._registry.values()
-        if fn.__module__.startswith("ml_switcheroo_compiler.backends.eager.reference_math")
-        and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith("ml_switcheroo_compiler.backends.eager.reference_math")
+        and describe_callable_name(fn).startswith("_")
     ]
     evaluated_outputs = 0
     for op in ops:
-        arg = _sample_arg_for_special_op(op.__name__)
-        args_to_pass = _build_special_op_args(op.__name__, inspect.signature(op), arg)
+        arg = _sample_arg_for_special_op(describe_callable_name(op))
+        args_to_pass = _build_special_op_args(describe_callable_name(op), inspect.signature(op), arg)
         try:
             if op(*args_to_pass) is not None:
                 evaluated_outputs += 1
@@ -119,11 +120,12 @@ def test_math_special_coverage() -> None:
     ops = [
         fn
         for fn in numpy_eager_registry._registry.values()
-        if fn.__module__.startswith(ms.__name__) and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith(describe_callable_name(ms))
+        and describe_callable_name(fn).startswith("_")
     ]
     for op in ops:
-        arg = _sample_arg_for_special_op(op.__name__, default_vals=(2.0, 3.0))
-        args_to_pass = _build_special_op_args(op.__name__, inspect.signature(op), arg)
+        arg = _sample_arg_for_special_op(describe_callable_name(op), default_vals=(2.0, 3.0))
+        args_to_pass = _build_special_op_args(describe_callable_name(op), inspect.signature(op), arg)
         try:
             op(*args_to_pass)
         except (

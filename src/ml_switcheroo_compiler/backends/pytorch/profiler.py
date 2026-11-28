@@ -9,7 +9,6 @@ import resource
 import sys
 import time
 import types
-import typing
 from collections.abc import Callable, Mapping
 
 from ml_switcheroo_ir import IRGraph
@@ -25,13 +24,11 @@ from ml_switcheroo_compiler.benchmarks.metrics import ProfileMetricsDict
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 
-if typing.TYPE_CHECKING:
-    import torch as _torch_types
-
-_has_torch = sys.modules.get("torch") is not None or (
-    "torch" not in sys.modules and importlib.util.find_spec("torch") is not None
-)
-torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch") if _has_torch else None
+torch: types.ModuleType | BackendModuleProtocol | None
+try:
+    torch = importlib.import_module("torch")
+except (ImportError, ModuleNotFoundError):
+    torch = None
 
 
 def _get_process_memory_mb() -> float:
@@ -79,11 +76,11 @@ class TorchGraphModule:
         else:
             raise TypeError("Failed to generate valid torch.nn.Module from IRGraph")
 
-    def to(self, device: _torch_types.device | BackendArg) -> TorchGraphModule:
+    def to(self, device: BackendArg) -> TorchGraphModule:
         """Move the wrapped model to the specified device.
 
         Args:
-            device (Union[torch.device, BackendArg]): Target execution device.
+            device (BackendArg): Target execution device.
 
         Returns:
             TorchGraphModule: Self reference after device placement.
@@ -162,13 +159,13 @@ class PyTorchProfiler:
 
     def _prepare_inputs(
         self,
-        inputs: Mapping[str, list[float] | list[list[float]] | _torch_types.Tensor],
+        inputs: Mapping[str, BackendArg],
         device: BackendArg,
     ) -> list[BackendArg]:
         """Convert input payloads to device tensors.
 
         Args:
-            inputs: Input dict.
+            inputs (Mapping[str, BackendArg]): Input dict.
             device (BackendArg): Target device.
 
         Returns:
@@ -190,7 +187,7 @@ class PyTorchProfiler:
     def _prepare_ordered_inputs(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | _torch_types.Tensor],
+        inputs: Mapping[str, BackendArg],
         device: BackendArg,
     ) -> list[BackendArg]:
         """Prepare inputs ordered topologically for compiled forward execution.
@@ -291,8 +288,7 @@ class PyTorchProfiler:
         if callable(torch_adp.get_symbol("compile", None)):
             try:
                 comp_res = torch_adp.require_op("compile")(base_module)
-                bound_comp = require_callable(comp_res)
-                compiled = lambda *a, **kw: bound_comp(*a, **kw)  # noqa: E731
+                compiled = require_callable(comp_res)
             except (
                 AttributeError,
                 ImportError,
@@ -315,8 +311,7 @@ class PyTorchProfiler:
                 traced_res = adapt_backend_module(torch_adp.require_symbol("jit")).require_op("trace")(
                     base_module, tuple(input_list)
                 )
-                bound_traced = require_callable(traced_res)
-                compiled = lambda *a, **kw: bound_traced(*a, **kw)  # noqa: E731
+                compiled = require_callable(traced_res)
             except (
                 AttributeError,
                 ImportError,
@@ -358,11 +353,13 @@ class PyTorchProfiler:
                     event_cls = cuda_adp.require_op("Event")
                     start_event = event_cls(enable_timing=True)
                     end_event = event_cls(enable_timing=True)
-                    start_event.record()
+                    start_event_adp = adapt_backend_module(start_event)
+                    end_event_adp = adapt_backend_module(end_event)
+                    start_event_adp.require_op("record")()
                     _ = step_fn()
-                    end_event.record()
-                    end_event.synchronize()
-                    latencies.append(float(coerce_float(start_event.elapsed_time(end_event))))
+                    end_event_adp.require_op("record")()
+                    end_event_adp.require_op("synchronize")()
+                    latencies.append(float(coerce_float(start_event_adp.require_op("elapsed_time")(end_event))))
                     cuda_timed = True
                 except (
                     AttributeError,
@@ -415,7 +412,7 @@ class PyTorchProfiler:
     def profile_graph(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | _torch_types.Tensor],
+        inputs: Mapping[str, BackendArg],
         device: str | None = None,
         num_iters: int = 10,
         warmup_iters: int = 2,

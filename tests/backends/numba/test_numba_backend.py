@@ -406,10 +406,10 @@ def test_numba_runner_exceptions() -> None:
     class _FakeNumbaError(Exception):
         """Synthetic NumbaError subclass for runner exception tuple testing."""
 
-    nb_pkg = types.ModuleType("numba")
-    nb_pkg.__path__ = []
-    nb_core = types.ModuleType("numba.core")
-    nb_core.__path__ = []
+    from tests.testing_utils import make_package_stub
+
+    nb_pkg = make_package_stub("numba", is_package=True)
+    nb_core = make_package_stub("numba.core", is_package=True)
     nb_errs = types.ModuleType("numba.core.errors")
     setattr_chk = pytest.MonkeyPatch()
     setattr_chk.setattr(nb_errs, "NumbaError", _FakeNumbaError, raising=False)

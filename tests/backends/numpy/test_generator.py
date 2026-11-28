@@ -11,6 +11,7 @@ from ml_switcheroo_ir import LogicalNode, NodeDict
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 from ml_switcheroo_compiler.backends.numpy.generator import NumpyASTVisitor, NumpyGenerator, NumpyTypeTranslator
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from tests.testing_utils import coerce_operand_list
 
 if typing.TYPE_CHECKING:
@@ -164,6 +165,6 @@ def test_numpy_generator_aot_and_fallback_prefix() -> None:
 def test_numpy_scipy_submodule_loaders() -> None:
     """Verify all supported SciPy submodule loaders and unsupported submodule error."""
     for sub_name in ("linalg", "stats", "signal", "fft", "ndimage", "sparse", "optimize", "integrate"):
-        assert NumpyGenerator.get_scipy_module(sub_name).__name__ == f"scipy.{sub_name}"
+        assert describe_callable_name(NumpyGenerator.get_scipy_module(sub_name)) == f"scipy.{sub_name}"
     with pytest.raises(ValueError, match="Unsupported SciPy submodule"):
         NumpyGenerator.get_scipy_module("unsupported_sub")

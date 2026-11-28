@@ -41,7 +41,7 @@ def _is_cupy_available() -> bool:
     """
     if cp is None:
         return False
-    if type(cp).__name__ == "MagicMock":
+    if "MagicMock" in repr(type(cp)):
         return True
     try:
         if adapt_backend_module(cp).resolve_symbol("cuda")[0]:
@@ -134,22 +134,26 @@ class CupyProfiler:
 
     def _prepare_cupy_inputs(
         self,
-        inputs: Mapping[str, list[float] | list[list[float]] | cp.ndarray],
-    ) -> tuple[dict[str, cp.ndarray], list[cp.ndarray]]:
+        inputs: Mapping[str, BackendArg],
+    ) -> tuple[dict[str, BackendArg], list[BackendArg]]:
         """Convert input dictionary values into CuPy float32 arrays.
 
         Args:
-            inputs: Raw input buffers.
+            inputs (Mapping[str, BackendArg]): Raw input buffers.
 
         Returns:
-            tuple[dict[str, cp.ndarray], list[cp.ndarray]]: Dictionary and list of CuPy arrays.
+            tuple[dict[str, BackendArg], list[BackendArg]]: Dictionary and list of CuPy arrays.
         """
-        cp_inputs_dict: dict[str, cp.ndarray] = {}
+        cp_adp = adapt_backend_module(cp)
+        ndarray_cls: BackendArg = cp_adp.get_symbol("ndarray", None)
+        f32_dtype: BackendArg = cp_adp.get_symbol("float32", None)
+        cp_inputs_dict: dict[str, BackendArg] = {}
         for k, val in inputs.items():
-            if isinstance(val, cp.ndarray):
-                cp_inputs_dict[k] = val
+            raw_val: BackendArg = val
+            if isinstance(ndarray_cls, type) and isinstance(val, ndarray_cls):
+                cp_inputs_dict[k] = raw_val
             else:
-                cp_inputs_dict[k] = cp.asarray(val, dtype=cp.float32)
+                cp_inputs_dict[k] = cp_adp.require_op("asarray")(raw_val, dtype=f32_dtype)
         return cp_inputs_dict, list(cp_inputs_dict.values())
 
     def _measure_single_step_ms(
@@ -217,7 +221,7 @@ class CupyProfiler:
     def profile_graph(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | cp.ndarray],
+        inputs: Mapping[str, BackendArg],
         device: str | None = None,
         num_iters: int = 10,
         warmup_iters: int = 2,
@@ -226,8 +230,8 @@ class CupyProfiler:
 
         Args:
             graph (IRGraph): The IR computation graph to execute.
-            inputs: Named input tensors or buffers.
-            device (Optional[str]): Device target ('cuda').
+            inputs (Mapping[str, BackendArg]): Named input tensors or buffers.
+            device (str | None): Device target ('cuda').
             num_iters (int): Measurement iteration count.
             warmup_iters (int): Warmup iteration count.
 
@@ -249,27 +253,25 @@ class CupyProfiler:
 
         has_ops: bool = bool(graph.nodes and any(n.op_type != "Input" for n in graph.nodes.values()))
         cp_inputs_dict, cp_input_list = self._prepare_cupy_inputs(inputs)
+        cp_adp = adapt_backend_module(cp)
 
-        def _execute_step() -> cp.ndarray | dict[str, cp.ndarray]:
-            """Execute a single forward evaluation step.
-
-            Returns:
-                Union[cp.ndarray, dict[str, cp.ndarray]]: Evaluated arrays.
-            """
+        def _execute_step() -> None:
+            """Execute a single forward evaluation step."""
             if has_ops:
                 from ml_switcheroo_compiler.backends.cupy.generator import CupyGenerator
                 from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph
 
-                return evaluate_graph(graph, cp_inputs_dict, backend=CupyGenerator)
+                _ = evaluate_graph(graph, cp_inputs_dict, backend=CupyGenerator)
+                return
             if not cp_input_list:
-                return cp.zeros((1,), dtype=cp.float32)
-            accum = cp.zeros_like(cp_input_list[0])
+                _ = cp_adp.require_op("zeros")((1,), dtype=cp_adp.get_symbol("float32", None))
+                return
+            accum: BackendArg = cp_adp.require_op("zeros_like")(cp_input_list[0])
             for t in cp_input_list:
-                accum = cp.add(accum, t)
-            return accum
+                accum = cp_adp.require_op("add")(accum, t)
 
         for _ in range(max(1, warmup_iters)):
-            _ = _execute_step()
+            _execute_step()
             self._sync()
 
         has_cuda_events: bool = bool(

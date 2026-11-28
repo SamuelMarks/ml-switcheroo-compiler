@@ -17,7 +17,6 @@ from ml_switcheroo_ir import InitializerValue, LogicalGraph, LogicalNode, NodeDi
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     is_traced_data,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
@@ -234,8 +233,9 @@ def _trace_function(func: OpValue, args: Sequence[OpValue], name: str) -> Logica
     subgraph.inputs = input_ids
 
     try:
-        _callable_fn_1: OpValue = func
-        assert is_variadic_callable(_callable_fn_1)
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+        _callable_fn_1 = require_variadic_callable(func, "ops.control_flow_utils", "func")
         out = _callable_fn_1(*proxy_args)
         out_node_id = _process_trace_outputs(out, subgraph)
     finally:

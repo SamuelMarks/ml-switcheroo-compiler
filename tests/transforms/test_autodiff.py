@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import typing
 from unittest import mock
 
@@ -30,10 +29,10 @@ from ml_switcheroo_compiler.transforms.autodiff import (
     jvp,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
-from tests.testing_utils import EagerBoundCallable, EagerTensorProtocol, require_callable
+from tests.testing_utils import EagerBoundCallable, require_callable
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg, EagerTensorProtocol
+    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 
 def test_add_nodes() -> None:
@@ -596,7 +595,6 @@ def test_autodiff_remaining_coverage_branches() -> None:
 class _TestAutodiffExtendedVjpAndHvpCoverageState(typing.TypedDict, total=False):
     """Typed shared state for `_test_autodiff_extended_vjp_and_hvp_coverage` split helpers."""
 
-    UnconnectedGradients: EagerTensorProtocol
     _avg_pool2d_vjp: EagerBoundCallable
     _batch_norm_vjp: EagerBoundCallable
     _conv2d_vjp_rule: EagerBoundCallable
@@ -633,8 +631,6 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_1(_state: _TestAutodiffExt
         hvp,
     )
 
-    UnconnectedGradients = importlib.import_module("ml_switcheroo_compiler.transforms.autodiff").UnconnectedGradients
-
     # cotangent_id as list, tuple, and scalar for multi-output grad
     g_multi = LogicalGraph("g_multi")
     g_multi.inputs = ["x"]
@@ -666,7 +662,6 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_1(_state: _TestAutodiffExt
     g_hvp.nodes["y2"] = LogicalNode("y2", "Identity", inputs=["x"], shape_metadata=(2,))
     _state.update(
         {
-            "UnconnectedGradients": UnconnectedGradients,
             "_avg_pool2d_vjp": require_callable(_avg_pool2d_vjp),
             "_batch_norm_vjp": require_callable(_batch_norm_vjp),
             "_conv2d_vjp_rule": require_callable(_conv2d_vjp_rule),
@@ -763,8 +758,7 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_3(_state: _TestAutodiffExt
     Args:
         _state: Shared test state dictionary.
     """
-    UnconnectedGradients, _avg_pool2d_vjp, _batch_norm_vjp, _conv2d_vjp_rule = (
-        _state["UnconnectedGradients"],
+    _avg_pool2d_vjp, _batch_norm_vjp, _conv2d_vjp_rule = (
         _state["_avg_pool2d_vjp"],
         _state["_batch_norm_vjp"],
         _state["_conv2d_vjp_rule"],
@@ -815,7 +809,6 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_3(_state: _TestAutodiffExt
     assert len(_batch_norm_vjp(g_nn, bn_1, "cot")) == 1
     _state.update(
         {
-            "UnconnectedGradients": UnconnectedGradients,
             "_avg_pool2d_vjp": require_callable(_avg_pool2d_vjp),
             "_batch_norm_vjp": require_callable(_batch_norm_vjp),
         }
@@ -836,8 +829,7 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_4(_state: _TestAutodiffExt
     Args:
         _state: Shared test state dictionary.
     """
-    UnconnectedGradients, _batch_norm_vjp, _layer_norm_vjp, _rms_norm_vjp = (
-        _state["UnconnectedGradients"],
+    _batch_norm_vjp, _layer_norm_vjp, _rms_norm_vjp = (
         _state["_batch_norm_vjp"],
         _state["_layer_norm_vjp"],
         _state["_rms_norm_vjp"],
@@ -881,7 +873,6 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_4(_state: _TestAutodiffExt
     assert len(_rms_norm_vjp(g_nn, rms_2, "cot")) == 2
     _state.update(
         {
-            "UnconnectedGradients": UnconnectedGradients,
             "_batch_norm_vjp": require_callable(_batch_norm_vjp),
             "_layer_norm_vjp": require_callable(_layer_norm_vjp),
         }
@@ -895,8 +886,7 @@ def _test_autodiff_extended_vjp_and_hvp_coverage_part_5(_state: _TestAutodiffExt
     Args:
         _state: Shared test state dictionary.
     """
-    UnconnectedGradients, _group_norm_vjp, _rms_norm_vjp, g_nn = (
-        _state["UnconnectedGradients"],
+    _group_norm_vjp, _rms_norm_vjp, g_nn = (
         _state["_group_norm_vjp"],
         _state["_rms_norm_vjp"],
         _state["g_nn"],

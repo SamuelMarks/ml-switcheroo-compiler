@@ -455,6 +455,11 @@ def test_foreign_coverage() -> None:
     assert op.infer_shape(fn_str_ret) == ()
 
     # 7d. Callable that fails get_type_hints but signature succeeds
+    if typing.TYPE_CHECKING:
+
+        class NonExistentTypeReference:
+            """Typing-only placeholder class."""
+
     class CallableWithSignature(MockTestStub):
         """Test class CallableWithSignature."""
 
@@ -464,16 +469,21 @@ def test_foreign_coverage() -> None:
             Args:
                 ret_anno: Test parameter `ret_anno`.
             """
-            self.__annotations__ = {"return": "NonExistentTypeReference"}
             self._ret_anno = ret_anno
 
-        def __call__(self, *args: BackendArg) -> None:
+        def __call__(self, *args: BackendArg) -> NonExistentTypeReference:
             """Test function __call__.
 
             Args:
                 args: Test parameter `args`.
+
+            Returns:
+                NonExistentTypeReference: Placeholder return value.
+
+            Raises:
+                NotImplementedError: Stub body never executed directly.
             """
-            pass
+            raise NotImplementedError
 
     mock_callable = CallableWithSignature(tuple[int, int, int])
     pytest.MonkeyPatch().setattr(

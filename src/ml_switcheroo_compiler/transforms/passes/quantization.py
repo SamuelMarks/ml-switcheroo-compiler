@@ -279,3 +279,16 @@ class IntegerQuantizationLoweringPass:
             graph.nodes.clear()
             graph.nodes.update(new_nodes)
         return modified
+
+
+def quantization_pass(graph: IRGraph, target_dtype: DType = DType.int8) -> bool:
+    """Execute symmetric integer quantization lowering on ``graph``.
+
+    Args:
+        graph (IRGraph): Target computation graph.
+        target_dtype (DType): Quantized integer target dtype (defaults to ``DType.int8``).
+
+    Returns:
+        bool: ``True`` if any calibrated or fake-quantized ops were lowered.
+    """
+    return IntegerQuantizationLoweringPass(QuantizationConfig(target_dtype=target_dtype))(graph)

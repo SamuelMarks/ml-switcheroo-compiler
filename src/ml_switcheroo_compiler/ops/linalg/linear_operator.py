@@ -15,7 +15,7 @@ class HasShape(typing.Protocol):
     shape: tuple[int, ...]
 
 
-ShapeOperand = typing.Union[Tensor, HasShape, int, float, str, None]  # noqa: UP007
+ShapeOperand = typing.Union["Tensor", HasShape, int, float, str, None]
 
 
 class BaseLinearOperator(OpDef):

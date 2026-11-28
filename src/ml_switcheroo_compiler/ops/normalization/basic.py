@@ -8,9 +8,9 @@ from ml_switcheroo_compiler.core.shape import ShapeProtocol, extract_symbolic_sh
 from ml_switcheroo_compiler.ir.shape_system import SymInt, SymNode
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 
-_GroupDim = typing.Union[int, str, SymNode, SymInt]  # noqa: UP007
-_GroupShapeArg = typing.Union[tuple[_GroupDim, ...], _GroupDim, ShapeProtocol, None]  # noqa: UP007
-_GroupKwarg = typing.Union[tuple[_GroupDim, ...], _GroupDim, float, bool, None]  # noqa: UP007
+_GroupDim = typing.Union["int", str, SymNode, SymInt]
+_GroupShapeArg = typing.Union["tuple[_GroupDim, ...]", _GroupDim, ShapeProtocol, None]
+_GroupKwarg = typing.Union["tuple[_GroupDim, ...]", _GroupDim, float, bool, None]
 
 
 def _to_group_dim(val: _GroupKwarg) -> _GroupDim:

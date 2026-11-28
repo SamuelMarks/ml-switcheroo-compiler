@@ -18,10 +18,11 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_str,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType, unwrap_proven_graph
 
-_WasmLeaf = typing.Union[IRNode, IRGraph, str, int, float, bool, None]  # noqa: UP007
-_WasmD1 = typing.Union[_WasmLeaf, dict[str, _WasmLeaf], list[_WasmLeaf], tuple[_WasmLeaf, ...]]  # noqa: UP007
-WasmAttrType = typing.Union[_WasmD1, dict[str, _WasmD1], list[_WasmD1], tuple[_WasmD1, ...]]  # noqa: UP007
+_WasmLeaf = typing.Union["IRNode", IRGraph, str, int, float, bool, None]
+_WasmD1 = typing.Union["_WasmLeaf", dict[str, _WasmLeaf], list[_WasmLeaf], tuple[_WasmLeaf, ...]]
+WasmAttrType = typing.Union["_WasmD1", dict[str, _WasmD1], list[_WasmD1], tuple[_WasmD1, ...]]
 
 
 def _node_attrs(node: BackendArg) -> dict[str, WasmAttrType]:
@@ -94,11 +95,11 @@ def _str_list_attr(obj: BackendArg, name: str) -> list[str]:
 class _WasmGenBase(BaseGenerator):
     """Base WASM-SIMD C++ generator layer holding memory/shape helpers and fallback."""
 
-    def __init__(self, graph: IRGraph, delegates: WasmAttrType = None) -> None:
+    def __init__(self, graph: GraphInputType, delegates: WasmAttrType = None) -> None:
         """Initialize WasmCodeGenerator.
 
         Args:
-            graph (IRGraph): The IR graph to process.
+            graph (GraphInputType): The IR graph or ProvenGraph to process.
             delegates (WasmAttrType, optional): Visitor delegates.
         """
         from ml_switcheroo_compiler.transforms.passes.strip_offline_nodes import (
@@ -106,7 +107,7 @@ class _WasmGenBase(BaseGenerator):
             strip_offline_diagnostic_nodes_pass,
         )
 
-        sanitized_graph = strip_offline_diagnostic_nodes_pass(graph)
+        sanitized_graph = strip_offline_diagnostic_nodes_pass(unwrap_proven_graph(graph))
         super().__init__(sanitized_graph, delegates)
         self.sorted_nodes = [
             n

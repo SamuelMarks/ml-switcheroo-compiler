@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, global_eager_registry, numpy_eager_registry
+from ml_switcheroo_compiler.core.errors import describe_module_name
 from tests.testing_utils import MockTestStub, require_callable
 
 if typing.TYPE_CHECKING:
@@ -322,7 +323,7 @@ def test_math_misc_brute_coverage() -> None:
         if k in ("write_file", "WriteFile", "save", "save_gguf", "savez", "savez_compressed"):
             continue
         func = adapt_backend_module(op).get_symbol("func", op)
-        if not str(func.__module__).startswith("ml_switcheroo_compiler.backends.eager.reference_math"):
+        if not str(describe_module_name(func)).startswith("ml_switcheroo_compiler.backends.eager.reference_math"):
             continue
         k_low = k.lower()
         is_unit_inv = any(tok in k_low for tok in ("acos", "arccos", "asin", "arcsin")) and not any(

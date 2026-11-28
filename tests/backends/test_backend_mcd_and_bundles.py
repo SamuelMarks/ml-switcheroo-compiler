@@ -24,9 +24,12 @@ from ml_switcheroo_compiler.backends.typeclasses import (
     CoreEagerTypeclass,
     MinimalCoreEagerPrimitives,
     derive_core_eager_dictionary,
+    require_core_eager_typeclass,
     verify_core_eager_algebraic_laws,
+    verify_core_eager_candidate,
     verify_core_eager_typeclass,
 )
+from ml_switcheroo_compiler.core.errors import CompilerError, format_compiler_domain_error
 from ml_switcheroo_compiler.core.shape import OpValue
 
 FloatArray = NDArray[np.float64]
@@ -115,8 +118,12 @@ def test_minimal_core_eager_primitives_derives_all_default_ops() -> None:
         transpose_fn=lambda x, axes: np.asarray(np.transpose(x, axes=axes), dtype=np.float64),
         sum_fn=_sum64,
     )
-    derived = verify_core_eager_typeclass(derive_core_eager_dictionary(primitives))
+    verified_res = verify_core_eager_typeclass(derive_core_eager_dictionary(primitives))
+    assert isinstance(verified_res, Valid)
+    derived = require_core_eager_typeclass(verified_res.value)
     assert isinstance(derived, CoreEagerTypeclass)
+    bad_cand = verify_core_eager_candidate(0, backend_name="bad_cand")
+    assert isinstance(bad_cand, Invalid) and len(bad_cand.errors) == 5
 
     arr = derived.asarray([4.0, 9.0], None)
     np.testing.assert_allclose(arr, np.array([4.0, 9.0]))
@@ -255,7 +262,10 @@ def test_capability_dictionaries_bundle_and_applicative_verifier(tmp_path: Path)
         )
     )
     law_bad = verify_core_eager_algebraic_laws(broken_dict, approx_eq, label="broken_add")
-    assert isinstance(law_bad, Invalid) and any("add_commutativity" in e for e in law_bad.errors)
+    assert isinstance(law_bad, Invalid) and any(
+        "add_commutativity" in format_compiler_domain_error(e) for e in law_bad.errors
+    )
+    _ = CompilerError
 
     incomplete = MinimalCoreEagerPrimitives[FloatArray](
         zeros_fn=primitives.zeros_fn,

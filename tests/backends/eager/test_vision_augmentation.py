@@ -39,6 +39,7 @@ from ml_switcheroo_compiler.backends.eager.vision_augmentation import (
     random_zoom_eager,
 )
 from ml_switcheroo_compiler.backends.eager.vision_utils import GeometricGridConfig
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import EagerTensorProtocol
 
 if typing.TYPE_CHECKING:
@@ -132,7 +133,7 @@ def test_rotation_utils() -> None:
     _compute_rotation_grid(np, 4, 4, _TestRNG(), 0.1)
 
     random_rotation_eager(np, np.ones((1, 4, 4, 3)), cfg)
-    assert type(cfg).__name__ == "RotationConfig"
+    assert describe_type_name(cfg) == "RotationConfig"
 
 
 def test_crop_utils() -> None:

@@ -194,11 +194,11 @@ def test_pytorch_profiler_branches() -> None:
     # 2. _resolve_device with unavailable cuda and mps (lines 38-41)
     with patch("torch.cuda.is_available", return_value=False):
         dev = profiler._resolve_device("cuda")
-        assert dev.type == "cpu"
+        assert str(dev) == "cpu"
 
     with patch.object(torch.backends, "mps", MagicMock(is_available=lambda: False), create=True):
         dev_mps = profiler._resolve_device("mps")
-        assert dev_mps.type == "cpu"
+        assert str(dev_mps) == "cpu"
 
     # 3. _prepare_inputs with torch.Tensor input (line 60-61)
     t = torch.tensor([1.0, 2.0])
@@ -385,11 +385,10 @@ def test_backends_pytorch_distributed_collectives_branches() -> None:
             assert pytorch_reduce_scatter("raw_tensor") == "raw_tensor"
             assert pytorch_broadcast("raw_tensor") == "raw_tensor"
 
-    import builtins
     import types
     from collections.abc import Mapping, Sequence
 
-    orig_import = builtins.__import__
+    orig_import = __import__
 
     def mock_import(
         name: str,

@@ -14,6 +14,7 @@ from ml_switcheroo_compiler.backends.cupy.eager import (
     cupy_resize_bilinear,
     execute_op,
 )
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import coerce_operand_list, unpack_pair
 
 if typing.TYPE_CHECKING:
@@ -123,7 +124,7 @@ def _create_mock_cupy() -> MagicMock:
         Returns:
             BackendArg: Computed output value from `asarray_fn`.
         """
-        if type(x).__name__ == "MockGPUArray":
+        if describe_type_name(x) == "MockGPUArray":
             return x
         return MockGPUArray(shape=(2, 2))
 

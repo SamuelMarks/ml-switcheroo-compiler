@@ -270,7 +270,7 @@ def _np_qr(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").qr(args[0], mode=kwargs.get("mode", "reduced"))
+    return adapt_backend_module(backend_module).require_op("linalg.qr")(args[0], mode=kwargs.get("mode", "reduced"))
 
 
 @global_eager_registry.register("Cross")

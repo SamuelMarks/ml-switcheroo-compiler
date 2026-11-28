@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.distributed.config_models import (
     ClusterMeshConfig,
     CommunicationTopologyConfig,
@@ -182,7 +183,7 @@ def test_load_distributed_topologies(tmp_path: Path) -> None:
 
     # Default path
     cfg = load_distributed_topologies()
-    assert type(cfg).__name__ == "DistributedTopologiesConfig"
+    assert describe_type_name(cfg) == "DistributedTopologiesConfig"
     assert "mesh_dp_tp" in cfg.cluster_meshes
 
     # Custom path
@@ -190,7 +191,7 @@ def test_load_distributed_topologies(tmp_path: Path) -> None:
         os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/distributed_topologies.yaml"
     )
     cfg_custom = load_distributed_topologies(path=yaml_path)
-    assert type(cfg_custom).__name__ == "DistributedTopologiesConfig"
+    assert describe_type_name(cfg_custom) == "DistributedTopologiesConfig"
 
 
 def test_load_cluster_topology() -> None:

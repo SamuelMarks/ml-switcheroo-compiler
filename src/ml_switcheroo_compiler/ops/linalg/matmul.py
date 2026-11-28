@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.backends.registry import (
     get_active_backend,
 )
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     extract_data,
@@ -40,8 +41,8 @@ def matmul(input: Tensor, other: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "Matmul",
-            (input.data if type(input).__name__ == "Tensor" else input),
-            (other.data if type(other).__name__ == "Tensor" else other),
+            (input.data if describe_type_name(input) == "Tensor" else input),
+            (other.data if describe_type_name(other) == "Tensor" else other),
         )
         return Tensor(
             backend.array(data),
@@ -67,8 +68,8 @@ def dot(input: Tensor, other: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "Dot",
-            (input.data if type(input).__name__ == "Tensor" else input),
-            (other.data if type(other).__name__ == "Tensor" else other),
+            (input.data if describe_type_name(input) == "Tensor" else input),
+            (other.data if describe_type_name(other) == "Tensor" else other),
         )
         return Tensor(
             backend.array(data),
@@ -95,8 +96,8 @@ def vdot(input: Tensor, other: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "Vdot",
-            (input.data if type(input).__name__ == "Tensor" else input),
-            (other.data if type(other).__name__ == "Tensor" else other),
+            (input.data if describe_type_name(input) == "Tensor" else input),
+            (other.data if describe_type_name(other) == "Tensor" else other),
         )
         return Tensor(
             backend.array(data),
@@ -123,8 +124,8 @@ def inner(input: Tensor, other: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "Inner",
-            (input.data if type(input).__name__ == "Tensor" else input),
-            (other.data if type(other).__name__ == "Tensor" else other),
+            (input.data if describe_type_name(input) == "Tensor" else input),
+            (other.data if describe_type_name(other) == "Tensor" else other),
         )
         return Tensor(
             backend.array(data),
@@ -151,8 +152,8 @@ def outer(input: Tensor, other: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "Outer",
-            (input.data if type(input).__name__ == "Tensor" else input),
-            (other.data if type(other).__name__ == "Tensor" else other),
+            (input.data if describe_type_name(input) == "Tensor" else input),
+            (other.data if describe_type_name(other) == "Tensor" else other),
         )
         return Tensor(
             backend.array(data),
@@ -185,8 +186,8 @@ def dot_general(
         backend = get_active_backend()
         data = backend.execute_op(
             "DotGeneral",
-            (lhs.data if type(lhs).__name__ == "Tensor" else lhs),
-            (rhs.data if type(rhs).__name__ == "Tensor" else rhs),
+            (lhs.data if describe_type_name(lhs) == "Tensor" else lhs),
+            (rhs.data if describe_type_name(rhs) == "Tensor" else rhs),
             dimension_numbers=dimension_numbers,
         )
         return Tensor(
@@ -218,8 +219,8 @@ def convolve(a: OpValue, v: OpValue, mode: str = "full") -> OpValue:
     if config.eager_mode:
         data = get_active_backend().execute_op(
             "Convolve",
-            (extract_data(a) if type(a).__name__ == "Tensor" else a),
-            (extract_data(v) if type(v).__name__ == "Tensor" else v),
+            (extract_data(a) if describe_type_name(a) == "Tensor" else a),
+            (extract_data(v) if describe_type_name(v) == "Tensor" else v),
             mode=mode,
         )
         return Tensor(
@@ -266,7 +267,7 @@ def multi_dot(arrays: OpValue, name: OpValue = None) -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         data = backend.execute_op(
-            "MultiDot", [(extract_data(a) if type(a).__name__ == "Tensor" else a) for a in arr_list]
+            "MultiDot", [(extract_data(a) if describe_type_name(a) == "Tensor" else a) for a in arr_list]
         )
         return Tensor(
             data,
@@ -291,8 +292,8 @@ def vecdot(x: OpValue, y: OpValue, axis: OpValue = -1, name: OpValue = None) -> 
         backend = get_active_backend()
         data = backend.execute_op(
             "Vecdot",
-            (extract_data(x) if type(x).__name__ == "Tensor" else x),
-            (extract_data(y) if type(y).__name__ == "Tensor" else y),
+            (extract_data(x) if describe_type_name(x) == "Tensor" else x),
+            (extract_data(y) if describe_type_name(y) == "Tensor" else y),
             axis=axis,
         )
         return Tensor(data, TensorConfig(extract_shape(data), _extract_linalg_dtype(x, None), extract_device(x, None)))
@@ -363,7 +364,7 @@ def _unwrap(x: Tensor | None) -> OpValue | None:
 
     Returns: Tensor: The unwrapped data.
     """
-    return extract_data(x) if type(x).__name__ == "Tensor" else x
+    return extract_data(x) if describe_type_name(x) == "Tensor" else x
 
 
 def block_masked_mm(
@@ -547,9 +548,9 @@ def segmented_mm(a: Tensor, b: Tensor, segments: Tensor) -> OpValue:
         backend = get_active_backend()
         data = backend.execute_op(
             "SegmentedMm",
-            (a.data if type(a).__name__ == "Tensor" else a),
-            (b.data if type(b).__name__ == "Tensor" else b),
-            segments=(segments.data if type(segments).__name__ == "Tensor" else segments),
+            (a.data if describe_type_name(a) == "Tensor" else a),
+            (b.data if describe_type_name(b) == "Tensor" else b),
+            segments=(segments.data if describe_type_name(segments) == "Tensor" else segments),
         )
         return Tensor(
             backend.array(data),

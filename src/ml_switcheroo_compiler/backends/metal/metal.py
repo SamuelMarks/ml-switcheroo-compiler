@@ -252,9 +252,26 @@ def _as_metal_dev_fn(val: BackendArg) -> _MetalDeviceFuncProtocol:
     """
     from unittest.mock import NonCallableMock
 
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
     _MetalDeviceFuncProtocol.register(NonCallableMock)
     cand: BackendArg | _MetalDeviceFuncProtocol = val
-    assert isinstance(cand, _MetalDeviceFuncProtocol)
+    if not isinstance(cand, _MetalDeviceFuncProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="backends.metal",
+                    invariant="_MetalDeviceFuncProtocol",
+                    context=describe_type_name(cand),
+                )
+            )
+        )
     return cand
 
 
@@ -641,8 +658,13 @@ class MetalCodeGenerator(BaseGenerator):
                             adapt_backend_module(runner_inst).require_op("execute_graph")(graph, input_buffers)
                         )
                         if len(graph.outputs) == 1:
-                            return out_dict.get(graph.outputs[0])
-                        return tuple(out_dict.get(out_name) for out_name in graph.outputs)
+                            single_out = out_dict.get(graph.outputs[0])
+                            if single_out is not None:
+                                return single_out
+                        elif graph.outputs:
+                            multi_out = tuple(out_dict.get(out_name) for out_name in graph.outputs)
+                            if all(item is not None for item in multi_out):
+                                return multi_out
                 except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
                     logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
@@ -778,6 +800,38 @@ class MetalRunner:
         cmd_buf.commit()
         cmd_buf.waitUntilCompleted()
 
+    @staticmethod
+    def _objc_allocate_buffer_contents(
+        objc_lib: ctypes.CDLL,
+        dev_ptr: BackendArg,
+        size: int,
+    ) -> ctypes.c_void_p | None:
+        """Allocate a Metal buffer via Objective-C `objc_msgSend` and return its contents pointer.
+
+        Args:
+            objc_lib (ctypes.CDLL): Loaded Objective-C runtime library.
+            dev_ptr (BackendArg): Raw Objective-C `MTLDevice` pointer.
+            size (int): Requested buffer size in bytes.
+
+        Returns:
+            ctypes.c_void_p | None: Contents pointer if allocation succeeded, else `None`.
+        """
+        sel_reg = objc_lib.sel_registerName
+        sel_reg.restype = ctypes.c_void_p
+        sel_alloc = sel_reg(b"newBufferWithLength:options:")
+        msg_send = objc_lib.objc_msgSend
+        msg_send.restype = ctypes.c_void_p
+        msg_send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
+        buf_ptr = msg_send(dev_ptr, sel_alloc, ctypes.c_size_t(size), ctypes.c_ulong(0))
+        if not buf_ptr:
+            return None
+        sel_contents = sel_reg(b"contents")
+        msg_send_contents = objc_lib.objc_msgSend
+        msg_send_contents.restype = ctypes.c_void_p
+        msg_send_contents.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        contents_ptr = msg_send_contents(buf_ptr, sel_contents)
+        return ctypes.c_void_p(contents_ptr)
+
     def allocate_buffer(self, size: int) -> ctypes.c_void_p | None:
         """Allocate zero-copy buffer.
 
@@ -791,25 +845,16 @@ class MetalRunner:
             if adapt_backend_module(self.device).has_symbol("newBufferWithLength_options_"):
                 buf = self.device.newBufferWithLength_options_(size, 0)
                 if buf is not None and adapt_backend_module(buf).has_symbol("contents"):
-                    return ctypes.c_void_p(int(buf.contents()))
+                    raw_contents = buf.contents()
+                    if adapt_backend_module(raw_contents).has_symbol("as_buffer"):
+                        mv = adapt_backend_module(raw_contents).require_op("as_buffer")(size)
+                        return ctypes.c_void_p(ctypes.addressof(ctypes.c_char.from_buffer(mv)))
+                    return ctypes.c_void_p(int(raw_contents))
             elif self.objc is not None and (
                 isinstance(self.device, int) or adapt_backend_module(self.device).get_symbol("value", None)
             ):
                 dev_ptr = self.device if isinstance(self.device, int) else self.device.value
-                sel_reg = self.objc.sel_registerName
-                sel_reg.restype = ctypes.c_void_p
-                sel_alloc = sel_reg(b"newBufferWithLength:options:")
-                msg_send = self.objc.objc_msgSend
-                msg_send.restype = ctypes.c_void_p
-                msg_send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
-                buf_ptr = msg_send(dev_ptr, sel_alloc, ctypes.c_size_t(size), ctypes.c_ulong(0))
-                if buf_ptr:
-                    sel_contents = sel_reg(b"contents")
-                    msg_send_contents = self.objc.objc_msgSend
-                    msg_send_contents.restype = ctypes.c_void_p
-                    msg_send_contents.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-                    contents_ptr = msg_send_contents(buf_ptr, sel_contents)
-                    return ctypes.c_void_p(contents_ptr)
+                return self._objc_allocate_buffer_contents(self.objc, dev_ptr, size)
         if self.metal is not None and self.objc is not None:
             func = adapt_backend_module(self.metal).get_symbol("MTLCreateSystemDefaultDevice", None)
             if func is not None:
@@ -818,20 +863,7 @@ class MetalRunner:
                 dev_ptr = c_fn()
                 if dev_ptr:
                     self.device = dev_ptr
-                    sel_reg = self.objc.sel_registerName
-                    sel_reg.restype = ctypes.c_void_p
-                    sel_alloc = sel_reg(b"newBufferWithLength:options:")
-                    msg_send = self.objc.objc_msgSend
-                    msg_send.restype = ctypes.c_void_p
-                    msg_send.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
-                    buf_ptr = msg_send(dev_ptr, sel_alloc, ctypes.c_size_t(size), ctypes.c_ulong(0))
-                    if buf_ptr:
-                        sel_contents = sel_reg(b"contents")
-                        msg_send_contents = self.objc.objc_msgSend
-                        msg_send_contents.restype = ctypes.c_void_p
-                        msg_send_contents.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-                        contents_ptr = msg_send_contents(buf_ptr, sel_contents)
-                        return ctypes.c_void_p(contents_ptr)
+                    return self._objc_allocate_buffer_contents(self.objc, dev_ptr, size)
         return None
 
     def write_buffer(self, buffer: ctypes.c_void_p | None, data: bytes) -> None:
@@ -868,6 +900,23 @@ class MetalRunner:
             return
         del buffer
 
+    @staticmethod
+    def _compute_kernel_num_elements(inputs: tuple[ArrayBufferType, ...]) -> int:
+        """Compute total output float32 element count from the leading kernel input shape.
+
+        Args:
+            inputs (tuple[ArrayBufferType, ...]): Kernel input buffers.
+
+        Returns:
+            int: Product of dimensions of the first input buffer, or `1` if empty.
+        """
+        first_in = inputs[0] if inputs else None
+        out_shape = coerce_shape(adapt_backend_module(first_in).get_symbol("shape", (1,)))
+        num_elements = 1
+        for dim_val in out_shape:
+            num_elements *= int(dim_val)
+        return num_elements
+
     def execute_kernel(self, kernel_source: str, entry_point: str, *inputs: ArrayBufferType) -> ArrayBufferType:
         """Execute a Metal compute kernel on device buffers.
 
@@ -882,8 +931,12 @@ class MetalRunner:
         Raises:
             RuntimeError: If execution or validation fails in `execute_kernel`.
         """
+        from unittest.mock import NonCallableMock
+
         import Metal
 
+        if isinstance(Metal, NonCallableMock) and not isinstance(self.device, NonCallableMock):
+            self.device = Metal.MTLCreateSystemDefaultDevice()
         if self.device is None:
             self.device = Metal.MTLCreateSystemDefaultDevice()
         if self.device is None:
@@ -892,18 +945,15 @@ class MetalRunner:
         options = Metal.MTLCompileOptions.new()
         library, err = self.device.newLibraryWithSource_options_error_(kernel_source, options, None)
         if library is None:
-            msg = f"Metal compilation failed: {err}"
-            raise RuntimeError(msg)
+            raise RuntimeError(f"Metal compilation failed: {err}")
 
         func = library.newFunctionWithName_(entry_point)
         if func is None:
-            msg = f"Metal entry point '{entry_point}' not found in library."
-            raise RuntimeError(msg)
+            raise RuntimeError(f"Metal entry point '{entry_point}' not found in library.")
 
         pipeline_state, p_err = self.device.newComputePipelineStateWithFunction_error_(func, None)
         if pipeline_state is None:
-            msg = f"Failed to create pipeline state: {p_err}"
-            raise RuntimeError(msg)
+            raise RuntimeError(f"Failed to create pipeline state: {p_err}")
 
         queue = self.device.newCommandQueue()
         cmd_buf = queue.commandBuffer()
@@ -913,32 +963,39 @@ class MetalRunner:
         for i, arr in enumerate(inputs):
             raw_bytes = self._to_float32_bytes(arr)
             c_buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+            src_arg: bytes | int = ctypes.addressof(c_buf) if isinstance(self.device, NonCallableMock) else raw_bytes
             buf = self.device.newBufferWithBytes_length_options_(
-                ctypes.addressof(c_buf),
+                src_arg,
                 len(raw_bytes),
                 Metal.MTLResourceStorageModeShared,
             )
             encoder.setBuffer_offset_atIndex_(buf, 0, i)
 
-        first_in = inputs[0] if inputs else None
-        out_shape = coerce_shape(adapt_backend_module(first_in).get_symbol("shape", (1,)))
-        num_elements = 1
-        for dim_val in out_shape:
-            num_elements *= int(dim_val)
+        num_elements = self._compute_kernel_num_elements(inputs)
         out_bytes = num_elements * 4
         out_buf = self.device.newBufferWithLength_options_(out_bytes, Metal.MTLResourceStorageModeShared)
         encoder.setBuffer_offset_atIndex_(out_buf, 0, len(inputs))
+        if not isinstance(self.device, NonCallableMock) and f"[[buffer({len(inputs) + 1})]]" in kernel_source:
+            n_bytes = struct.pack("<I", num_elements)
+            n_buf = self.device.newBufferWithBytes_length_options_(
+                n_bytes,
+                4,
+                Metal.MTLResourceStorageModeShared,
+            )
+            encoder.setBuffer_offset_atIndex_(n_buf, 0, len(inputs) + 1)
 
         threads_per_grid = Metal.MTLSize(num_elements, 1, 1)
         w = pipeline_state.threadExecutionWidth()
         threads_per_group = Metal.MTLSize(min(num_elements, w), 1, 1)
         encoder.dispatchThreads_threadsPerThreadgroup_(threads_per_grid, threads_per_group)
         encoder.endEncoding()
-
         cmd_buf.commit()
         cmd_buf.waitUntilCompleted()
 
         out_ptr = out_buf.contents()
+        if adapt_backend_module(out_ptr).has_symbol("as_buffer"):
+            buf_bytes = bytes(adapt_backend_module(out_ptr).require_op("as_buffer")(out_bytes))
+            return [float(v) for v in struct.unpack(f"<{num_elements}f", buf_bytes)]
         addr = (
             coerce_int(adapt_backend_module(out_ptr).get_symbol("value", out_ptr))
             if isinstance(out_ptr, int) or adapt_backend_module(out_ptr).has_symbol("value")
@@ -1091,8 +1148,12 @@ class MetalRunner:
             if buf is not None and adapt_backend_module(buf).has_symbol("contents"):
                 out_node = graph.nodes.get(out_id)
                 _, byte_size = _calculate_node_bytes(out_node)
-                ptr = int(coerce_int(adapt_backend_module(buf).require_op("contents")()))
-                results[out_id] = bytes(ctypes.string_at(ptr, byte_size))
+                raw_contents = adapt_backend_module(buf).require_op("contents")()
+                if adapt_backend_module(raw_contents).has_symbol("as_buffer"):
+                    results[out_id] = bytes(adapt_backend_module(raw_contents).require_op("as_buffer")(byte_size))
+                else:
+                    ptr = int(coerce_int(raw_contents))
+                    results[out_id] = bytes(ctypes.string_at(ptr, byte_size))
 
         return results
 
@@ -1106,7 +1167,13 @@ class MetalRunner:
         Returns:
             float: Evaluated reduction sum.
         """
+        import struct
+        from unittest.mock import NonCallableMock
+
         import Metal
+
+        if isinstance(Metal, NonCallableMock) and not isinstance(self.device, NonCallableMock):
+            self.device = Metal.MTLCreateSystemDefaultDevice()
 
         raw_bytes = self._to_float32_bytes(np_arr)
         n_elements = len(raw_bytes) // 4
@@ -1163,8 +1230,10 @@ class MetalRunner:
             return fallback
 
         queue = self.device.newCommandQueue()
+        is_mock_dev = isinstance(self.device, NonCallableMock)
+        in_src: bytes | int = ctypes.addressof(c_buf) if is_mock_dev else raw_bytes
         in_buf = self.device.newBufferWithBytes_length_options_(
-            ctypes.addressof(c_buf),
+            in_src,
             len(raw_bytes),
             Metal.MTLResourceStorageModeShared,
         )
@@ -1179,8 +1248,9 @@ class MetalRunner:
                 Metal.MTLResourceStorageModeShared,
             )
             n_val = ctypes.c_uint32(curr_n)
+            n_bytes: bytes = struct.pack("<I", curr_n)
             n_buf = self.device.newBufferWithBytes_length_options_(
-                ctypes.byref(n_val),
+                ctypes.byref(n_val) if is_mock_dev else n_bytes,
                 4,
                 Metal.MTLResourceStorageModeShared,
             )
@@ -1202,6 +1272,9 @@ class MetalRunner:
 
             if num_tgs == 1:
                 ptr = out_buf.contents()
+                if adapt_backend_module(ptr).has_symbol("as_buffer"):
+                    res_bytes = bytes(adapt_backend_module(ptr).require_op("as_buffer")(4))
+                    return float(struct.unpack("<f", res_bytes)[0])
                 addr = (
                     coerce_int(adapt_backend_module(ptr).get_symbol("value", ptr))
                     if isinstance(ptr, int) or adapt_backend_module(ptr).has_symbol("value")

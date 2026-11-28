@@ -30,8 +30,7 @@ from .distributed_collectives import (
 )
 from .eager import execute_op as _pytorch_execute_op
 from .fx_ingest import ingest_torch_fx
-from .pytorch_mixins import (  # noqa: F401
-    PyTorchDistributedVisitor,
+from .pytorch_mixins import (
     PyTorchLinalgMixin,
     PyTorchNNMixin,
     PyTorchScatterVisitor,

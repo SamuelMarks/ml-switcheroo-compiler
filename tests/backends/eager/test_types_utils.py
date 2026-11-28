@@ -5,7 +5,7 @@ from __future__ import annotations
 import ml_switcheroo_compiler.backends.eager as eager_pkg
 import ml_switcheroo_compiler.backends.eager.types_utils as eager_types_utils
 from ml_switcheroo_compiler.core.shape import OpValue
-from tests.testing_utils import adapt_backend_module
+from tests.testing_utils import adapt_backend_module, get_module_all
 
 
 class _MockBackendModule:
@@ -123,8 +123,8 @@ def test_backends_eager_init_and_types_utils() -> None:
     assert adapt_backend_module(eager_pkg).has_symbol("generic_array")
     assert adapt_backend_module(eager_pkg).has_symbol("generic_asarray")
     assert adapt_backend_module(eager_pkg).has_symbol("generic_item")
-    assert "elastic_transform_eager" in eager_pkg.__all__
-    assert "_allclose" in eager_pkg.__all__
+    assert "elastic_transform_eager" in get_module_all(eager_pkg)
+    assert "_allclose" in get_module_all(eager_pkg)
 
     mock_mod = _MockBackendModule()
     assert eager_types_utils.generic_zeros(mock_mod, (2, 3)) == ("zeros", (2, 3))

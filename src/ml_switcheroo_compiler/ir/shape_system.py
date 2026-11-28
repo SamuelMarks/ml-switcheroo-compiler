@@ -1,53 +1,143 @@
-"""Type & Shape System for IR with symbolic term rewriting and constraint tracking."""
+"""Unified Tier-2 Shape System delegating Semiring/Polynomial shape algebra to ``ml_switcheroo_ir.shapes``."""
 
 from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
 import yaml
 from ml_switcheroo_ir import (
+    AttributeValue,
     BoundedLattice,
+    DimensionType,
+    DType,
     EndoRewrite,
     Eq,
     Err,
     HashableWitness,
+    LogicalGraph,
+    LogicalNode,
     Monoid,
+    NodeId,
+    NonBoolInt,
+    NonNegativeInt,
     Ok,
+    OpName,
     Result,
     Ring,
     Semigroup,
     Semiring,
     TensorShape,
+    TensorSpec,
     is_non_bool_int,
 )
-from pydantic import BaseModel, Field
+from ml_switcheroo_ir.shapes import (
+    DEFAULT_SHAPE_RULE_REGISTRY,
+    DIMENSION_SEMIRING,
+    SHAPE_RULE_REGISTRY_MONOID,
+    SYM_EXPR_EQ,
+    SYM_EXPR_HASH,
+    Polynomial,
+    ShapeInferenceRuleRegistry,
+    ShapeTransferContext,
+    ShapeTransferWitness,
+    SymBinaryOp,
+    SymbolicParseError,
+    SymbolicSolver,
+    SymConst,
+    SymInt,
+    SymNode,
+    SymPiecewise,
+    SymUnaryOp,
+    SymVar,
+    parse_symbolic_expr,
+    tokenize_symbolic_expr_result,
+)
+from ml_switcheroo_ir.shapes import (
+    POLYNOMIAL_EQ as COMPILER_POLYNOMIAL_EQ,
+)
+from ml_switcheroo_ir.shapes import (
+    POLYNOMIAL_HASH as COMPILER_POLYNOMIAL_HASH,
+)
+from ml_switcheroo_ir.shapes import (
+    POLYNOMIAL_RING as COMPILER_POLYNOMIAL_RING,
+)
+from ml_switcheroo_ir.shapes import (
+    POLYNOMIAL_SEMIRING as COMPILER_POLYNOMIAL_SEMIRING,
+)
+from ml_switcheroo_ir.shapes import (
+    ShapeMismatchError as _IRShapeMismatchError,
+)
+from ml_switcheroo_ir.shapes import (
+    SymbolicConstraintTracker as _IRSymbolicConstraintTracker,
+)
+from ml_switcheroo_ir.shapes import (
+    broadcast_dimension_result as _ir_broadcast_dimension_result,
+)
+from ml_switcheroo_ir.shapes import (
+    broadcast_shapes_result as _ir_broadcast_shapes_result,
+)
+from ml_switcheroo_ir.shapes import (
+    matmul_shape_result as _ir_matmul_shape_result,
+)
+from ml_switcheroo_ir.shapes import (
+    normalize_axis_result as _ir_normalize_axis_result,
+)
+from ml_switcheroo_ir.shapes import (
+    poly_to_symnode as _poly_to_symnode,
+)
+from pydantic import BaseModel
 
 from ml_switcheroo_compiler.core.constants import BINARY_OP_ARITY, MATRIX_RANK
-from ml_switcheroo_compiler.core.errors import ShapeMismatchError
+from ml_switcheroo_compiler.core.errors import ShapeDTypeFault, ShapeMismatchError
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_ir import DimensionType, LogicalGraph, LogicalNode, TensorSpec
-
     from ml_switcheroo_compiler.core.shape import OpValue
 
-MAX_DIMENSIONS: int = 4
-MAX_RANK: int = 5
-_EqT = typing.TypeVar("_EqT")
+ShapeDimElem = typing.Union["int", str, SymNode, SymInt]
+ShapeType = tuple[ShapeDimElem, ...]
+
+
+@typing.runtime_checkable
+class _TrackableGraphNodeProtocol(typing.Protocol):
+    """Protocol for graph nodes exposing ``op``, ``inputs``, and ``shape``."""
+
+    op: str
+    inputs: Sequence[_TrackableGraphNodeProtocol]
+    shape: tuple[ShapeDimElem, ...] | None
+
+
+@typing.runtime_checkable
+class _ShapeMetadataNodeProtocol(typing.Protocol):
+    """Protocol for graph nodes exposing ``id`` and ``shape_metadata``."""
+
+    id: str
+    shape_metadata: Sequence[ShapeDimElem | None] | int | None
+
+
+@typing.runtime_checkable
+class _ShapeAttrNodeProtocol(typing.Protocol):
+    """Protocol for graph nodes exposing ``id`` and ``shape``."""
+
+    id: str
+    shape: Sequence[ShapeDimElem | None] | None
+
+
+@typing.runtime_checkable
+class _GraphNodesProtocol(typing.Protocol):
+    """Protocol for graph containers exposing ``.nodes``."""
+
+    nodes: (
+        Mapping[str, LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
+        | Sequence[LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
+    )
 
 
 class AlgebraicRuleModel(BaseModel):
-    """Pydantic schema representing a single declarative algebraic rewrite rule.
-
-    Attributes:
-        name (str): Unique rule identifier.
-        category (str): Semantic category of the rule.
-        pattern (str): The expression pattern to match.
-        replacement (str): The rewritten target pattern.
-        description (str): Human-readable explanation of the simplification rule.
-    """
+    """Pydantic schema representing a single declarative algebraic rewrite rule."""
 
     name: str
     category: str
@@ -57,2667 +147,60 @@ class AlgebraicRuleModel(BaseModel):
 
 
 class AlgebraicRuleSetModel(BaseModel):
-    """Pydantic schema representing the complete set of algebraic rewrite rules.
+    """Pydantic schema representing the complete set of algebraic rewrite rules."""
 
-    Attributes:
-        version (str): The schema version string.
-        description (str): Description of the rule set.
-        rules (list[AlgebraicRuleModel]): Collection of algebraic rewrite rules.
-    """
-
-    version: str = "1.0.0"
-    description: str = ""
-    rules: list[AlgebraicRuleModel] = Field(default_factory=list)
+    version: str
+    description: str
+    rules: list[AlgebraicRuleModel]
 
 
-def load_algebraic_rules(rules_path: str | None = None) -> AlgebraicRuleSetModel:
-    """Load declarative algebraic simplification rules from a YAML configuration file.
+def load_algebraic_rules(yaml_path: str | None = None) -> AlgebraicRuleSetModel:
+    """Load and validate declarative algebraic rewrite rules from YAML.
 
     Args:
-        rules_path (Optional[str]): Optional custom path to the YAML rules file.
-            Defaults to algebraic_rules.yaml in the same directory.
+        yaml_path (str | None): Optional path override to ``algebraic_rules.yaml``.
 
     Returns:
-        AlgebraicRuleSetModel: Validated Pydantic rule set model.
+        AlgebraicRuleSetModel: Validated rule catalog or empty fallback model.
     """
-    if rules_path is None:
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        rules_path = os.path.join(current_dir, "algebraic_rules.yaml")
-
-    if not os.path.exists(rules_path):
+    resolved = yaml_path if yaml_path is not None else os.path.join(os.path.dirname(__file__), "algebraic_rules.yaml")
+    if not os.path.exists(resolved):
         return AlgebraicRuleSetModel(version="1.0.0", description="Fallback empty rules", rules=[])
-
-    with open(rules_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
+    with open(resolved, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    if not isinstance(raw, dict):
         return AlgebraicRuleSetModel(version="1.0.0", description="Fallback empty rules", rules=[])
-    return AlgebraicRuleSetModel.model_validate(data)
-
-
-MonomialType = tuple[tuple[str, int], ...]
-
-
-class Polynomial:
-    """Canonical multivariate polynomial over integer coefficients for symbolic equivalence.
-
-    Attributes:
-        terms (dict[MonomialType, int]): Mapping from canonical monomials to integer coefficients.
-    """
-
-    def __init__(self, terms: dict[MonomialType, int] | None = None) -> None:
-        """Initialize a canonical polynomial.
-
-        Args:
-            terms (Optional[dict[MonomialType, int]]): Dictionary mapping canonical monomials
-                (tuples of (var_name, power) sorted) to non-zero integer coefficients.
-        """
-        self.terms: dict[MonomialType, int] = {}
-        if terms:
-            for mono, coeff in terms.items():
-                if coeff != 0:
-                    self.terms[mono] = coeff
-
-    @classmethod
-    def from_const(cls, val: int) -> Polynomial:
-        """Construct a constant polynomial.
-
-        Args:
-            val (int): Constant integer value.
-
-        Returns:
-            Polynomial: Resulting constant polynomial.
-        """
-        if val == 0:
-            return cls({})
-        return cls({(): val})
-
-    @classmethod
-    def from_var(cls, name: str) -> Polynomial:
-        """Construct a single variable polynomial.
-
-        Args:
-            name (str): Variable identifier.
-
-        Returns:
-            Polynomial: Resulting variable polynomial.
-        """
-        return cls({(((name, 1),)): 1})
-
-    def is_zero(self) -> bool:
-        """Check if the polynomial is identically zero.
-
-        Returns:
-            bool: True if the polynomial has no non-zero terms.
-        """
-        return len(self.terms) == 0
-
-    def is_const(self) -> bool:
-        """Check if the polynomial is a constant.
-
-        Returns:
-            bool: True if polynomial contains at most a constant term.
-        """
-        if self.is_zero():
-            return True
-        return len(self.terms) == 1 and () in self.terms
-
-    def get_const(self) -> int:
-        """Return the constant integer value of the polynomial.
-
-        Returns:
-            int: The constant term value (0 if not present).
-        """
-        return self.terms.get((), 0)
-
-    def neg(self) -> Polynomial:
-        """Negate all coefficients of the polynomial.
-
-        Returns:
-            Polynomial: Additive inverse polynomial ``-self``.
-        """
-        return Polynomial({mono: -coeff for mono, coeff in self.terms.items()})
-
-    def canonical_terms(self) -> tuple[tuple[MonomialType, int], ...]:
-        """Return deterministic canonically ordered ``(monomial, coeff)`` pairs.
-
-        Returns:
-            tuple[tuple[MonomialType, int], ...]: Sorted non-zero polynomial terms.
-        """
-        return tuple(sorted(self.terms.items(), key=lambda item: self._monomial_sort_key(item[0])))
-
-    def add(self, other: Polynomial) -> Polynomial:
-        """Add two polynomials.
-
-        Args:
-            other (Polynomial): The other polynomial.
-
-        Returns:
-            Polynomial: Sum of the two polynomials.
-        """
-        new_terms = dict(self.terms)
-        for mono, coeff in other.terms.items():
-            new_coeff = new_terms.get(mono, 0) + coeff
-            if new_coeff == 0:
-                new_terms.pop(mono, None)
-            else:
-                new_terms[mono] = new_coeff
-        return Polynomial(new_terms)
-
-    def sub(self, other: Polynomial) -> Polynomial:
-        """Subtract another polynomial from self.
-
-        Args:
-            other (Polynomial): The polynomial to subtract.
-
-        Returns:
-            Polynomial: Difference of the two polynomials.
-        """
-        new_terms = dict(self.terms)
-        for mono, coeff in other.terms.items():
-            new_coeff = new_terms.get(mono, 0) - coeff
-            if new_coeff == 0:
-                new_terms.pop(mono, None)
-            else:
-                new_terms[mono] = new_coeff
-        return Polynomial(new_terms)
-
-    def mul(self, other: Polynomial) -> Polynomial:
-        """Multiply two polynomials.
-
-        Args:
-            other (Polynomial): The other polynomial.
-
-        Returns:
-            Polynomial: Product of the two polynomials.
-        """
-        new_terms: dict[MonomialType, int] = {}
-        for m1, c1 in self.terms.items():
-            for m2, c2 in other.terms.items():
-                merged_dict: dict[str, int] = {}
-                for v, p in m1:
-                    merged_dict[v] = merged_dict.get(v, 0) + p
-                for v, p in m2:
-                    merged_dict[v] = merged_dict.get(v, 0) + p
-                merged_mono = tuple(sorted((v, p) for v, p in merged_dict.items() if p > 0))
-                coeff = c1 * c2
-                curr = new_terms.get(merged_mono, 0) + coeff
-                if curr == 0:
-                    new_terms.pop(merged_mono, None)
-                else:
-                    new_terms[merged_mono] = curr
-        return Polynomial(new_terms)
-
-    def _div_by_const(self, c: int) -> Polynomial | None:
-        """Divide all terms of the polynomial by a non-zero integer constant if exact.
-
-        Args:
-            c (int): Non-zero integer divisor.
-
-        Returns:
-            Optional[Polynomial]: Quotient polynomial if all coefficients are divisible by c, else None.
-        """
-        if c == 0:
-            return None
-        new_terms: dict[MonomialType, int] = {}
-        for mono, coeff in self.terms.items():
-            if coeff % c != 0:
-                return None
-            new_terms[mono] = coeff // c
-        return Polynomial(new_terms)
-
-    def _div_by_monomial(self, div_mono: MonomialType, div_coeff: int) -> Polynomial | None:
-        """Divide all terms of the polynomial by a single monomial term if exact.
-
-        Args:
-            div_mono (MonomialType): Divisor monomial powers.
-            div_coeff (int): Divisor integer coefficient.
-
-        Returns:
-            Optional[Polynomial]: Quotient polynomial if exact division succeeds, else None.
-        """
-        new_terms: dict[MonomialType, int] = {}
-        div_dict = dict(div_mono)
-        for mono, coeff in self.terms.items():
-            if coeff % div_coeff != 0:
-                return None
-            mono_dict = dict(mono)
-            for var, power in div_dict.items():
-                if mono_dict.get(var, 0) < power:
-                    return None
-                mono_dict[var] -= power
-                if mono_dict[var] == 0:
-                    del mono_dict[var]
-            quot_mono = tuple(sorted(mono_dict.items()))
-            new_terms[quot_mono] = coeff // div_coeff
-        return Polynomial(new_terms)
-
-    def div_exact(self, other: Polynomial) -> Polynomial | None:
-        """Attempt exact polynomial division.
-
-        Args:
-            other (Polynomial): The divisor polynomial.
-
-        Returns:
-            Optional[Polynomial]: Quotient polynomial if division is exact, else None.
-        """
-        if other.is_zero():
-            return None
-        if self == other:
-            return Polynomial.from_const(1)
-        if other.is_const():
-            return self._div_by_const(other.get_const())
-        if len(other.terms) == 1:
-            div_mono, div_coeff = next(iter(other.terms.items()))
-            return self._div_by_monomial(div_mono, div_coeff)
-        return None
-
-    @staticmethod
-    def _monomial_sort_key(mono: MonomialType) -> tuple[int, list[str]]:
-        """Compute sort key for monomial terms by descending total degree and variable names.
-
-        Args:
-            mono (MonomialType): Monomial representation.
-
-        Returns:
-            tuple[int, list[str]]: Comparison sort key.
-        """
-        return (-sum(p for _, p in mono), [v for v, _ in mono])
-
-    @staticmethod
-    def _format_monomial_term(index: int, mono: MonomialType, coeff: int) -> str:
-        """Format a single signed monomial term for canonical string output.
-
-        Args:
-            index (int): Position of term in the sorted polynomial sequence.
-            mono (MonomialType): Canonical monomial powers.
-            coeff (int): Non-zero integer coefficient.
-
-        Returns:
-            str: Formatted signed term string.
-        """
-        if index > 0:
-            sign = " + " if coeff > 0 else " - "
-        else:
-            sign = "-" if coeff < 0 else ""
-        abs_coeff = abs(coeff)
-
-        if len(mono) == 0:
-            return f"{sign}{abs_coeff}"
-
-        var_str = "*".join(var if pow_val == 1 else f"{var}^{pow_val}" for var, pow_val in mono)
-        part = var_str if abs_coeff == 1 else f"{abs_coeff}*{var_str}"
-        return f"{sign}{part}"
-
-    def canonical_str(self) -> str:
-        """Return canonical deterministic string representation of polynomial.
-
-        Returns:
-            str: Deterministic string format with terms sorted consistently.
-        """
-        if self.is_zero():
-            return "0"
-        sorted_monos = sorted(self.terms.keys(), key=self._monomial_sort_key)
-        return "".join(self._format_monomial_term(i, mono, self.terms[mono]) for i, mono in enumerate(sorted_monos))
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Evaluate equality between two polynomials.
-
-        Args:
-            other (_EqT): Other object to compare against.
-
-        Returns:
-            bool: True if both polynomials have identical canonical terms.
-        """
-        if not isinstance(other, Polynomial):
-            return False
-        return self.terms == other.terms
-
-    def __hash__(self) -> int:
-        """Compute hash of polynomial terms.
-
-        Returns:
-            int: Hash code.
-        """
-        return hash(tuple(sorted(self.terms.items())))
-
-    def __str__(self) -> str:
-        """Return string representation of polynomial.
-
-        Returns:
-            str: Canonical string format.
-        """
-        return self.canonical_str()
-
-    def __repr__(self) -> str:
-        """Return debugging representation.
-
-        Returns:
-            str: Representation string.
-        """
-        return f"Polynomial({self.canonical_str()})"
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate polynomial expression given variable bindings.
-
-        Args:
-            env (dict[str, int]): Variable assignment dictionary.
-
-        Returns:
-            int: Evaluated integer result.
-
-        Raises:
-            KeyError: If a variable in the polynomial is not in env.
-        """
-        total = 0
-        for mon, coeff in self.terms.items():
-            term_val = coeff
-            for var, power in mon:
-                if var not in env:
-                    msg = f"Variable '{var}' not bound in environment."
-                    raise KeyError(msg)
-                term_val *= env[var] ** power
-            total += term_val
-        return total
-
-
-_BINARY_INT_OPS: dict[str, Callable[[int, int], int]] = {
-    "+": lambda a, b: a + b,
-    "-": lambda a, b: a - b,
-    "*": lambda a, b: a * b,
-    "**": lambda a, b: int(a**b),
-    "min": min,
-    "max": max,
-    "==": lambda a, b: int(a == b),
-    "!=": lambda a, b: int(a != b),
-    "<": lambda a, b: int(a < b),
-    "<=": lambda a, b: int(a <= b),
-    ">": lambda a, b: int(a > b),
-    ">=": lambda a, b: int(a >= b),
-}
-
-_UNARY_INT_OPS: dict[str, Callable[[int], int]] = {
-    "abs": abs,
-    "-": lambda v: -v,
-    "floor": lambda v: v,
-    "ceil": lambda v: v,
-}
-
-
-def _eval_binary_int_op(op: str, v1: int, v2: int) -> int | None:
-    """Evaluate a binary integer operation on two concrete integers.
-
-    Args:
-        op (str): Binary operator string.
-        v1 (int): Left integer operand.
-        v2 (int): Right integer operand.
-
-    Returns:
-        Optional[int]: Computed integer result if operator is recognized, else None.
-
-    Raises:
-        ZeroDivisionError: If dividing or taking modulo by zero.
-    """
-    if op in ("//", "/"):
-        if v2 == 0:
-            raise ZeroDivisionError("Division by zero in symbolic evaluation.")
-        return v1 // v2
-    if op == "%":
-        if v2 == 0:
-            raise ZeroDivisionError("Modulo by zero in symbolic evaluation.")
-        return v1 % v2
-    fn = _BINARY_INT_OPS.get(op)
-    return fn(v1, v2) if fn is not None else None
-
-
-@typing.runtime_checkable
-class _BinaryEvalSymNodeProtocol(typing.Protocol):
-    """Protocol for symbolic nodes with binary operator fields."""
-
-    op: str
-    left: SymNode
-    right: SymNode
-
-
-@typing.runtime_checkable
-class _UnaryEvalSymNodeProtocol(typing.Protocol):
-    """Protocol for symbolic nodes with unary operator fields."""
-
-    op: str
-    operand: SymNode
-
-
-@typing.runtime_checkable
-class _ShapedInputNodeProtocol(typing.Protocol):
-    """Protocol for graph input nodes carrying a shape attribute."""
-
-    shape: tuple[int | str | SymNode | SymInt, ...] | None
-
-
-@typing.runtime_checkable
-class _TrackableGraphNodeProtocol(typing.Protocol):
-    """Protocol for graph nodes inspected by SymbolicConstraintTracker.track_graph."""
-
-    op: str
-    inputs: Sequence[_ShapedInputNodeProtocol]
-    shape: tuple[int | str | SymNode | SymInt, ...] | None
-
-
-@typing.runtime_checkable
-class _ShapeMetadataNodeProtocol(typing.Protocol):
-    """Protocol for graph nodes carrying shape_metadata."""
-
-    id: str
-    shape_metadata: tuple[int | str | SymNode | SymInt, ...] | None
-
-
-@typing.runtime_checkable
-class _ShapeAttrNodeProtocol(typing.Protocol):
-    """Protocol for graph nodes carrying a shape attribute."""
-
-    id: str
-    shape: tuple[int | str | SymNode | SymInt, ...] | None
-
-
-@typing.runtime_checkable
-class _GraphNodesProtocol(typing.Protocol):
-    """Protocol for graph containers carrying a nodes collection."""
-
-    nodes: (
-        Mapping[str, LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
-        | Sequence[LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
-    )
-
-
-class SymNode:
-    """Base class for all symbolic expression tree nodes."""
-
-    @classmethod
-    def to_node(cls, val: int | str | SymNode | SymInt | OpValue) -> SymNode:
-        """Convert an int, str, SymNode, or SymInt into a SymNode.
-
-        Args:
-            val (int | str | SymNode | SymInt | OpValue): Value to convert.
-
-        Returns:
-            SymNode: Structured symbolic expression node.
-
-        Raises:
-            TypeError: If an argument passed to `to_node` has an incompatible type.
-        """
-        if isinstance(val, SymNode):
-            return val
-        if isinstance(val, SymInt):
-            return val.node
-        if is_non_bool_int(val):
-            return SymConst(val)
-        if isinstance(val, str):
-            return _parse_sym_str(str(val))
-        msg = f"Cannot convert {type(val)} to SymNode"
-        raise TypeError(msg)
-
-    @property
-    def is_constant(self) -> bool:
-        """Check whether this symbolic expression has no free symbolic variables.
-
-        Returns:
-            bool: True if expression evaluates to a constant without free variables.
-        """
-        return len(self.free_vars()) == 0
-
-    def evaluate(self, bindings: dict[str, int]) -> int:
-        """Evaluate symbolic expression under ``bindings`` (Tier-1 ``SymbolicNodeProtocol`` alias).
-
-        Args:
-            bindings (dict[str, int]): Mapping from variable names to concrete integers.
-
-        Returns:
-            int: Evaluated integer value.
-        """
-        return self.eval(bindings)
-
-    def simplify(self) -> SymNode:
-        """Apply algebraic simplification rules recursively.
-
-        Returns:
-            SymNode: Simplified expression tree.
-        """
-        return self
-
-    def canonical(self) -> SymNode:
-        """Reduce expression to canonical polynomial form.
-
-        Returns:
-            SymNode: Canonical expression tree.
-        """
-        poly = self.to_polynomial()
-        if poly is not None:
-            return _poly_to_symnode(poly)
-        return self.simplify()
-
-    def to_polynomial(self) -> Polynomial | None:
-        """Convert node to canonical Polynomial representation if possible.
-
-        Returns:
-            Optional[Polynomial]: Canonical polynomial or None if non-polynomial.
-        """
-        return None
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate expression given variable bindings.
-
-        Args:
-            env (dict[str, int]): Variable assignment dictionary.
-
-        Returns:
-            int: Evaluated integer result.
-
-        Raises:
-            KeyError: If an unbound variable is encountered.
-            NotImplementedError: If node type does not support evaluation.
-        """
-        poly = self.to_polynomial()
-        if poly is not None:
-            return poly.eval(env)
-        simplified = self.simplify()
-        if simplified is not self:
-            return simplified.eval(env)
-        if isinstance(self, _BinaryEvalSymNodeProtocol):
-            res = _eval_binary_int_op(str(self.op), self.left.eval(env), self.right.eval(env))
-            if res is not None:
-                return res
-        if isinstance(self, _UnaryEvalSymNodeProtocol):
-            u_fn = _UNARY_INT_OPS.get(str(self.op))
-            if u_fn is not None:
-                return u_fn(self.operand.eval(env))
-        msg = f"Evaluation not implemented for node of type {type(self).__name__}"
-        raise NotImplementedError(msg)
-
-    def free_vars(self) -> set[str]:
-        """Return set of free variable names in expression.
-
-        Returns:
-            set[str]: Set of variable name strings.
-        """
-        return set()
-
-    def __add__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Add two symbolic expressions.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Operand to add.
-
-        Returns:
-            SymBinaryOp: Addition expression node.
-        """
-        return SymBinaryOp("+", self, SymNode.to_node(other))
-
-    def __radd__(self, other: int | str) -> SymBinaryOp:
-        """Right-add two symbolic expressions.
-
-        Args:
-            other (Union[int, str]): Left operand.
-
-        Returns:
-            SymBinaryOp: Addition expression node.
-        """
-        return SymBinaryOp("+", SymNode.to_node(other), self)
-
-    def __sub__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Subtract symbolic expressions.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Operand to subtract.
-
-        Returns:
-            SymBinaryOp: Subtraction expression node.
-        """
-        return SymBinaryOp("-", self, SymNode.to_node(other))
-
-    def __rsub__(self, other: int | str) -> SymBinaryOp:
-        """Right-subtract symbolic expressions.
-
-        Args:
-            other (Union[int, str]): Left operand.
-
-        Returns:
-            SymBinaryOp: Subtraction expression node.
-        """
-        return SymBinaryOp("-", SymNode.to_node(other), self)
-
-    def __mul__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Multiply symbolic expressions.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Operand to multiply.
-
-        Returns:
-            SymBinaryOp: Multiplication expression node.
-        """
-        return SymBinaryOp("*", self, SymNode.to_node(other))
-
-    def __rmul__(self, other: int | str) -> SymBinaryOp:
-        """Right-multiply symbolic expressions.
-
-        Args:
-            other (Union[int, str]): Left operand.
-
-        Returns:
-            SymBinaryOp: Multiplication expression node.
-        """
-        return SymBinaryOp("*", SymNode.to_node(other), self)
-
-    def __floordiv__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Floor-divide symbolic expressions.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Divisor operand.
-
-        Returns:
-            SymBinaryOp: Floor division expression node.
-        """
-        return SymBinaryOp("//", self, SymNode.to_node(other))
-
-    def __rfloordiv__(self, other: int | str) -> SymBinaryOp:
-        """Right-floor-divide symbolic expressions.
-
-        Args:
-            other (Union[int, str]): Dividend operand.
-
-        Returns:
-            SymBinaryOp: Floor division expression node.
-        """
-        return SymBinaryOp("//", SymNode.to_node(other), self)
-
-    def __mod__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Modulo symbolic expressions.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Divisor operand.
-
-        Returns:
-            SymBinaryOp: Modulo expression node.
-        """
-        return SymBinaryOp("%", self, SymNode.to_node(other))
-
-    def __rmod__(self, other: int | str) -> SymBinaryOp:
-        """Right-modulo symbolic expressions.
-
-        Args:
-            other (Union[int, str]): Dividend operand.
-
-        Returns:
-            SymBinaryOp: Modulo expression node.
-        """
-        return SymBinaryOp("%", SymNode.to_node(other), self)
-
-    def __pow__(self, other: int | str | SymNode | SymInt) -> SymBinaryOp:
-        """Exponentiate symbolic expression.
-
-        Args:
-            other (Union[int, str, SymNode, SymInt]): Exponent operand.
-
-        Returns:
-            SymBinaryOp: Power expression node.
-        """
-        return SymBinaryOp("**", self, SymNode.to_node(other))
-
-    def __rpow__(self, other: int | str) -> SymBinaryOp:
-        """Right-exponentiate symbolic expression.
-
-        Args:
-            other (Union[int, str]): Base operand.
-
-        Returns:
-            SymBinaryOp: Power expression node.
-        """
-        return SymBinaryOp("**", SymNode.to_node(other), self)
-
-    def __neg__(self) -> SymUnaryOp:
-        """Negate symbolic expression.
-
-        Returns:
-            SymUnaryOp: Negated expression node.
-        """
-        return SymUnaryOp("-", self)
-
-    def __abs__(self) -> SymUnaryOp:
-        """Absolute value of symbolic expression.
-
-        Returns:
-            SymUnaryOp: Absolute value node.
-        """
-        return SymUnaryOp("abs", self)
-
-
-class SymConst(SymNode):
-    """Constant integer symbolic node.
-
-    Attributes:
-        value (int): Integer constant value.
-    """
-
-    def __init__(self, value: int) -> None:
-        """Initialize SymConst.
-
-        Args:
-            value (int): Constant integer value.
-        """
-        self.value: int = int(value)
-
-    def simplify(self) -> SymConst:
-        """Simplify constant node.
-
-        Returns:
-            SymConst: Self.
-        """
-        return self
-
-    def to_polynomial(self) -> Polynomial:
-        """Convert constant to polynomial.
-
-        Returns:
-            Polynomial: Constant polynomial.
-        """
-        return Polynomial.from_const(self.value)
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate constant value.
-
-        Args:
-            env (dict[str, int]): Variable bindings.
-
-        Returns:
-            int: Constant integer value.
-        """
-        return self.value
-
-    def free_vars(self) -> set[str]:
-        """Return free variables for constant.
-
-        Returns:
-            set[str]: Empty set.
-        """
-        return set()
-
-    def __str__(self) -> str:
-        """Return string representation of constant.
-
-        Returns:
-            str: String of integer value.
-        """
-        return str(self.value)
-
-    def __repr__(self) -> str:
-        """Return debugging representation.
-
-        Returns:
-            str: Representation string.
-        """
-        return f"SymConst({self.value})"
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Check equality with constant.
-
-        Args:
-            other (_EqT): Other object.
-
-        Returns:
-            bool: True if values match.
-        """
-        if isinstance(other, SymConst):
-            return self.value == other.value
-        if isinstance(other, int):
-            return self.value == other
-        return False
-
-    def __hash__(self) -> int:
-        """Return hash for constant.
-
-        Returns:
-            int: Hash integer.
-        """
-        return hash(self.value)
-
-
-class SymVar(SymNode):
-    """Symbolic variable node representing a dynamic dimension.
-
-    Attributes:
-        name (str): Identifier name of the variable.
-    """
-
-    def __init__(self, name: str) -> None:
-        """Initialize SymVar.
-
-        Args:
-            name (str): Variable name.
-        """
-        self.name: str = str(name)
-
-    def simplify(self) -> SymVar:
-        """Simplify variable node.
-
-        Returns:
-            SymVar: Self.
-        """
-        return self
-
-    def to_polynomial(self) -> Polynomial:
-        """Convert variable to polynomial.
-
-        Returns:
-            Polynomial: Variable polynomial.
-        """
-        return Polynomial.from_var(self.name)
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate variable given environment.
-
-        Args:
-            env (dict[str, int]): Environment dictionary.
-
-        Returns:
-            int: Bound value.
-
-        Raises:
-            KeyError: If variable is not bound.
-        """
-        if self.name not in env:
-            msg = f"Variable '{self.name}' not bound in environment."
-            raise KeyError(msg)
-        return env[self.name]
-
-    def free_vars(self) -> set[str]:
-        """Return set containing variable name.
-
-        Returns:
-            set[str]: Set with variable name.
-        """
-        return {self.name}
-
-    def __str__(self) -> str:
-        """Return variable name string.
-
-        Returns:
-            str: Name.
-        """
-        return self.name
-
-    def __repr__(self) -> str:
-        """Return debugging representation.
-
-        Returns:
-            str: Representation string.
-        """
-        return f"SymVar({self.name!r})"
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Check equality with another variable.
-
-        Args:
-            other (_EqT): Other object.
-
-        Returns:
-            bool: True if variable names match.
-        """
-        if isinstance(other, SymVar):
-            return self.name == other.name
-        return False
-
-    def __hash__(self) -> int:
-        """Compute hash for variable.
-
-        Returns:
-            int: Hash integer.
-        """
-        return hash(self.name)
-
-
-def _is_nonneg_const(node: SymNode) -> bool:
-    """Check if a SymNode is a non-negative integer constant.
-
-    Args:
-        node (SymNode): Node to inspect.
-
-    Returns:
-        bool: True if node is a SymConst with value >= 0.
-    """
-    return isinstance(node, SymConst) and node.value >= 0
-
-
-def _has_nonneg_offset(expr: SymNode, target: SymNode) -> bool:
-    """Check if expr is of the form (target + c) or (c + target) with c >= 0.
-
-    Args:
-        expr (SymNode): Candidate additive expression.
-        target (SymNode): Base expression to match against.
-
-    Returns:
-        bool: True if expr equals target plus a non-negative constant.
-    """
-    if not isinstance(expr, SymBinaryOp) or expr.op != "+":
-        return False
-    return (expr.left == target and _is_nonneg_const(expr.right)) or (
-        expr.right == target and _is_nonneg_const(expr.left)
-    )
-
-
-def _has_nonneg_decrement(expr: SymNode, target: SymNode) -> bool:
-    """Check if expr is of the form (target - c) with c >= 0.
-
-    Args:
-        expr (SymNode): Candidate subtractive expression.
-        target (SymNode): Base expression to match against.
-
-    Returns:
-        bool: True if expr equals target minus a non-negative constant.
-    """
-    return isinstance(expr, SymBinaryOp) and expr.op == "-" and expr.left == target and _is_nonneg_const(expr.right)
-
-
-def _simplify_add(s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify addition identity cases.
-
-    Args:
-        s_left (SymNode): Simplified left operand.
-        s_right (SymNode): Simplified right operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if an identity applies, else None.
-    """
-    if isinstance(s_right, SymConst) and s_right.value == 0:
-        return s_left
-    if isinstance(s_left, SymConst) and s_left.value == 0:
-        return s_right
-    return None
-
-
-def _simplify_sub(s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify subtraction identity and cancellation cases.
-
-    Args:
-        s_left (SymNode): Simplified left operand.
-        s_right (SymNode): Simplified right operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if a rule applies, else None.
-    """
-    if isinstance(s_right, SymConst) and s_right.value == 0:
-        return s_left
-    if s_left == s_right:
-        return SymConst(0)
-    if isinstance(s_left, SymBinaryOp) and s_left.op == "+":
-        if s_left.right == s_right:
-            return s_left.left
-        if s_left.left == s_right:
-            return s_left.right
-    return None
-
-
-def _simplify_mul(s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify multiplication identity and zero annihilation cases.
-
-    Args:
-        s_left (SymNode): Simplified left operand.
-        s_right (SymNode): Simplified right operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if a rule applies, else None.
-    """
-    if (isinstance(s_right, SymConst) and s_right.value == 0) or (isinstance(s_left, SymConst) and s_left.value == 0):
-        return SymConst(0)
-    if isinstance(s_right, SymConst) and s_right.value == 1:
-        return s_left
-    if isinstance(s_left, SymConst) and s_left.value == 1:
-        return s_right
-    return None
-
-
-def _simplify_floordiv_mul(s_left: SymBinaryOp, s_right: SymNode) -> SymNode | None:
-    """Simplify floor division when dividend is a multiplication expression.
-
-    Args:
-        s_left (SymBinaryOp): Multiplication expression on the left.
-        s_right (SymNode): Simplified divisor operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if cancellation applies, else None.
-    """
-    if s_left.right == s_right:
-        return s_left.left
-    if s_left.left == s_right:
-        return s_left.right
-    if isinstance(s_right, SymConst) and s_right.value != 0:
-        if isinstance(s_left.right, SymConst) and s_left.right.value % s_right.value == 0:
-            return SymBinaryOp("*", s_left.left, SymConst(s_left.right.value // s_right.value)).simplify()
-        if isinstance(s_left.left, SymConst) and s_left.left.value % s_right.value == 0:
-            return SymBinaryOp("*", s_left.right, SymConst(s_left.left.value // s_right.value)).simplify()
-    return None
-
-
-def _simplify_floordiv(s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify floor division identity and factor cancellation cases.
-
-    Args:
-        s_left (SymNode): Simplified dividend operand.
-        s_right (SymNode): Simplified divisor operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if a rule applies, else None.
-    """
-    if isinstance(s_right, SymConst) and s_right.value == 1:
-        return s_left
-    if isinstance(s_left, SymConst) and s_left.value == 0:
-        return SymConst(0)
-    if s_left == s_right and not (isinstance(s_right, SymConst) and s_right.value == 0):
-        return SymConst(1)
-    if isinstance(s_left, SymBinaryOp) and s_left.op == "*":
-        return _simplify_floordiv_mul(s_left, s_right)
-    return None
-
-
-def _simplify_mod(s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify modulo identity cases.
-
-    Args:
-        s_left (SymNode): Simplified dividend operand.
-        s_right (SymNode): Simplified divisor operand.
-
-    Returns:
-        Optional[SymNode]: SymConst(0) if divisible, else None.
-    """
-    if (isinstance(s_right, SymConst) and s_right.value == 1) or (isinstance(s_left, SymConst) and s_left.value == 0):
-        return SymConst(0)
-    if s_left == s_right and not (isinstance(s_right, SymConst) and s_right.value == 0):
-        return SymConst(0)
-    return None
-
-
-def _simplify_min_max(op: str, s_left: SymNode, s_right: SymNode) -> SymNode | None:
-    """Simplify min and max idempotence, absorption, and monotonic offset rules.
-
-    Args:
-        op (str): Operator string ('min' or 'max').
-        s_left (SymNode): Simplified left operand.
-        s_right (SymNode): Simplified right operand.
-
-    Returns:
-        Optional[SymNode]: Simplified node if a rule applies, else None.
-    """
-    if s_left == s_right:
-        return s_left
-    if isinstance(s_left, SymConst) and isinstance(s_right, SymConst):
-        return SymConst(min(s_left.value, s_right.value) if op == "min" else max(s_left.value, s_right.value))
-    if isinstance(s_left, SymBinaryOp) and s_left.op == op and (s_left.left == s_right or s_left.right == s_right):
-        return s_left
-    if isinstance(s_right, SymBinaryOp) and s_right.op == op and (s_right.left == s_left or s_right.right == s_left):
-        return s_right
-    res: SymNode | None = None
-    if _has_nonneg_offset(s_left, s_right) or _has_nonneg_decrement(s_right, s_left):
-        res = s_right if op == "min" else s_left
-    elif _has_nonneg_offset(s_right, s_left) or _has_nonneg_decrement(s_left, s_right):
-        res = s_left if op == "min" else s_right
-    return res
-
-
-_BINARY_SIMPLIFIERS: dict[str, Callable[[SymNode, SymNode], SymNode | None]] = {
-    "+": _simplify_add,
-    "-": _simplify_sub,
-    "*": _simplify_mul,
-    "//": _simplify_floordiv,
-    "%": _simplify_mod,
-    "min": lambda l_node, r_node: _simplify_min_max("min", l_node, r_node),
-    "max": lambda l_node, r_node: _simplify_min_max("max", l_node, r_node),
-}
-
-
-class SymBinaryOp(SymNode):
-    """Binary operation node in symbolic expression tree.
-
-    Attributes:
-        op (str): Binary operator (+, -, *, //).
-        left (SymNode): Left operand node.
-        right (SymNode): Right operand node.
-    """
-
-    def __init__(self, op: str, left: SymNode, right: SymNode) -> None:
-        """Initialize SymBinaryOp.
-
-        Args:
-            op (str): Operator string.
-            left (SymNode): Left child node.
-            right (SymNode): Right child node.
-        """
-        self.op: str = str(op)
-        self.left: SymNode = left
-        self.right: SymNode = right
-
-    @staticmethod
-    def _fold_constants(op: str, s_left: SymNode, s_right: SymNode) -> SymConst | None:
-        """Fold binary arithmetic operations on two constant operands.
-
-        Args:
-            op (str): Binary operator string.
-            s_left (SymNode): Simplified left operand.
-            s_right (SymNode): Simplified right operand.
-
-        Returns:
-            Optional[SymConst]: Folded constant node if applicable, else None.
-        """
-        if not (isinstance(s_left, SymConst) and isinstance(s_right, SymConst)):
-            return None
-        v1, v2 = s_left.value, s_right.value
-        if op in ("+", "-", "*"):
-            return SymConst(_BINARY_INT_OPS[op](v1, v2))
-        if op == "//" and v2 != 0:
-            return SymConst(v1 // v2)
-        return None
-
-    def simplify(self) -> SymNode:
-        """Apply algebraic rewrite rules to simplify binary operation.
-
-        Returns:
-            SymNode: Simplified expression node.
-        """
-        s_left = self.left.simplify()
-        s_right = self.right.simplify()
-
-        folded = self._fold_constants(self.op, s_left, s_right)
-        if folded is not None:
-            return folded
-
-        rule_fn = _BINARY_SIMPLIFIERS.get(self.op)
-        if rule_fn is not None:
-            res = rule_fn(s_left, s_right)
-            if res is not None:
-                return res
-
-        poly = self.to_polynomial()
-        if poly is not None:
-            return _poly_to_symnode(poly)
-
-        return SymBinaryOp(self.op, s_left, s_right)
-
-    def to_polynomial(self) -> Polynomial | None:
-        """Convert binary operation to canonical Polynomial representation.
-
-        Returns:
-            Optional[Polynomial]: Resulting polynomial or None if irreducible.
-        """
-        p_left = self.left.to_polynomial()
-        p_right = self.right.to_polynomial()
-        if p_left is None or p_right is None:
-            return None
-
-        if self.op == "+":
-            return p_left.add(p_right)
-        if self.op == "-":
-            return p_left.sub(p_right)
-        if self.op == "*":
-            return p_left.mul(p_right)
-        if self.op == "//":
-            return p_left.div_exact(p_right)
-        return None
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate binary operation given variable bindings.
-
-        Args:
-            env (dict[str, int]): Environment dictionary.
-
-        Returns:
-            int: Evaluated integer result.
-
-        Raises:
-            ZeroDivisionError: If dividing or taking modulo by zero.
-            ValueError: If operator is unsupported.
-        """
-        v1 = self.left.eval(env)
-        v2 = self.right.eval(env)
-        res = _eval_binary_int_op(self.op, v1, v2)
-        if res is not None:
-            return res
-        raise ValueError(f"Unsupported operator '{self.op}'.")
-
-    def free_vars(self) -> set[str]:
-        """Return free variables of both operands.
-
-        Returns:
-            set[str]: Union of free variables.
-        """
-        return self.left.free_vars() | self.right.free_vars()
-
-    def __str__(self) -> str:
-        """Format binary operation as a string with parentheses.
-
-        Returns:
-            str: Parenthesized string expression.
-        """
-        return f"({self.left} {self.op} {self.right})"
-
-    def __repr__(self) -> str:
-        """Return debugging representation.
-
-        Returns:
-            str: Representation string.
-        """
-        return f"SymBinaryOp({self.op!r}, {self.left!r}, {self.right!r})"
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Check structural equality with another binary operation node.
-
-        Args:
-            other (_EqT): Other object.
-
-        Returns:
-            bool: True if other is a SymBinaryOp with identical op, left, and right operands.
-        """
-        if not isinstance(other, SymBinaryOp):
-            return NotImplemented
-        return self.op == other.op and self.left == other.left and self.right == other.right
-
-    def __hash__(self) -> int:
-        """Compute hash for binary operation.
-
-        Returns:
-            int: Hash integer based on op, left, and right operands.
-        """
-        return hash((self.op, self.left, self.right))
-
-
-class SymUnaryOp(SymNode):
-    """Unary operation node in symbolic expression tree (abs, ceil, floor, neg).
-
-    Attributes:
-        op (str): Unary operator name.
-        operand (SymNode): Target operand node.
-    """
-
-    def __init__(self, op: str, operand: SymNode) -> None:
-        """Initialize SymUnaryOp.
-
-        Args:
-            op (str): Operator string ('abs', 'ceil', 'floor', '-').
-            operand (SymNode): Child operand node.
-        """
-        self.op: str = str(op)
-        self.operand: SymNode = operand
-
-    def simplify(self) -> SymNode:
-        """Simplify unary operation.
-
-        Returns:
-            SymNode: Simplified expression node.
-        """
-        s_op = self.operand.simplify()
-        if self.op == "+":
-            return s_op
-        if isinstance(s_op, SymConst):
-            v = s_op.value
-            if self.op == "abs":
-                return SymConst(abs(v))
-            if self.op in ("ceil", "floor"):
-                return SymConst(v)
-            if self.op == "-":
-                return SymConst(-v)
-        return SymUnaryOp(self.op, s_op)
-
-    def to_polynomial(self) -> Polynomial | None:
-        """Lower unary ``+`` and ``-`` operations into canonical ``Polynomial`` form when possible.
-
-        Returns:
-            Polynomial | None: Canonical polynomial or ``None`` if non-polynomial.
-        """
-        if self.op not in ("+", "-"):
-            return None
-        poly = self.operand.to_polynomial()
-        if poly is None:
-            return None
-        return poly.neg() if self.op == "-" else poly
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate unary operation with variable bindings.
-
-        Args:
-            env (dict[str, int]): Variable assignment dictionary.
-
-        Returns:
-            int: Evaluated integer value.
-
-        Raises:
-            ValueError: If operator is unsupported.
-        """
-        val = self.operand.eval(env)
-        if self.op == "abs":
-            return abs(val)
-        if self.op in ("ceil", "floor", "+"):
-            return val
-        if self.op == "-":
-            return -val
-        raise ValueError(f"Unsupported unary operator '{self.op}'.")
-
-    def free_vars(self) -> set[str]:
-        """Return free variables of the operand.
-
-        Returns:
-            set[str]: Set of variable names.
-        """
-        return self.operand.free_vars()
-
-    def __str__(self) -> str:
-        """Return string representation.
-
-        Returns:
-            str: Operator and operand string.
-        """
-        if self.op == "-":
-            return f"-({self.operand})"
-        return f"{self.op}({self.operand})"
-
-    def __repr__(self) -> str:
-        """Return debugging string representation.
-
-        Returns:
-            str: Debugging string.
-        """
-        return f"SymUnaryOp({self.op}, {self.operand!r})"
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Check structural equality with another unary operation node.
-
-        Args:
-            other (_EqT): Other object to compare.
-
-        Returns:
-            bool: True if operator and operand match.
-        """
-        if isinstance(other, SymUnaryOp):
-            return self.op == other.op and self.operand == other.operand
-        return False
-
-    def __hash__(self) -> int:
-        """Compute structural hash for unary operation node.
-
-        Returns:
-            int: Hash integer.
-        """
-        return hash((self.op, self.operand))
-
-
-class SymPiecewise(SymNode):
-    """Piecewise conditional symbolic node.
-
-    Attributes:
-        cases (Sequence[tuple[Callable[[dict[str, int]], bool] | SymNode | bool, SymNode]]): Sequence of (condition,
-            expr) pairs.
-        default (SymNode): Default fallback expression node.
-    """
-
-    def __init__(
-        self,
-        cases: Sequence[tuple[Callable[[dict[str, int]], bool] | SymNode | bool, SymNode]],
-        default: SymNode,
-    ) -> None:
-        """Initialize SymPiecewise.
-
-        Args:
-            cases (Sequence[tuple[Callable[[dict[str, int]], bool] | SymNode | bool, SymNode]]): List of
-                (condition_fn_or_node, expr_node).
-            default (SymNode): Fallback node when no conditions are met.
-        """
-        self.cases = list(cases)
-        self.default = default
-
-    def simplify(self) -> SymNode:
-        """Simplify piecewise expression.
-
-        Returns:
-            SymNode: Simplified expression node.
-        """
-        simplified_cases = []
-        for cond, expr in self.cases:
-            simplified_cases.append((cond, expr.simplify()))
-        return SymPiecewise(simplified_cases, self.default.simplify())
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate piecewise expression given environment bindings.
-
-        Args:
-            env (dict[str, int]): Variable bindings dictionary.
-
-        Returns:
-            int: Evaluated integer result from the first matching branch or default.
-        """
-        for cond, expr in self.cases:
-            is_met = False
-            if callable(cond):
-                is_met = bool(cond(env))
-            elif isinstance(cond, SymNode):
-                is_met = bool(cond.eval(env))
-            elif isinstance(cond, bool):
-                is_met = cond
-            if is_met:
-                return expr.eval(env)
-        return self.default.eval(env)
-
-    def free_vars(self) -> set[str]:
-        """Return union of free variables across all branches.
-
-        Returns:
-            set[str]: Set of variable names.
-        """
-        vars_set = set(self.default.free_vars())
-        for cond, expr in self.cases:
-            if isinstance(cond, SymNode):
-                vars_set.update(cond.free_vars())
-            vars_set.update(expr.free_vars())
-        return vars_set
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Check structural equality.
-
-        Args:
-            other (_EqT): Other object.
-
-        Returns:
-            bool: True if cases and default match.
-        """
-        if isinstance(other, SymPiecewise):
-            return self.cases == other.cases and self.default == other.default
-        return False
-
-    def __hash__(self) -> int:
-        """Compute hash code.
-
-        Returns:
-            int: Hash integer.
-        """
-        return hash((tuple(self.cases), self.default))
-
-
-def _build_monomial_node(mono: MonomialType, abs_coeff: int) -> SymNode:
-    """Build a product SymNode for a single monomial with positive coefficient.
-
-    Args:
-        mono (MonomialType): Canonical monomial powers.
-        abs_coeff (int): Positive integer coefficient.
-
-    Returns:
-        SymNode: Product expression tree for the monomial term.
-    """
-    factors: list[SymNode] = []
-    if abs_coeff != 1:
-        factors.append(SymConst(abs_coeff))
-    for var, power in mono:
-        factors.extend(SymVar(var) for _ in range(power))
-    if not factors:
-        factors.append(SymConst(abs_coeff))
-
-    term_node = factors[0]
-    for factor in factors[1:]:
-        term_node = SymBinaryOp("*", term_node, factor)
-    return term_node
-
-
-def _poly_to_symnode(poly: Polynomial) -> SymNode:
-    """Convert a canonical Polynomial back into a simplified SymNode expression tree.
-
-    Args:
-        poly (Polynomial): Canonical polynomial instance.
-
-    Returns:
-        SymNode: Equivalent structured symbolic expression tree.
-    """
-    if poly.is_zero():
-        return SymConst(0)
-    if poly.is_const():
-        return SymConst(poly.get_const())
-
-    sorted_monos = sorted(poly.terms.keys(), key=Polynomial._monomial_sort_key)
-    first_mono = sorted_monos[0]
-    first_coeff = poly.terms[first_mono]
-    if first_coeff < 0:
-        res_node: SymNode = SymBinaryOp("-", SymConst(0), _build_monomial_node(first_mono, -first_coeff))
-    else:
-        res_node = _build_monomial_node(first_mono, first_coeff)
-
-    for mono in sorted_monos[1:]:
-        coeff = poly.terms[mono]
-        op = "-" if coeff < 0 else "+"
-        term_node = _build_monomial_node(mono, abs(coeff))
-        res_node = SymBinaryOp(op, res_node, term_node)
-
-    return res_node
-
-
-def _scan_token(s: str, i: int) -> tuple[str | None, int]:
-    """Scan a single lexical token starting at index i in expression string s.
-
-    Args:
-        s (str): Stripped expression string.
-        i (int): Current scan index.
-
-    Returns:
-        tuple[Optional[str], int]: Tuple of (token_or_none, next_index).
-    """
-    n = len(s)
-    c = s[i]
-    if c.isspace():
-        return None, i + 1
-    if c in "()+*-":
-        return c, i + 1
-    if c == "/":
-        step = 2 if (i + 1 < n and s[i + 1] == "/") else 1
-        return "//", i + step
-    if c.isdigit():
-        end = i
-        while end < n and s[end].isdigit():
-            end += 1
-        return s[i:end], end
-    if c.isalpha() or c == "_":
-        end = i
-        while end < n and (s[end].isalnum() or s[end] == "_"):
-            end += 1
-        return s[i:end], end
-    return None, i + 1
+    return AlgebraicRuleSetModel.model_validate(raw)
 
 
 def _tokenize_expr(expr_str: str) -> list[str]:
-    """Tokenize a symbolic expression string into component tokens.
+    """Tokenize ``expr_str`` delegating to Tier-1 ``tokenize_symbolic_expr_result`` with regex fallback.
 
     Args:
-        expr_str (str): Input expression string.
+        expr_str (str): Raw symbolic expression string.
 
     Returns:
-        list[str]: Sequence of string tokens.
+        list[str]: Token list.
     """
-    tokens: list[str] = []
-    s = expr_str.strip()
-    i = 0
-    while i < len(s):
-        tok, i = _scan_token(s, i)
-        if tok is not None:
-            tokens.append(tok)
-    return tokens
+    res = tokenize_symbolic_expr_result(expr_str)
+    if isinstance(res, Ok):
+        return list(res.value)
+    return re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\d+|==|!=|<=|>=|//|\*\*|[+\-*/%()<>]", expr_str)
 
 
-class _SymExprParser:
-    """Recursive descent parser for symbolic dimension expressions."""
-
-    def __init__(self, tokens: list[str]) -> None:
-        """Initialize _SymExprParser with a token list.
-
-        Args:
-            tokens (list[str]): Sequence of lexical tokens.
-        """
-        self.tokens = tokens
-        self.idx = 0
-
-    def parse_expr(self) -> SymNode:
-        """Parse additive binary expressions.
-
-        Returns:
-            SymNode: Root parsed expression node.
-        """
-        node = self.parse_term()
-        while self.idx < len(self.tokens) and self.tokens[self.idx] in ("+", "-"):
-            op = self.tokens[self.idx]
-            self.idx += 1
-            node = SymBinaryOp(op, node, self.parse_term())
-        return node
-
-    def parse_term(self) -> SymNode:
-        """Parse multiplicative binary expressions.
-
-        Returns:
-            SymNode: Root parsed term node.
-        """
-        node = self.parse_factor()
-        while self.idx < len(self.tokens) and self.tokens[self.idx] in ("*", "//"):
-            op = self.tokens[self.idx]
-            self.idx += 1
-            node = SymBinaryOp(op, node, self.parse_factor())
-        return node
-
-    def parse_factor(self) -> SymNode:
-        """Parse factor, parenthesized expression, or unary negative.
-
-        Returns:
-            SymNode: Root parsed factor node.
-        """
-        if self.idx >= len(self.tokens):
-            return SymConst(0)
-        tok = self.tokens[self.idx]
-        if tok == "(":
-            self.idx += 1
-            node = self.parse_expr()
-            if self.idx < len(self.tokens) and self.tokens[self.idx] == ")":
-                self.idx += 1
-            return node
-        if tok == "-":
-            self.idx += 1
-            return SymBinaryOp("-", SymConst(0), self.parse_factor())
-        self.idx += 1
-        return SymConst(int(tok)) if tok.isdigit() else SymVar(tok)
-
-
-def _parse_sym_str(s: str) -> SymNode:
-    """Parse an algebraic string expression into a structured SymNode.
+def _parse_sym_str(expr_str: str) -> SymNode:
+    """Parse ``expr_str`` into a Tier-1 ``SymNode`` falling back to ``SymVar`` on syntax errors.
 
     Args:
-        s (str): String expression.
+        expr_str (str): Symbolic expression string.
 
     Returns:
-        SymNode: Structured symbolic expression node.
-    """
-    tokens = _tokenize_expr(s)
-    if not tokens:
-        return SymVar(s)
-
-    parser = _SymExprParser(tokens)
-    try:
-        node = parser.parse_expr()
-        if parser.idx == len(tokens):
-            return node
-    except (
-        AttributeError,
-        ImportError,
-        LookupError,
-        OSError,
-        ArithmeticError,
-        RuntimeError,
-        SyntaxError,
-        TypeError,
-        ValueError,
-    ):
-        return SymVar(s)
-    return SymVar(s)
-
-
-class SymInt:
-    """Symbolic Integer to trace graphs with dynamic dimensions."""
-
-    def __init__(self, name_or_expr: str | int | SymNode | SymInt) -> None:
-        """Initialize SymInt.
-
-        Args:
-            name_or_expr (Union[str, int, SymNode, SymInt]): The name, expression string,
-                integer, or underlying SymNode.
-        """
-        if isinstance(name_or_expr, SymInt):
-            self.node: SymNode = name_or_expr.node
-            self.expr: str = name_or_expr.expr
-        elif isinstance(name_or_expr, SymNode):
-            self.node = name_or_expr
-            self.expr = str(name_or_expr)
-        elif is_non_bool_int(name_or_expr):
-            self.node = SymConst(name_or_expr)
-            self.expr = str(name_or_expr)
-        else:
-            str_val = str(name_or_expr)
-            self.node = SymNode.to_node(str_val)
-            self.expr = str_val
-
-    @property
-    def name(self) -> str:
-        """Return the symbolic variable identifier or expression string.
-
-        Returns:
-            str: Identifier or expression string.
-        """
-        return self.expr
-
-    @property
-    def is_constant(self) -> bool:
-        """Check whether the wrapped symbolic expression has no free variables.
-
-        Returns:
-            bool: True if constant.
-        """
-        return self.node.is_constant
-
-    def eval(self, env: dict[str, int]) -> int:
-        """Evaluate wrapped symbolic expression given variable bindings.
-
-        Args:
-            env (dict[str, int]): Mapping from symbolic names to concrete integers.
-
-        Returns:
-            int: Evaluated integer result.
-        """
-        return self.node.eval(env)
-
-    def evaluate(self, bindings: dict[str, int]) -> int:
-        """Evaluate wrapped symbolic expression under ``bindings`` (Tier-1 alias).
-
-        Args:
-            bindings (dict[str, int]): Mapping from symbolic names to concrete integers.
-
-        Returns:
-            int: Evaluated integer result.
-        """
-        return self.node.evaluate(bindings)
-
-    def simplify(self) -> SymInt:
-        """Return simplified SymInt instance.
-
-        Returns:
-            SymInt: Simplified expression.
-        """
-        return SymInt(self.node.simplify())
-
-    def canonical(self) -> SymInt:
-        """Return canonicalized SymInt instance.
-
-        Returns:
-            SymInt: Canonical polynomial reduced expression.
-        """
-        return SymInt(self.node.canonical())
-
-    def __add__(self, other: SymInt | int | SymNode | str) -> SymInt:
-        """Execute add for compiler processing.
-
-        Args:
-            other (Union[SymInt, int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of addition.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("+", self.node, other_node))
-
-    def __radd__(self, other: int) -> SymInt:
-        """Execute radd for compiler processing.
-
-        Args:
-            other (int): The integer left operand.
-
-        Returns:
-            SymInt: Result of addition.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("+", other_node, self.node))
-
-    def __sub__(self, other: SymInt | int | SymNode | str) -> SymInt:
-        """Execute sub for compiler processing.
-
-        Args:
-            other (Union[SymInt, int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of subtraction.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("-", self.node, other_node))
-
-    def __rsub__(self, other: int | SymNode | str) -> SymInt:
-        """Execute rsub for compiler processing.
-
-        Args:
-            other (Union[int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of subtraction.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("-", other_node, self.node))
-
-    def __mul__(self, other: SymInt | int | SymNode | str) -> SymInt:
-        """Execute mul for compiler processing.
-
-        Args:
-            other (Union[SymInt, int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of multiplication.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("*", self.node, other_node))
-
-    def __rmul__(self, other: int) -> SymInt:
-        """Execute rmul for compiler processing.
-
-        Args:
-            other (int): The integer left operand.
-
-        Returns:
-            SymInt: Result of multiplication.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("*", other_node, self.node))
-
-    def __floordiv__(self, other: SymInt | int | SymNode | str) -> SymInt:
-        """Execute floordiv for compiler processing.
-
-        Args:
-            other (Union[SymInt, int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of floor division.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("//", self.node, other_node))
-
-    def __rfloordiv__(self, other: int | SymNode | str) -> SymInt:
-        """Execute rfloordiv for compiler processing.
-
-        Args:
-            other (Union[int, SymNode, str]): The other operand.
-
-        Returns:
-            SymInt: Result of floor division.
-        """
-        other_node = SymNode.to_node(other)
-        return SymInt(SymBinaryOp("//", other_node, self.node))
-
-    def __str__(self) -> str:
-        """Execute str for compiler processing.
-
-        Returns:
-            str: String expression.
-        """
-        return str(self.node)
-
-    def __repr__(self) -> str:
-        """Execute repr for compiler processing.
-
-        Returns:
-            str: Debugging representation.
-        """
-        return f"SymInt({self.node})"
-
-    def __hash__(self) -> int:
-        """Execute hash for compiler processing.
-
-        Returns:
-            int: Hash integer.
-        """
-        return hash(self.expr)
-
-    def __eq__(self, other: _EqT) -> bool:
-        """Evaluate __eq__ operation using canonical polynomial consistency.
-
-        Args:
-            other (_EqT): The other object to compare.
-
-        Returns:
-            bool: True if expressions are mathematically consistent.
-        """
-        if isinstance(other, (SymInt, SymNode, int)):
-            return SymbolicSolver.is_consistent(self, other)
-        return False
-
-
-class SymbolicSolver:
-    """Symbolic Expression Solver to validate shape consistency."""
-
-    @staticmethod
-    def is_consistent(
-        expr1: SymInt | SymNode | int | str,
-        expr2: SymInt | SymNode | int | str,
-    ) -> bool:
-        """Check if two symbolic expressions are mathematically equivalent.
-
-        Args:
-            expr1 (Union[SymInt, SymNode, int, str]): First expression.
-            expr2 (Union[SymInt, SymNode, int, str]): Second expression.
-
-        Returns:
-            bool: True if expressions evaluate to identical canonical representations.
-        """
-        if isinstance(expr1, int) and isinstance(expr2, int):
-            return expr1 == expr2
-
-        n1 = SymNode.to_node(expr1)
-        n2 = SymNode.to_node(expr2)
-
-        if str(n1) == str(n2):
-            return True
-
-        p1 = n1.to_polynomial()
-        p2 = n2.to_polynomial()
-        if p1 is not None and p2 is not None:
-            return p1 == p2
-
-        s1 = n1.simplify()
-        s2 = n2.simplify()
-        return str(s1) == str(s2)
-
-
-class SymbolicConstraintTracker:
-    """Disjoint-set constraint tracker to record dimension equalities across graphs."""
-
-    def __init__(self) -> None:
-        """Initialize SymbolicConstraintTracker."""
-        self._parent: dict[str, str] = {}
-        self._const_map: dict[str, int] = {}
-        self._contradiction: bool = False
-        self._error_msg: str = ""
-
-    def _canonical_key(self, dim: int | str | SymNode | SymInt) -> str:
-        """Return string representation key for dimension.
-
-        Args:
-            dim (Union[int, str, SymNode, SymInt]): Dimension to stringify.
-
-        Returns:
-            str: Canonical key string.
-        """
-        if isinstance(dim, SymInt):
-            return str(dim.canonical())
-        if isinstance(dim, SymNode):
-            return str(dim.canonical())
-        return str(dim)
-
-    def _find(self, key: str) -> str:
-        """Find representative with path compression.
-
-        Args:
-            key (str): Dimension key.
-
-        Returns:
-            str: Representative key.
-        """
-        if key not in self._parent:
-            self._parent[key] = key
-            return key
-        if self._parent[key] != key:
-            self._parent[key] = self._find(self._parent[key])
-        return self._parent[key]
-
-    def _resolve_const_dim(
-        self,
-        dim: int | str | SymNode | SymInt,
-        key: str,
-        root: str,
-    ) -> int | None:
-        """Resolve a dimension or its equivalence class root to a known constant integer.
-
-        Args:
-            dim (Union[int, str, SymNode, SymInt]): Dimension expression.
-            key (str): Canonical key string for the dimension.
-            root (str): Disjoint-set representative key.
-
-        Returns:
-            Optional[int]: Resolved constant integer if known, else None.
-        """
-        if isinstance(dim, int):
-            return dim
-        if isinstance(dim, SymConst):
-            return dim.value
-        if key.isdigit():
-            return int(key)
-        return self._const_map.get(root)
-
-    def record_equality(
-        self,
-        a: int | str | SymNode | SymInt,
-        b: int | str | SymNode | SymInt,
-    ) -> None:
-        """Record an equality constraint between two dimensions.
-
-        Args:
-            a (Union[int, str, SymNode, SymInt]): First dimension.
-            b (Union[int, str, SymNode, SymInt]): Second dimension.
-
-        Raises:
-            ShapeMismatchError: If the recorded equality causes a contradiction.
-        """
-        if isinstance(a, int) and isinstance(b, int):
-            if a != b:
-                self._contradiction = True
-                self._error_msg = f"Contradictory dimension constraints: {a} != {b}"
-                raise ShapeMismatchError(self._error_msg)
-            return
-
-        key_a = self._canonical_key(a)
-        key_b = self._canonical_key(b)
-
-        root_a = self._find(key_a)
-        root_b = self._find(key_b)
-
-        const_a = self._resolve_const_dim(a, key_a, root_a)
-        const_b = self._resolve_const_dim(b, key_b, root_b)
-
-        if const_a is not None and const_b is not None and const_a != const_b:
-            self._contradiction = True
-            self._error_msg = f"Contradictory dimension constraints: {a} == {b} ({const_a} != {const_b})"
-            raise ShapeMismatchError(self._error_msg)
-
-        if root_a != root_b:
-            self._parent[root_b] = root_a
-        chosen_const = const_a if const_a is not None else const_b
-        if chosen_const is not None:
-            self._const_map[root_a] = chosen_const
-
-    def unify(
-        self,
-        a: int | str | SymNode | SymInt,
-        b: int | str | SymNode | SymInt,
-    ) -> int | str | SymNode | SymInt:
-        """Unify two dimensions according to broadcasting semantics.
-
-        Args:
-            a (Union[int, str, SymNode, SymInt]): First dimension.
-            b (Union[int, str, SymNode, SymInt]): Second dimension.
-
-        Returns:
-            Union[int, str, SymNode, SymInt]: Unified dimension representative.
-
-        Raises:
-            ShapeMismatchError: If the dimensions cannot be unified.
-        """
-        if (isinstance(a, int) and a == 1) or (isinstance(a, SymConst) and a.value == 1) or str(a) == "1":
-            return b
-        if (isinstance(b, int) and b == 1) or (isinstance(b, SymConst) and b.value == 1) or str(b) == "1":
-            return a
-
-        self.record_equality(a, b)
-
-        root = self._find(self._canonical_key(a))
-        if root in self._const_map:
-            val = self._const_map[root]
-            if isinstance(a, SymInt) or isinstance(b, SymInt):
-                return SymInt(val)
-            if isinstance(a, SymNode) or isinstance(b, SymNode):
-                return SymConst(val)
-            return val
-
-        return a
-
-    def add_constraint(self, dim: str | SymNode | SymInt, val: int) -> None:
-        """Assign a concrete integer value constraint to a symbolic dimension.
-
-        Args:
-            dim (Union[str, SymNode, SymInt]): Symbolic dimension.
-            val (int): Concrete integer value.
-        """
-        self.record_equality(dim, val)
-
-    def is_consistent(self) -> bool:
-        """Check if all recorded constraints are mutually consistent.
-
-        Returns:
-            bool: True if no contradictions have been encountered.
-        """
-        return not self._contradiction
-
-    def solve(self) -> dict[str, int]:
-        """Solve for all bound variables and return their resolved values.
-
-        Returns:
-            dict[str, int]: Mapping of variable names to integer values.
-        """
-        solution: dict[str, int] = {}
-        for var, root in list(self._parent.items()):
-            actual_root = self._find(root)
-            if actual_root in self._const_map:
-                solution[var] = self._const_map[actual_root]
-        return solution
-
-    def _substitute_dim(self, dim: int | str | SymNode | SymInt) -> int | str | SymNode | SymInt:
-        """Substitute a single resolved dimension value.
-
-        Args:
-            dim (int | str | SymNode | SymInt): Single dimension.
-
-        Returns:
-            int | str | SymNode | SymInt: Substituted dimension.
-        """
-        key = self._canonical_key(dim)
-        root = self._find(key)
-        if root in self._const_map:
-            val = self._const_map[root]
-            if isinstance(dim, SymInt):
-                return SymInt(val)
-            if isinstance(dim, SymNode):
-                return SymConst(val)
-            return val
-        return dim
-
-    def substitute(
-        self,
-        dim_or_shape: int | str | SymNode | SymInt | tuple[int | str | SymNode | SymInt, ...],
-    ) -> int | str | SymNode | SymInt | tuple[int | str | SymNode | SymInt, ...]:
-        """Substitute known resolved values into dimension or shape tuple.
-
-        Args:
-            dim_or_shape (int | str | SymNode | SymInt | tuple[int | str | SymNode | SymInt, ...]):
-                Input dimension or shape.
-
-        Returns:
-            Union[int, str, SymNode, SymInt, tuple[...]]: Substituted dimension or shape.
-        """
-        if isinstance(dim_or_shape, tuple):
-            return tuple(self._substitute_dim(d) for d in dim_or_shape)
-        return self._substitute_dim(dim_or_shape)
-
-    def track_graph(self, graph: LogicalGraph | _GraphNodesProtocol) -> None:
-        """Traverse a logical graph to extract and unify dimension equality constraints.
-
-        Args:
-            graph (LogicalGraph | _GraphNodesProtocol): LogicalGraph or IRGraph instance.
-        """
-        raw_nodes: (
-            Mapping[
-                str, LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol
-            ]
-            | Sequence[LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
-        ) = graph.nodes
-        node_iterable = raw_nodes.values() if isinstance(raw_nodes, Mapping) else raw_nodes
-        for node in node_iterable:
-            assert isinstance(node, _TrackableGraphNodeProtocol)
-            inputs = node.inputs
-            output_shape = node.shape
-            op = node.op
-            if op == "matmul" and len(inputs) == BINARY_OP_ARITY:
-                s1 = inputs[0].shape
-                s2 = inputs[1].shape
-                if s1 and s2 and len(s1) >= 1 and len(s2) >= 1:
-                    self.record_equality(s1[-1], s2[-2 if len(s2) > 1 else -1])
-            elif op in ("add", "sub", "mul", "div") and len(inputs) == BINARY_OP_ARITY:
-                s1 = inputs[0].shape
-                s2 = inputs[1].shape
-                if s1 and s2:
-                    broadcast_shapes(s1, s2, tracker=self)
-            if output_shape is not None and inputs:
-                pass
-
-
-def _to_str_shape(
-    shape: Sequence[DimensionType | SymNode | SymInt | None] | TensorShape,
-) -> tuple[int | str, ...]:
-    """Convert shape to string representation.
-
-    Args:
-        shape (Sequence[DimensionType | SymNode | SymInt | None] | TensorShape): The shape sequence or TensorShape.
-
-    Returns:
-        tuple[int | str, ...]: The string represented shape.
-    """
-    dims = shape.dims if isinstance(shape, TensorShape) else shape
-    return tuple(x if isinstance(x, int) else str(x) for x in dims)
-
-
-def _from_str_shape(shape: Sequence[int | str | SymNode | SymInt]) -> tuple[int | SymInt, ...]:
-    """Convert shape from string representation.
-
-    Args:
-        shape (Sequence[Union[int, str, SymNode, SymInt]]): The string represented shape tuple.
-
-    Returns:
-        tuple[Union[int, SymInt], ...]: The integer or SymInt shape.
-    """
-    return tuple(int(d) if isinstance(d, (int, str)) and str(d).isdigit() else SymInt(str(d)) for d in shape)
-
-
-class ShapeTracker:
-    """Calculate exact output shapes given input TensorSpecs."""
-
-    @staticmethod
-    def infer_elementwise(inputs: list[TensorSpec]) -> tuple[int | SymInt, ...]:
-        """Infer shape for elementwise operations requiring broadcasting.
-
-        Args:
-            inputs (list[TensorSpec]): The inputs for the operation.
-
-        Returns:
-            tuple[Union[int, SymInt], ...]: The inferred shape or computed result.
-        """
-        if not inputs:
-            return ()
-
-        shape = _to_str_shape(inputs[0].shape)
-        for i in range(1, len(inputs)):
-            shape = _to_str_shape(broadcast_shapes(shape, _to_str_shape(inputs[i].shape)))
-
-        return _from_str_shape(shape)
-
-    @staticmethod
-    def infer_matmul(
-        input1: TensorSpec,
-        input2: TensorSpec,
-    ) -> tuple[int | SymInt, ...]:
-        """Infer shape for matrix multiplication.
-
-        Args:
-            input1 (TensorSpec): The first input spec.
-            input2 (TensorSpec): The second input spec.
-
-        Returns:
-            tuple[Union[int, SymInt], ...]: The inferred shape or computed result.
-        """
-        s1 = _to_str_shape(input1.shape)
-        s2 = _to_str_shape(input2.shape)
-
-        out_shape_str = matmul_shape(s1, s2)
-
-        return _from_str_shape(out_shape_str)
-
-    @staticmethod
-    def update_from_feedback(
-        feedback_telemetry: Mapping[str, Sequence[int] | Mapping[str, Sequence[int]] | int],
-        tracker: SymbolicConstraintTracker | None = None,
-    ) -> dict[str, tuple[int, ...]]:
-        """Update shape tracking state and unify constraints from runtime telemetry feedback.
-
-        Args:
-            feedback_telemetry (Mapping[str, Sequence[int] | Mapping[str, Sequence[int]] | int]):
-                Telemetry payload mapping node IDs to concrete observed shapes or containing a 'shapes' mapping.
-            tracker (SymbolicConstraintTracker | None): Optional constraint tracker to unify.
-
-        Returns:
-            dict[str, tuple[int, ...]]: Dictionary of resolved concrete shapes per node.
-        """
-        raw_shapes: dict[str, list[int] | tuple[int, ...]] = {}
-        if "shapes" in feedback_telemetry and isinstance(feedback_telemetry["shapes"], dict):
-            raw_shapes = dict(feedback_telemetry["shapes"])
-        else:
-            for k, v in feedback_telemetry.items():
-                if isinstance(v, (list, tuple)):
-                    raw_shapes[k] = v
-
-        resolved: dict[str, tuple[int, ...]] = {}
-        for node_id, shape_val in raw_shapes.items():
-            concrete_tuple = tuple(int(dim) for dim in shape_val)
-            resolved[str(node_id)] = concrete_tuple
-            if tracker is not None:
-                for dim in concrete_tuple:
-                    tracker.record_equality(dim, dim)
-
-        return resolved
-
-    @staticmethod
-    def _record_symbolic_dim_bound(
-        dim: int | str | SymNode | SymInt,
-        concrete_val: int,
-        resolved_bounds: dict[str, int],
-        tracker: SymbolicConstraintTracker | None,
-    ) -> None:
-        """Record a resolved concrete bound for a single symbolic dimension if applicable.
-
-        Args:
-            dim (Union[int, str, SymNode, SymInt]): Symbolic or static dimension entry.
-            concrete_val (int): Concrete integer bound from telemetry.
-            resolved_bounds (dict[str, int]): Mapping of symbolic names to resolved bounds to mutate.
-            tracker (SymbolicConstraintTracker | None): Optional constraint tracker for unification.
-
-        Returns:
-            None: Updates resolved_bounds and tracker in-place.
-        """
-        var_name: str | None = None
-        if isinstance(dim, SymInt):
-            var_name = dim.name
-        elif isinstance(dim, SymNode):
-            var_name = str(dim)
-        elif isinstance(dim, str) and not dim.isdigit():
-            var_name = dim
-
-        if var_name is not None:
-            resolved_bounds[var_name] = concrete_val
-            if tracker is not None:
-                tracker.record_equality(dim, concrete_val)
-
-    @staticmethod
-    def resolve_dynamic_bounds(
-        graph: LogicalGraph | _GraphNodesProtocol,
-        feedback_telemetry: Mapping[str, Sequence[int] | Mapping[str, Sequence[int]] | int],
-        tracker: SymbolicConstraintTracker | None = None,
-    ) -> dict[str, int]:
-        """Resolve dynamic SymInt variables across an IR graph into static integer bounds using telemetry.
-
-        Args:
-            graph (LogicalGraph | _GraphNodesProtocol):
-                LogicalGraph or IRGraph instance containing nodes with symbolic dimensions.
-            feedback_telemetry (Mapping[str, Sequence[int] | Mapping[str, Sequence[int]] | int]):
-                In-browser execution telemetry with observed concrete shapes.
-            tracker (SymbolicConstraintTracker | None): Optional constraint tracker for unification.
-
-        Returns:
-            dict[str, int]: Mapping of symbolic dimension names to their resolved static integer bounds.
-        """
-        concrete_shapes = ShapeTracker.update_from_feedback(feedback_telemetry, tracker)
-        resolved_bounds: dict[str, int] = {}
-
-        raw_nodes: (
-            Mapping[
-                str, LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol
-            ]
-            | Sequence[LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
-        ) = graph.nodes
-        node_iterable = raw_nodes.values() if isinstance(raw_nodes, Mapping) else raw_nodes
-
-        for node in node_iterable:
-            assert isinstance(node, (_ShapeMetadataNodeProtocol, _ShapeAttrNodeProtocol))
-            node_id = str(node.id)
-            if node_id not in concrete_shapes:
-                continue
-
-            observed_shape = concrete_shapes[node_id]
-            shape_meta = node.shape_metadata if isinstance(node, _ShapeMetadataNodeProtocol) else None
-            if shape_meta is None and isinstance(node, _ShapeAttrNodeProtocol):
-                shape_meta = node.shape
-
-            new_shape: list[int] = []
-            for idx, dim in enumerate(shape_meta or ()):
-                concrete_val = observed_shape[idx] if idx < len(observed_shape) else 1
-                ShapeTracker._record_symbolic_dim_bound(dim, concrete_val, resolved_bounds, tracker)
-                new_shape.append(concrete_val)
-
-            if isinstance(node, _ShapeMetadataNodeProtocol):
-                node.shape_metadata = tuple(new_shape)
-            if isinstance(node, _ShapeAttrNodeProtocol):
-                node.shape = tuple(new_shape)
-
-        return resolved_bounds
-
-
-ShapeType = tuple[typing.Union[int, str, SymNode, SymInt], ...]  # noqa: UP007
-
-
-def _broadcast_dim(
-    a: int | str | SymNode | SymInt,
-    b: int | str | SymNode | SymInt,
-    tracker: SymbolicConstraintTracker | None = None,
-) -> int | str | SymNode | SymInt:
-    """Broadcast two dimensions under constraint unification.
-
-    Args:
-        a (Union[int, str, SymNode, SymInt]): The first dimension.
-        b (Union[int, str, SymNode, SymInt]): The second dimension.
-        tracker (Optional[SymbolicConstraintTracker]): Optional constraint tracker.
-
-    Returns:
-        Union[int, str, SymNode, SymInt]: The broadcasted dimension.
-
-    Raises:
-        ShapeMismatchError: If the dimensions are incompatible.
-    """
-    if a == b:
-        return a
-
-    if isinstance(a, SymConst):
-        a = a.value
-    if isinstance(b, SymConst):
-        b = b.value
-
-    if a == 1 or (isinstance(a, str) and a == "1"):
-        return b
-    if b == 1 or (isinstance(b, str) and b == "1"):
-        return a
-
-    if SymbolicSolver.is_consistent(a, b):
-        return a
-
-    if isinstance(a, int) and isinstance(b, int):
-        msg = f"Incompatible dimensions for broadcasting: {a} and {b}"
-        raise ShapeMismatchError(msg)
-
-    if tracker is not None:
-        return tracker.unify(a, b)
-
-    if (isinstance(a, (str, SymNode, SymInt))) and (isinstance(b, (str, SymNode, SymInt))):
-        return a
-
-    msg = f"Incompatible dimensions for broadcasting: {a} and {b}"
-    raise ShapeMismatchError(msg)
-
-
-def broadcast_shapes(
-    shape_a: ShapeType,
-    shape_b: ShapeType,
-    tracker: SymbolicConstraintTracker | None = None,
-) -> ShapeType:
-    """Broadcast two shapes together according to numpy rules with constraint unification.
-
-    Args:
-        shape_a (ShapeType): First shape.
-        shape_b (ShapeType): Second shape.
-        tracker (Optional[SymbolicConstraintTracker]): Optional constraint tracker.
-
-    Returns:
-        ShapeType: The broadcasted shape.
-    """
-    max_len = max(len(shape_a), len(shape_b))
-    pad_a = (1,) * (max_len - len(shape_a)) + shape_a
-    pad_b = (1,) * (max_len - len(shape_b)) + shape_b
-    return tuple(_broadcast_dim(a, b, tracker=tracker) for a, b in zip(pad_a, pad_b))
-
-
-def _matmul_shape_1d(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
-    """Calculate the output shape for a 1D dot product.
-
-    Args:
-        shape_a (ShapeType): LHS shape.
-        shape_b (ShapeType): RHS shape.
-
-    Returns:
-        ShapeType: Output shape.
-
-    Raises:
-        ValueError: If the shapes are incompatible.
-    """
-    if not SymbolicSolver.is_consistent(shape_a[0], shape_b[0]):
-        msg = f"Incompatible 1D dot product shapes: {shape_a}, {shape_b}"
-        raise ValueError(msg)
-    return ()
-
-
-def _matmul_shape_2d(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
-    """Calculate the output shape for a 2D matrix multiplication.
-
-    Args:
-        shape_a (ShapeType): LHS shape.
-        shape_b (ShapeType): RHS shape.
-
-    Returns:
-        ShapeType: Output shape.
-
-    Raises:
-        ShapeMismatchError: If the shapes are incompatible.
-    """
-    if not SymbolicSolver.is_consistent(shape_a[1], shape_b[0]):
-        msg = f"Incompatible 2D matmul shapes: {shape_a}, {shape_b}"
-        raise ShapeMismatchError(msg)
-    return (shape_a[0], shape_b[1])
-
-
-def _get_matmul_dims(
-    shape_a: ShapeType, shape_b: ShapeType
-) -> tuple[
-    int | str | SymNode | SymInt,
-    int | str | SymNode | SymInt,
-    int | str | SymNode | SymInt,
-    int | str | SymNode | SymInt,
-]:
-    """Extract matrix multiplication dimensions (m, k_a, k_b, n).
-
-    Args:
-        shape_a (ShapeType): Input `shape_a` argument (shape a).
-        shape_b (ShapeType): Input `shape_b` argument (shape b).
-
-    Returns:
-        tuple[Union[int, str, SymNode, SymInt], ...]: (m_dim, k_dim_a, k_dim_b, n_dim).
-    """
-    m_dim = shape_a[-2] if len(shape_a) > 1 else 1
-    k_dim_a = shape_a[-1]
-    k_dim_b = shape_b[-2] if len(shape_b) > 1 else shape_b[-1]
-    n_dim = shape_b[-1] if len(shape_b) > 1 else 1
-    return m_dim, k_dim_a, k_dim_b, n_dim
-
-
-def _get_batch_dims(shape: ShapeType) -> ShapeType:
-    """Extract batch dimensions from shape.
-
-    Args:
-        shape (ShapeType): Input `shape` argument (shape).
-
-    Returns:
-        ShapeType: Batch dimensions.
-    """
-    return shape[:-2] if len(shape) > MATRIX_RANK else ()
-
-
-def _matmul_shape_batched(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
-    """Calculate the output shape for a batched matrix multiplication.
-
-    Args:
-        shape_a (ShapeType): LHS shape.
-        shape_b (ShapeType): RHS shape.
-
-    Returns:
-        ShapeType: Output shape.
-
-    Raises:
-        ShapeMismatchError: If the inner dimensions are incompatible.
-    """
-    batch_a = _get_batch_dims(shape_a)
-    batch_b = _get_batch_dims(shape_b)
-    out_batch = broadcast_shapes(batch_a, batch_b)
-
-    m_dim, k_dim_a, k_dim_b, n_dim = _get_matmul_dims(shape_a, shape_b)
-
-    if not SymbolicSolver.is_consistent(k_dim_a, k_dim_b):
-        msg = f"Incompatible inner dimensions for matmul: {k_dim_a} and {k_dim_b}"
-        raise ShapeMismatchError(msg)
-
-    out_shape = list(out_batch)
-    if len(shape_a) > 1:
-        out_shape.append(m_dim)
-    if len(shape_b) > 1:
-        out_shape.append(n_dim)
-
-    return tuple(out_shape)
-
-
-def matmul_shape(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
-    """Calculate the output shape for a matrix multiplication.
-
-    Args:
-        shape_a (ShapeType): First shape.
-        shape_b (ShapeType): Second shape.
-
-    Returns:
-        ShapeType: Output shape.
-
-    Raises:
-        ShapeMismatchError: If shapes are incompatible or scalars.
-    """
-    if len(shape_a) == 0 or len(shape_b) == 0:
-        msg = "Scalars cannot be matrix multiplied."
-        raise ShapeMismatchError(msg)
-
-    if len(shape_a) == 1 and len(shape_b) == 1:
-        return _matmul_shape_1d(shape_a, shape_b)
-
-    if len(shape_a) == MATRIX_RANK and len(shape_b) == MATRIX_RANK:
-        return _matmul_shape_2d(shape_a, shape_b)
-
-    return _matmul_shape_batched(shape_a, shape_b)
-
-
-def _normalize_single_axis(axis: int, ndim: int) -> int:
-    """Normalize a single negative axis to be positive.
-
-    Args:
-        axis (int): The axis.
-        ndim (int): Number of dimensions.
-
-    Returns:
-        int: Normalized axis.
-
-    Raises:
-        ShapeMismatchError: If axis is out of bounds.
-    """
-    if axis < -ndim or axis >= ndim:
-        msg = f"Axis {axis} is out of bounds for tensor of dimension {ndim}"
-        raise ShapeMismatchError(msg)
-    if axis < 0:
-        return axis + ndim
-    return axis
-
-
-def normalize_axis(
-    axis: int | tuple[int, ...] | list[int] | OpValue,
-    ndim: int,
-) -> int | tuple[int, ...]:
-    """Normalize a negative axis or tuple of axes to be positive.
-
-    Args:
-        axis (int | tuple[int, ...] | list[int] | OpValue): The axis to operate along.
-        ndim (int): Number of dimensions.
-
-    Returns:
-        Union[int, tuple[int, ...]]: Normalized axis or axes.
-
-    Raises:
-        TypeError: If axis has an invalid type.
-    """
-    if is_non_bool_int(axis):
-        return _normalize_single_axis(axis, ndim)
-    if isinstance(axis, (tuple, list)) and all(is_non_bool_int(ax) for ax in axis):
-        return tuple(_normalize_single_axis(ax, ndim) for ax in axis)
-    msg = f"Invalid type for axis: {type(axis)}"
-    raise TypeError(msg)
-
-
-def broadcast_shapes_result(
-    shape_a: ShapeType,
-    shape_b: ShapeType,
-    tracker: SymbolicConstraintTracker | None = None,
-) -> Result[ShapeMismatchError, ShapeType]:
-    """Broadcast two shapes and return an explicit ``Ok`` / ``Err`` ``Result``.
-
-    Args:
-        shape_a (ShapeType): First shape tuple.
-        shape_b (ShapeType): Second shape tuple.
-        tracker (SymbolicConstraintTracker | None): Optional symbolic constraint tracker.
-
-    Returns:
-        Result[ShapeMismatchError, ShapeType]: ``Ok(ShapeType)`` if compatible, else ``Err(ShapeMismatchError)``.
+        SymNode: Parsed symbolic AST node.
     """
     try:
-        return Ok(broadcast_shapes(shape_a, shape_b, tracker=tracker))
-    except ShapeMismatchError as exc:
-        return Err(exc)
-
-
-def matmul_shape_result(
-    shape_a: ShapeType,
-    shape_b: ShapeType,
-) -> Result[ShapeMismatchError | ValueError, ShapeType]:
-    """Compute matrix multiplication output shape as an explicit ``Ok`` / ``Err`` ``Result``.
-
-    Args:
-        shape_a (ShapeType): Left operand shape.
-        shape_b (ShapeType): Right operand shape.
-
-    Returns:
-        Result[ShapeMismatchError | ValueError, ShapeType]: ``Ok(ShapeType)`` or ``Err`` on rank/dim mismatch.
-    """
-    try:
-        return Ok(matmul_shape(shape_a, shape_b))
-    except (ShapeMismatchError, ValueError) as exc:
-        return Err(exc)
-
-
-def normalize_axis_result(
-    axis: int | tuple[int, ...] | list[int] | OpValue,
-    ndim: int,
-) -> Result[ShapeMismatchError | TypeError, int | tuple[int, ...]]:
-    """Normalize an axis specification into an explicit ``Ok`` / ``Err`` ``Result``.
-
-    Args:
-        axis (int | tuple[int, ...] | list[int] | OpValue): Axis or sequence of axes.
-        ndim (int): Tensor rank.
-
-    Returns:
-        Result[ShapeMismatchError | TypeError, int | tuple[int, ...]]: ``Ok`` normalized axis or ``Err``.
-    """
-    try:
-        return Ok(normalize_axis(axis, ndim))
-    except (ShapeMismatchError, TypeError) as exc:
-        return Err(exc)
+        return parse_symbolic_expr(expr_str)
+    except (SymbolicParseError, ValueError, TypeError):
+        return SymVar(expr_str.strip())
 
 
 def _rewrite_sym_node_children(node: SymNode, fn: Callable[[SymNode], SymNode]) -> SymNode:
@@ -2735,35 +218,907 @@ def _rewrite_sym_node_children(node: SymNode, fn: Callable[[SymNode], SymNode]) 
     if isinstance(node, SymUnaryOp):
         return SymUnaryOp(node.op, fn(node.operand))
     if isinstance(node, SymPiecewise):
-        rewritten_cases: list[tuple[Callable[[dict[str, int]], bool] | SymNode | bool, SymNode]] = [
+        rewritten_cases: list[tuple[Callable[[dict[str, int]], bool] | SymNode | bool | str, SymNode]] = [
             (fn(cond) if isinstance(cond, SymNode) else cond, fn(expr)) for cond, expr in node.cases
         ]
         return SymPiecewise(rewritten_cases, fn(node.default))
     return node
 
 
-COMPILER_POLYNOMIAL_EQ: Eq[Polynomial] = Eq(eq=lambda a, b: a == b)
-COMPILER_POLYNOMIAL_HASH: HashableWitness[Polynomial] = HashableWitness(
-    eq_witness=COMPILER_POLYNOMIAL_EQ,
-    hash_value=hash,
+_SYM_EXPR_TUP = (SymConst, SymVar, SymBinaryOp, SymUnaryOp, SymPiecewise)
+COMPILER_SYM_NODE_EQ: Eq[SymNode] = Eq(
+    eq=lambda a, b: SYM_EXPR_EQ.eq(a, b) if isinstance(a, _SYM_EXPR_TUP) and isinstance(b, _SYM_EXPR_TUP) else a == b
 )
-COMPILER_POLYNOMIAL_SEMIRING: Semiring[Polynomial] = Semiring(
-    zero=lambda: Polynomial.from_const(0),
-    one=lambda: Polynomial.from_const(1),
-    add=lambda a, b: a.add(b),
-    mul=lambda a, b: a.mul(b),
-)
-COMPILER_POLYNOMIAL_RING: Ring[Polynomial] = Ring(
-    semiring=COMPILER_POLYNOMIAL_SEMIRING,
-    neg=lambda a: a.neg(),
-    sub=lambda a, b: a.sub(b),
-)
-COMPILER_SYM_NODE_EQ: Eq[SymNode] = Eq(eq=lambda a, b: a == b)
 COMPILER_SYM_NODE_HASH: HashableWitness[SymNode] = HashableWitness(
     eq_witness=COMPILER_SYM_NODE_EQ,
-    hash_value=hash,
+    hash_value=lambda a: SYM_EXPR_HASH.hash_value(a) if isinstance(a, _SYM_EXPR_TUP) else hash(a),
 )
 COMPILER_SYM_NODE_REWRITE: EndoRewrite[SymNode] = EndoRewrite(map_children=_rewrite_sym_node_children)
+
+
+class SymbolicConstraintTracker(_IRSymbolicConstraintTracker):
+    """Compiler constraint tracker delegating disjoint-set and ``Polynomial`` unification to Tier 1."""
+
+    def _fail_contradiction(self, message: str) -> typing.NoReturn:
+        """Mark tracker inconsistent and raise compiler ``ShapeMismatchError`` carrying ``ShapeDTypeFault``.
+
+        Args:
+            message (str): Diagnostic contradiction message.
+
+        Raises:
+            ShapeMismatchError: Always raised on symbolic constraint contradiction.
+        """
+        self._contradiction = True
+        self._error_msg = message
+        raise ShapeMismatchError(
+            message,
+            domain_error=ShapeDTypeFault(
+                node_id=None,
+                op_type=None,
+                expected="consistent symbolic constraint",
+                actual="contradiction",
+                reason=message,
+            ),
+        )
+
+    def solve(self) -> dict[str, int]:
+        """Solve for all bound symbolic identifiers and return resolved integer values.
+
+        Returns:
+            dict[str, int]: Mapping of variable names to resolved integer constants.
+        """
+        solved = super().solve()
+        for var, root in list(self._parent.items()):
+            actual_root = self._find(root)
+            if actual_root in self._const_map and not var.lstrip("-").isdigit():
+                solved.setdefault(var, self._const_map[actual_root])
+        return solved
+
+    def track_graph(self, graph: LogicalGraph | _GraphNodesProtocol) -> None:
+        """Traverse ``graph`` to extract and unify symbolic dimension equality constraints.
+
+        Args:
+            graph (LogicalGraph | _GraphNodesProtocol): Target logical or mock graph.
+        """
+        raw_nodes = graph.nodes
+        node_iterable = raw_nodes.values() if isinstance(raw_nodes, Mapping) else raw_nodes
+        for node in node_iterable:
+            if not isinstance(node, _TrackableGraphNodeProtocol):
+                continue
+            inputs = node.inputs
+            op = node.op
+            if op == "matmul" and len(inputs) == BINARY_OP_ARITY:
+                s1 = inputs[0].shape
+                s2 = inputs[1].shape
+                if s1 and s2 and len(s1) >= 1 and len(s2) >= 1:
+                    self.record_equality(s1[-1], s2[-2 if len(s2) > 1 else -1])
+            elif op in ("add", "sub", "mul", "div") and len(inputs) == BINARY_OP_ARITY:
+                s1 = inputs[0].shape
+                s2 = inputs[1].shape
+                if s1 and s2:
+                    broadcast_shapes(s1, s2, tracker=self)
+
+
+def _is_purely_symbolic_dim(dim: ShapeDimElem) -> bool:
+    """Return ``True`` when ``dim`` is a non-constant symbolic dimension.
+
+    Args:
+        dim (ShapeDimElem): Candidate dimension value.
+
+    Returns:
+        bool: ``True`` if ``dim`` represents an unresolved symbolic dimension.
+    """
+    if isinstance(dim, (int, SymConst)):
+        return False
+    if isinstance(dim, SymInt):
+        return not dim.is_constant
+    if isinstance(dim, str):
+        return not dim.lstrip("-").isdigit()
+    return True
+
+
+def _narrow_dim_elem(dim: DimensionType) -> ShapeDimElem:
+    """Narrow a Tier-1 ``DimensionType`` into a ``ShapeDimElem``.
+
+    Args:
+        dim (DimensionType): Concrete or symbolic Tier-1 dimension.
+
+    Returns:
+        ShapeDimElem: Narrowed ``int``, ``str``, ``SymNode``, or ``SymInt``.
+    """
+    return dim if isinstance(dim, (int, str, SymNode, SymInt)) else str(dim)
+
+
+def _broadcast_dim(
+    d_a: ShapeDimElem,
+    d_b: ShapeDimElem,
+    tracker: SymbolicConstraintTracker | None = None,
+) -> ShapeDimElem:
+    """Broadcast two dimensions via ``ml_switcheroo_ir.shapes.broadcast_dimension_result``.
+
+    Args:
+        d_a (ShapeDimElem): First dimension.
+        d_b (ShapeDimElem): Second dimension.
+        tracker (SymbolicConstraintTracker | None): Optional constraint tracker.
+
+    Returns:
+        ShapeDimElem: Broadcasted dimension representative.
+
+    Raises:
+        ShapeMismatchError: If dimensions cannot broadcast.
+    """
+    effective_tracker = (
+        SymbolicConstraintTracker()
+        if tracker is None and _is_purely_symbolic_dim(d_a) and _is_purely_symbolic_dim(d_b)
+        else tracker
+    )
+    res = _ir_broadcast_dimension_result(d_a, d_b, tracker=effective_tracker)
+    if isinstance(res, Ok):
+        return _narrow_dim_elem(res.value)
+    err = res.error
+    raise ShapeMismatchError(
+        str(err),
+        domain_error=ShapeDTypeFault(
+            node_id=None,
+            op_type=OpName("Broadcast"),
+            expected=str(d_a),
+            actual=str(d_b),
+            reason=str(err),
+        ),
+    )
+
+
+def broadcast_shapes(
+    shape_a: ShapeType,
+    shape_b: ShapeType,
+    tracker: SymbolicConstraintTracker | None = None,
+) -> ShapeType:
+    """Broadcast two shapes delegating to ``ml_switcheroo_ir.shapes.broadcast_shapes_result``.
+
+    Args:
+        shape_a (ShapeType): First shape tuple.
+        shape_b (ShapeType): Second shape tuple.
+        tracker (SymbolicConstraintTracker | None): Optional constraint tracker.
+
+    Returns:
+        ShapeType: Broadcasted shape tuple.
+
+    Raises:
+        ShapeMismatchError: If shapes are incompatible.
+    """
+    res = _ir_broadcast_shapes_result(shape_a, shape_b, tracker=tracker)
+    if isinstance(res, Ok):
+        return tuple(_narrow_dim_elem(d) for d in res.value)
+    if tracker is None:
+        max_len = max(len(shape_a), len(shape_b))
+        pad_a = (1,) * (max_len - len(shape_a)) + shape_a
+        pad_b = (1,) * (max_len - len(shape_b)) + shape_b
+        return tuple(_broadcast_dim(a, b, tracker=None) for a, b in zip(pad_a, pad_b))
+    err = res.error
+    raise ShapeMismatchError(
+        str(err),
+        domain_error=ShapeDTypeFault(
+            node_id=None,
+            op_type=OpName("Broadcast"),
+            expected=str(shape_a),
+            actual=str(shape_b),
+            reason=str(err),
+        ),
+    )
+
+
+def _matmul_shape_1d(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
+    """Compute 1-D dot product output shape.
+
+    Args:
+        shape_a (ShapeType): LHS 1-D shape.
+        shape_b (ShapeType): RHS 1-D shape.
+
+    Returns:
+        ShapeType: Scalar shape ``()``.
+
+    Raises:
+        ValueError: If 1-D lengths disagree.
+    """
+    if not SymbolicSolver.is_consistent(shape_a[0], shape_b[0]):
+        raise ValueError(f"Incompatible 1D dot product shapes: {shape_a}, {shape_b}")
+    return ()
+
+
+def _matmul_shape_2d(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
+    """Compute 2-D matrix multiplication output shape via Tier-1 ``matmul_shape_result``.
+
+    Args:
+        shape_a (ShapeType): LHS 2-D shape.
+        shape_b (ShapeType): RHS 2-D shape.
+
+    Returns:
+        ShapeType: ``(M, N)`` output shape.
+
+    Raises:
+        ShapeMismatchError: If contracting dimensions disagree.
+    """
+    res = _ir_matmul_shape_result(shape_a, shape_b)
+    if isinstance(res, Ok):
+        return tuple(_narrow_dim_elem(d) for d in res.value)
+    raise ShapeMismatchError(f"Incompatible 2D matmul shapes: {shape_a}, {shape_b}")
+
+
+def matmul_shape(shape_a: ShapeType, shape_b: ShapeType) -> ShapeType:
+    """Compute matrix multiplication output shape delegating to ``ml_switcheroo_ir.shapes``.
+
+    Args:
+        shape_a (ShapeType): Left operand shape.
+        shape_b (ShapeType): Right operand shape.
+
+    Returns:
+        ShapeType: Contracted output shape.
+
+    Raises:
+        ShapeMismatchError: If operands are rank-0 or contracting/batch dimensions disagree.
+        ValueError: If underlying shape transfer raises a non-mismatch ``ValueError``.
+    """
+    if len(shape_a) == 0 or len(shape_b) == 0:
+        raise ShapeMismatchError("Scalars cannot be matrix multiplied.")
+    if len(shape_a) == 1 and len(shape_b) == 1:
+        return _matmul_shape_1d(shape_a, shape_b)
+    if len(shape_a) == MATRIX_RANK and len(shape_b) == MATRIX_RANK:
+        return _matmul_shape_2d(shape_a, shape_b)
+    res = _ir_matmul_shape_result(shape_a, shape_b)
+    if isinstance(res, Ok):
+        return tuple(_narrow_dim_elem(d) for d in res.value)
+    raise ShapeMismatchError(str(res.error))
+
+
+def normalize_axis(
+    axis: int | tuple[int, ...] | list[int] | OpValue,
+    ndim: int,
+) -> int | tuple[int, ...]:
+    """Normalize negative axis or sequence of axes delegating to ``ml_switcheroo_ir.shapes``.
+
+    Args:
+        axis (int | tuple[int, ...] | list[int] | OpValue): Axis or sequence of axes.
+        ndim (int): Tensor rank.
+
+    Returns:
+        int | tuple[int, ...]: Non-negative normalized axis or tuple of axes.
+
+    Raises:
+        ShapeMismatchError: If an axis is out of bounds for ``ndim``.
+        TypeError: If ``axis`` is neither an ``int`` nor an integer sequence.
+    """
+    if is_non_bool_int(axis):
+        res_int = _ir_normalize_axis_result(int(axis), ndim)
+        if isinstance(res_int, Ok):
+            return res_int.value
+        raise ShapeMismatchError(str(res_int.error))
+    if isinstance(axis, (tuple, list)) and all(is_non_bool_int(ax) for ax in axis):
+        seq_ints: list[int] = [int(ax) for ax in axis if is_non_bool_int(ax)]
+        res_seq = _ir_normalize_axis_result(seq_ints, ndim)
+        if isinstance(res_seq, Ok):
+            return res_seq.value
+        raise ShapeMismatchError(str(res_seq.error))
+    raise TypeError(f"Invalid type for axis: {type(axis)}")
+
+
+def broadcast_shapes_result(
+    shape_a: ShapeType,
+    shape_b: ShapeType,
+    tracker: SymbolicConstraintTracker | None = None,
+) -> Result[ShapeMismatchError, ShapeType]:
+    """Broadcast two shapes and return an explicit ``Result[ShapeMismatchError, ShapeType]``.
+
+    Args:
+        shape_a (ShapeType): First shape tuple.
+        shape_b (ShapeType): Second shape tuple.
+        tracker (SymbolicConstraintTracker | None): Optional constraint tracker.
+
+    Returns:
+        Result[ShapeMismatchError, ShapeType]: ``Ok(ShapeType)`` or ``Err(ShapeMismatchError)``.
+    """
+    try:
+        return Ok(broadcast_shapes(shape_a, shape_b, tracker=tracker))
+    except ShapeMismatchError as exc:
+        return Err(exc)
+
+
+def matmul_shape_result(
+    shape_a: ShapeType,
+    shape_b: ShapeType,
+) -> Result[ShapeMismatchError | ValueError, ShapeType]:
+    """Compute matrix multiplication shape as ``Result[ShapeMismatchError | ValueError, ShapeType]``.
+
+    Args:
+        shape_a (ShapeType): Left operand shape.
+        shape_b (ShapeType): Right operand shape.
+
+    Returns:
+        Result[ShapeMismatchError | ValueError, ShapeType]: ``Ok(ShapeType)`` or ``Err``.
+    """
+    try:
+        return Ok(matmul_shape(shape_a, shape_b))
+    except (ShapeMismatchError, ValueError) as exc:
+        return Err(exc)
+
+
+def normalize_axis_result(
+    axis: int | tuple[int, ...] | list[int] | OpValue,
+    ndim: int,
+) -> Result[ShapeMismatchError | TypeError, int | tuple[int, ...]]:
+    """Normalize an axis specification into ``Result[ShapeMismatchError | TypeError, int | tuple[int, ...]]``.
+
+    Args:
+        axis (int | tuple[int, ...] | list[int] | OpValue): Axis or sequence of axes.
+        ndim (int): Tensor rank.
+
+    Returns:
+        Result[ShapeMismatchError | TypeError, int | tuple[int, ...]]: ``Ok`` normalized axis or ``Err``.
+    """
+    try:
+        return Ok(normalize_axis(axis, ndim))
+    except (ShapeMismatchError, TypeError) as exc:
+        return Err(exc)
+
+
+def _to_str_shape(
+    shape: Sequence[DimensionType | SymNode | SymInt | None] | TensorShape,
+) -> tuple[int | str, ...]:
+    """Convert shape sequence or ``TensorShape`` to ``tuple[int | str, ...]``.
+
+    Args:
+        shape (Sequence[DimensionType | SymNode | SymInt | None] | TensorShape): Input shape.
+
+    Returns:
+        tuple[int | str, ...]: Normalized ``(int | str)`` shape tuple.
+    """
+    dims = shape.dims if isinstance(shape, TensorShape) else shape
+    return tuple(x if is_non_bool_int(x) else str(x) for x in dims)
+
+
+def _from_str_shape(shape: Sequence[ShapeDimElem]) -> tuple[int | SymInt, ...]:
+    """Convert ``(int | str)`` shape representation back into ``tuple[int | SymInt, ...]``.
+
+    Args:
+        shape (Sequence[ShapeDimElem]): String/symbolic shape sequence.
+
+    Returns:
+        tuple[int | SymInt, ...]: Concrete ``int`` or ``SymInt`` shape tuple.
+    """
+    return tuple(int(d) if isinstance(d, (int, str)) and str(d).isdigit() else SymInt(str(d)) for d in shape)
+
+
+def _set_node_shape_metadata(node: _ShapeMetadataNodeProtocol, dims: tuple[int, ...]) -> None:
+    """Assign ``dims`` to ``node.shape_metadata``.
+
+    Args:
+        node (_ShapeMetadataNodeProtocol): Target node exposing ``shape_metadata``.
+        dims (tuple[int, ...]): Concrete dimension tuple.
+    """
+    node.shape_metadata = dims
+
+
+def _set_node_shape_attr(node: _ShapeAttrNodeProtocol, dims: tuple[int, ...]) -> None:
+    """Assign ``dims`` to ``node.shape``.
+
+    Args:
+        node (_ShapeAttrNodeProtocol): Target node exposing ``shape``.
+        dims (tuple[int, ...]): Concrete dimension tuple.
+    """
+    node.shape = dims
+
+
+def _extract_node_raw_dims(
+    node: LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol,
+) -> tuple[Sequence[DimensionType | None], Callable[[tuple[int, ...]], None]] | None:
+    """Extract raw shape dimensions and a typed mutation witness from ``node``.
+
+    Args:
+        node (LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol):
+            Candidate graph node.
+
+    Returns:
+        tuple[Sequence[DimensionType | None], Callable[[tuple[int, ...]], None]] | None:
+            ``(dims, setter)`` when ``node`` carries a list/tuple shape, else ``None``.
+    """
+    if isinstance(node, _ShapeMetadataNodeProtocol) and isinstance(node.shape_metadata, (list, tuple)):
+        return tuple(node.shape_metadata), lambda d, n=node: _set_node_shape_metadata(n, d)
+    if isinstance(node, _ShapeAttrNodeProtocol) and isinstance(node.shape, (list, tuple)):
+        return tuple(node.shape), lambda d, n=node: _set_node_shape_attr(n, d)
+    return None
+
+
+class ShapeTracker:
+    """Calculate exact output shapes given ``TensorSpec`` inputs and telemetry feedback."""
+
+    @staticmethod
+    def infer_elementwise(inputs: list[TensorSpec]) -> tuple[int | SymInt, ...]:
+        """Infer broadcasted output shape for elementwise ``TensorSpec`` inputs.
+
+        Args:
+            inputs (list[TensorSpec]): Input tensor specifications.
+
+        Returns:
+            tuple[int | SymInt, ...]: Broadcasted output shape.
+        """
+        if not inputs:
+            return ()
+        shape: ShapeType = _to_str_shape(inputs[0].shape)
+        for spec in inputs[1:]:
+            shape = _to_str_shape(broadcast_shapes(shape, _to_str_shape(spec.shape)))
+        return _from_str_shape(shape)
+
+    @staticmethod
+    def infer_matmul(input1: TensorSpec, input2: TensorSpec) -> tuple[int | SymInt, ...]:
+        """Infer contracted output shape for matrix multiplication.
+
+        Args:
+            input1 (TensorSpec): Left operand spec.
+            input2 (TensorSpec): Right operand spec.
+
+        Returns:
+            tuple[int | SymInt, ...]: Matrix product shape.
+        """
+        return _from_str_shape(matmul_shape(_to_str_shape(input1.shape), _to_str_shape(input2.shape)))
+
+    @staticmethod
+    def update_from_feedback(
+        feedback_telemetry: Mapping[str, Sequence[int] | Mapping[str, Sequence[int] | int] | int],
+        tracker: SymbolicConstraintTracker | None = None,
+    ) -> dict[str, tuple[int, ...]]:
+        """Unify runtime telemetry feedback into concrete ``tuple[int, ...]`` node shapes.
+
+        Args:
+            feedback_telemetry (Mapping[str, Sequence[int] | Mapping[str, Sequence[int] | int] | int]):
+                Runtime shape telemetry mapping.
+            tracker (SymbolicConstraintTracker | None): Optional constraint tracker.
+
+        Returns:
+            dict[str, tuple[int, ...]]: Concrete shape per node ID.
+        """
+        raw_shapes: dict[str, Sequence[int]] = {}
+        nested = feedback_telemetry.get("shapes")
+        if isinstance(nested, Mapping):
+            for k, v in nested.items():
+                if isinstance(v, (list, tuple)):
+                    raw_shapes[str(k)] = [int(x) for x in v]
+        else:
+            for k_outer, v_outer in feedback_telemetry.items():
+                if isinstance(v_outer, (list, tuple)):
+                    raw_shapes[str(k_outer)] = [int(x) for x in v_outer]
+        resolved: dict[str, tuple[int, ...]] = {}
+        for node_id, dims in raw_shapes.items():
+            clean = tuple(int(d) for d in dims)
+            resolved[node_id] = clean
+            if tracker is not None:
+                for idx, d_val in enumerate(clean):
+                    tracker.add_constraint(f"{node_id}_dim_{idx}", d_val)
+        return resolved
+
+    @staticmethod
+    def resolve_dynamic_bounds(
+        graph: LogicalGraph | _GraphNodesProtocol,
+        telemetry: Mapping[str, Sequence[int] | Mapping[str, Sequence[int] | int] | int],
+        tracker: SymbolicConstraintTracker | None = None,
+    ) -> dict[str, int]:
+        """Resolve symbolic dimensions across ``graph`` from concrete runtime telemetry observations.
+
+        Args:
+            graph (LogicalGraph | _GraphNodesProtocol): Target graph containing symbolic shapes.
+            telemetry (Mapping[str, Sequence[int] | Mapping[str, Sequence[int] | int] | int]): Runtime observations.
+            tracker (SymbolicConstraintTracker | None): Optional constraint tracker to populate.
+
+        Returns:
+            dict[str, int]: Solved mapping from symbolic dimension name to concrete integer bound.
+        """
+        active_tracker = tracker if tracker is not None else SymbolicConstraintTracker()
+        concrete_by_node = ShapeTracker.update_from_feedback(telemetry, tracker=None)
+        raw_nodes = graph.nodes
+        node_iter = raw_nodes.values() if isinstance(raw_nodes, Mapping) else raw_nodes
+
+        for node in node_iter:
+            node_id = node.id if isinstance(node, (_ShapeMetadataNodeProtocol, _ShapeAttrNodeProtocol)) else ""
+            if not node_id or node_id not in concrete_by_node:
+                continue
+            extracted = _extract_node_raw_dims(node)
+            if extracted is None:
+                continue
+            sym_dims, setter = extracted
+            observed = concrete_by_node[node_id]
+            materialized: list[int] = []
+            for idx, s_dim in enumerate(sym_dims):
+                concrete_val = int(observed[idx]) if idx < len(observed) else 1
+                materialized.append(concrete_val)
+                if s_dim is not None and not is_non_bool_int(s_dim) and not str(s_dim).isdigit():
+                    active_tracker.add_constraint(str(s_dim), concrete_val)
+            setter(tuple(materialized))
+
+        return active_tracker.solve()
+
+
+def _conv_spatial_dim(
+    in_dim: DimensionType,
+    k_dim: DimensionType,
+    stride: int,
+    pad_total: int,
+    dilation: int,
+) -> DimensionType:
+    """Compute 1-D spatial output extent using Tier-0 ``DIMENSION_SEMIRING`` and symbolic floor division.
+
+    Args:
+        in_dim (DimensionType): Input spatial extent.
+        k_dim (DimensionType): Kernel spatial extent.
+        stride (int): Convolution/pooling stride.
+        pad_total (int): Total symmetric + asymmetric padding along axis.
+        dilation (int): Kernel dilation factor.
+
+    Returns:
+        DimensionType: Concrete ``int`` or simplified ``SymNode`` spatial extent.
+    """
+    eff_k = DIMENSION_SEMIRING.add(
+        DIMENSION_SEMIRING.mul(dilation, SymNode.to_node(k_dim) - SymConst(1)),
+        DIMENSION_SEMIRING.one(),
+    )
+    numer = DIMENSION_SEMIRING.add(SymNode.to_node(in_dim), pad_total)
+    diff = (SymNode.to_node(numer) - SymNode.to_node(eff_k)).simplify()
+    out_expr = (SymBinaryOp("//", diff, SymConst(max(stride, 1))) + SymConst(1)).simplify()
+    if isinstance(out_expr, SymConst):
+        return out_expr.value
+    return out_expr
+
+
+def _seq_ints(raw: AttributeValue, length: int, default: int) -> tuple[int, ...]:
+    """Normalize an integer or sequence attribute to ``length`` integers.
+
+    Args:
+        raw (AttributeValue): Raw attribute payload.
+        length (int): Spatial rank.
+        default (int): Fallback value when ``raw`` is absent.
+
+    Returns:
+        tuple[int, ...]: Tuple of ``length`` integers.
+    """
+    if is_non_bool_int(raw):
+        return (int(raw),) * length
+    if isinstance(raw, (list, tuple)) and all(is_non_bool_int(v) for v in raw):
+        vals = [int(v) for v in raw if is_non_bool_int(v)]
+        if len(vals) == length:
+            return tuple(vals)
+        if len(vals) == 2 * length:
+            return tuple(vals[i] + vals[i + length] for i in range(length))
+    return (default,) * length
+
+
+def _transfer_conv(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Infer N-D convolution output shape ``(N, C_out, *spatial_out)`` via ``DIMENSION_SEMIRING``.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: Inferred output shape or ``None`` if rank is unknown.
+    """
+    x_shape = ctx.input_shapes[0] if ctx.input_shapes else None
+    w_shape = ctx.input_shapes[1] if len(ctx.input_shapes) > 1 else None
+    if x_shape is None or w_shape is None or len(x_shape) < 3 or len(w_shape) < 3:
+        return None
+    spatial_rank = len(x_shape) - 2
+    strides = _seq_ints(ctx.attributes.get("strides", ctx.attributes.get("stride")), spatial_rank, 1)
+    dilations = _seq_ints(ctx.attributes.get("dilations", ctx.attributes.get("dilation")), spatial_rank, 1)
+    pads = _seq_ints(ctx.attributes.get("pads", ctx.attributes.get("padding")), spatial_rank, 0)
+    spatial_out = [
+        _conv_spatial_dim(x_shape[2 + i], w_shape[2 + i], strides[i], pads[i], dilations[i])
+        for i in range(spatial_rank)
+    ]
+    return (x_shape[0], w_shape[0], *spatial_out)
+
+
+def _transfer_pool(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Infer spatial pooling output shape via ``DIMENSION_SEMIRING``.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: Pooled output shape or ``None``.
+    """
+    x_shape = ctx.input_shapes[0] if ctx.input_shapes else None
+    if x_shape is None or len(x_shape) < 3:
+        return None
+    spatial_rank = len(x_shape) - 2
+    kernels = _seq_ints(ctx.attributes.get("kernel_shape", ctx.attributes.get("kernel_size")), spatial_rank, 1)
+    strides = _seq_ints(ctx.attributes.get("strides", ctx.attributes.get("stride")), spatial_rank, 1)
+    pads = _seq_ints(ctx.attributes.get("pads", ctx.attributes.get("padding")), spatial_rank, 0)
+    spatial_out = [_conv_spatial_dim(x_shape[2 + i], kernels[i], strides[i], pads[i], 1) for i in range(spatial_rank)]
+    return (x_shape[0], x_shape[1], *spatial_out)
+
+
+def _transfer_global_pool(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Infer global spatial pooling shape ``(N, C, 1, ..., 1)``.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: Global-pooled shape.
+    """
+    x_shape = ctx.input_shapes[0] if ctx.input_shapes else None
+    if x_shape is None or len(x_shape) < 2:
+        return None
+    return (x_shape[0], x_shape[1]) + (1,) * (len(x_shape) - 2)
+
+
+def _transfer_depth_space(
+    is_depth_to_space: bool,
+) -> Callable[[ShapeTransferContext], tuple[DimensionType, ...] | None]:
+    """Build ``DepthToSpace`` or ``SpaceToDepth`` transfer rule over ``DIMENSION_SEMIRING``.
+
+    Args:
+        is_depth_to_space (bool): ``True`` for ``DepthToSpace``, ``False`` for ``SpaceToDepth``.
+
+    Returns:
+        Callable[[ShapeTransferContext], tuple[DimensionType, ...] | None]: Vision rearrangement rule.
+    """
+
+    def _rule(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+        """Compute rearranged ``(N, C', H', W')`` shape.
+
+        Args:
+            ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+        Returns:
+            tuple[DimensionType, ...] | None: Rearranged 4-D vision shape or ``None``.
+        """
+        x_shape = ctx.input_shapes[0] if ctx.input_shapes else None
+        raw_bs = ctx.attributes.get("blocksize", ctx.attributes.get("block_size", 1))
+        bs = int(raw_bs) if is_non_bool_int(raw_bs) and int(raw_bs) >= 1 else 1
+        if x_shape is None or len(x_shape) != 4:
+            return None
+        bs_sq = bs * bs
+        if is_depth_to_space:
+            c_expr = (SymNode.to_node(x_shape[1]) // SymConst(bs_sq)).simplify()
+            c_out: DimensionType = c_expr.value if isinstance(c_expr, SymConst) else c_expr
+            return (
+                x_shape[0],
+                c_out,
+                DIMENSION_SEMIRING.mul(x_shape[2], bs),
+                DIMENSION_SEMIRING.mul(x_shape[3], bs),
+            )
+        h_expr = (SymNode.to_node(x_shape[2]) // SymConst(bs)).simplify()
+        w_expr = (SymNode.to_node(x_shape[3]) // SymConst(bs)).simplify()
+        return (
+            x_shape[0],
+            DIMENSION_SEMIRING.mul(x_shape[1], bs_sq),
+            h_expr.value if isinstance(h_expr, SymConst) else h_expr,
+            w_expr.value if isinstance(w_expr, SymConst) else w_expr,
+        )
+
+    return _rule
+
+
+def _transfer_gather(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Infer ``Gather`` output shape ``data.shape[:axis] + indices.shape + data.shape[axis+1:]``.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: Gathered output shape or ``None``.
+
+    Raises:
+        ValueError: If ``axis`` is out of bounds for ``data.shape``.
+    """
+    data_shape = ctx.input_shapes[0] if ctx.input_shapes else None
+    idx_shape = ctx.input_shapes[1] if len(ctx.input_shapes) > 1 else None
+    if data_shape is None or idx_shape is None or len(data_shape) == 0:
+        return None
+    raw_axis = ctx.attributes.get("axis", 0)
+    ax = int(raw_axis) if is_non_bool_int(raw_axis) else 0
+    norm_ax = ax + len(data_shape) if ax < 0 else ax
+    if norm_ax < 0 or norm_ax >= len(data_shape):
+        raise ValueError(f"Gather axis {ax} out of bounds for rank {len(data_shape)}")
+    return data_shape[:norm_ax] + idx_shape + data_shape[norm_ax + 1 :]
+
+
+def _transfer_preserve_first(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Return ``ctx.input_shapes[0]`` unchanged for shape-preserving scatter/ragged/sparse ops.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: First operand shape.
+    """
+    return ctx.input_shapes[0] if ctx.input_shapes else None
+
+
+def _transfer_dense_shape_attr(ctx: ShapeTransferContext) -> tuple[DimensionType, ...] | None:
+    """Extract explicit ``dense_shape`` / ``output_shape`` attribute for ragged/sparse densification ops.
+
+    Args:
+        ctx (ShapeTransferContext): Shape transfer evaluation context.
+
+    Returns:
+        tuple[DimensionType, ...] | None: Target dense shape or ``ctx.input_shapes[0]``.
+    """
+    raw = ctx.attributes.get("dense_shape", ctx.attributes.get("output_shape", ctx.attributes.get("shape")))
+    if isinstance(raw, (list, tuple)) and all(is_non_bool_int(v) or isinstance(v, str) for v in raw):
+        return tuple(int(v) if is_non_bool_int(v) else str(v) for v in raw)
+    return ctx.input_shapes[0] if ctx.input_shapes else None
+
+
+def _nni(val: int) -> NonNegativeInt:
+    """Wrap a non-negative integer constant into ``NonNegativeInt``.
+
+    Args:
+        val (int): Non-negative integer literal.
+
+    Returns:
+        NonNegativeInt: Typed ``NonNegativeInt``.
+    """
+    return NonNegativeInt(NonBoolInt(val))
+
+
+_COMPILER_EXTRA_WITNESSES: tuple[ShapeTransferWitness, ...] = (
+    ShapeTransferWitness(
+        op_names=(OpName("Conv"), OpName("Conv1D"), OpName("Conv2D"), OpName("Conv3D")),
+        min_arity=_nni(2),
+        transfer_fn=_transfer_conv,
+    ),
+    ShapeTransferWitness(
+        op_names=(
+            OpName("MaxPool"),
+            OpName("MaxPool1D"),
+            OpName("MaxPool2D"),
+            OpName("MaxPool3D"),
+            OpName("AveragePool"),
+            OpName("AvgPool2D"),
+        ),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_pool,
+    ),
+    ShapeTransferWitness(
+        op_names=(OpName("GlobalAveragePool"), OpName("GlobalMaxPool")),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_global_pool,
+    ),
+    ShapeTransferWitness(
+        op_names=(OpName("DepthToSpace"), OpName("PixelShuffle")),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_depth_space(True),
+    ),
+    ShapeTransferWitness(
+        op_names=(OpName("SpaceToDepth"), OpName("PixelUnshuffle")),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_depth_space(False),
+    ),
+    ShapeTransferWitness(
+        op_names=(OpName("Gather"),),
+        min_arity=_nni(2),
+        transfer_fn=_transfer_gather,
+    ),
+    ShapeTransferWitness(
+        op_names=(
+            OpName("ScatterElements"),
+            OpName("ScatterND"),
+            OpName("ScatterUpdate"),
+            OpName("RaggedValues"),
+        ),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_preserve_first,
+    ),
+    ShapeTransferWitness(
+        op_names=(
+            OpName("RaggedFromRowSplits"),
+            OpName("RaggedToDense"),
+            OpName("SparseCOO"),
+            OpName("SparseToDense"),
+            OpName("Resize"),
+        ),
+        min_arity=_nni(1),
+        transfer_fn=_transfer_dense_shape_attr,
+    ),
+)
+
+_COMPILER_MIN_ARITIES: dict[str, int] = {
+    str(op): int(w.min_arity) for w in _COMPILER_EXTRA_WITNESSES for op in w.op_names
+}
+
+
+def _build_compiler_shape_registry() -> ShapeInferenceRuleRegistry:
+    """Construct the frozen ``COMPILER_SHAPE_REGISTRY`` layering compiler witnesses atop Tier 1.
+
+    Returns:
+        ShapeInferenceRuleRegistry: Immutable shape transfer witness dictionary.
+    """
+    extension = ShapeInferenceRuleRegistry.from_witnesses(_COMPILER_EXTRA_WITNESSES)
+    return SHAPE_RULE_REGISTRY_MONOID.semigroup.combine(DEFAULT_SHAPE_RULE_REGISTRY, extension)
+
+
+COMPILER_SHAPE_REGISTRY: ShapeInferenceRuleRegistry = _build_compiler_shape_registry()
+
+
+def infer_compiler_op_specs_result(
+    op_type: str,
+    input_specs: Sequence[TensorSpec],
+    attributes: Mapping[str, AttributeValue] | None = None,
+    *,
+    node_id: str | None = None,
+    num_outputs: int = 1,
+    tracker: SymbolicConstraintTracker | None = None,
+    registry: ShapeInferenceRuleRegistry = COMPILER_SHAPE_REGISTRY,
+) -> Result[ShapeDTypeFault, tuple[TensorSpec, ...]]:
+    """Infer output ``TensorSpec`` tuple via ``COMPILER_SHAPE_REGISTRY`` returning ``Result[ShapeDTypeFault, ...]``.
+
+    Args:
+        op_type (str): Canonical or compiler operator name.
+        input_specs (Sequence[TensorSpec]): Input ``TensorSpec`` sequence.
+        attributes (Mapping[str, AttributeValue] | None): Optional operator attributes.
+        node_id (str | None): Optional graph node identifier for fault diagnostics.
+        num_outputs (int): Output port count (defaults to ``1``).
+        tracker (SymbolicConstraintTracker | None): Optional symbolic constraint tracker.
+        registry (ShapeInferenceRuleRegistry): Immutable transfer rule registry.
+
+    Returns:
+        Result[ShapeDTypeFault, tuple[TensorSpec, ...]]:
+            ``Ok(tuple[TensorSpec, ...])`` on success or ``Err(ShapeDTypeFault)`` on unknown/invalid op shape.
+    """
+    op_key = OpName(op_type)
+    nid_opt = NodeId(node_id) if node_id else None
+    transfer_fn = registry.lookup(op_type)
+    if transfer_fn is None:
+        return Err(
+            ShapeDTypeFault(
+                node_id=nid_opt,
+                op_type=op_key,
+                expected="registered ShapeTransferWitness",
+                actual=op_type,
+                reason=f"No shape transfer witness registered for op {op_type!r}.",
+            )
+        )
+    req_arity = _COMPILER_MIN_ARITIES.get(op_type, 0)
+    if len(input_specs) < req_arity:
+        return Err(
+            ShapeDTypeFault(
+                node_id=nid_opt,
+                op_type=op_key,
+                expected=f">= {req_arity} inputs",
+                actual=f"{len(input_specs)} inputs",
+                reason=f"Op {op_type!r} requires at least {req_arity} inputs.",
+            )
+        )
+    active_tracker = tracker if tracker is not None else SymbolicConstraintTracker()
+    ctx = ShapeTransferContext(
+        node_id=node_id or op_type,
+        input_shapes=tuple(tuple(s.shape) for s in input_specs),
+        attributes=attributes if attributes is not None else {},
+        num_outputs=max(num_outputs, 1),
+        tracker=active_tracker,
+    )
+    try:
+        out_dims = transfer_fn(ctx)
+    except (_IRShapeMismatchError, ShapeMismatchError, ValueError, TypeError) as exc:
+        return Err(
+            ShapeDTypeFault(
+                node_id=nid_opt,
+                op_type=op_key,
+                expected="compatible operand shapes",
+                actual=str(ctx.input_shapes),
+                reason=str(exc),
+            )
+        )
+    if out_dims is None:
+        return Err(
+            ShapeDTypeFault(
+                node_id=nid_opt,
+                op_type=op_key,
+                expected="resolvable output shape",
+                actual=str(ctx.input_shapes),
+                reason=f"Shape transfer witness for {op_type!r} returned indeterminate shape.",
+            )
+        )
+    lead_dtype = input_specs[0].dtype if input_specs else DType.float32
+    spec = TensorSpec(shape=out_dims, dtype=lead_dtype)
+    return Ok((spec,) * max(num_outputs, 1))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2819,18 +1174,10 @@ def _join_broadcast_shape(lhs: BroadcastShapeElem, rhs: BroadcastShapeElem) -> B
     """
     if lhs.is_conflict or rhs.is_conflict:
         return BroadcastShapeElem.top()
-    max_len = max(len(lhs.dims), len(rhs.dims))
-    pad_a = (1,) * (max_len - len(lhs.dims)) + lhs.dims
-    pad_b = (1,) * (max_len - len(rhs.dims)) + rhs.dims
-    merged: list[int] = []
-    for da, db in zip(pad_a, pad_b):
-        if da == db or db == 1:
-            merged.append(da)
-        elif da == 1:
-            merged.append(db)
-        else:
-            return BroadcastShapeElem.top()
-    return BroadcastShapeElem(dims=tuple(merged), is_conflict=False)
+    res = _ir_broadcast_shapes_result(lhs.dims, rhs.dims)
+    if isinstance(res, Ok) and all(is_non_bool_int(d) for d in res.value):
+        return BroadcastShapeElem(dims=tuple(int(d) for d in res.value if is_non_bool_int(d)), is_conflict=False)
+    return BroadcastShapeElem.top()
 
 
 def _meet_broadcast_shape(lhs: BroadcastShapeElem, rhs: BroadcastShapeElem) -> BroadcastShapeElem:
@@ -2889,15 +1236,15 @@ def broadcast_many_shapes_result(
     """
     acc: ShapeType = ()
     for shp in shapes:
-        try:
-            acc = broadcast_shapes(acc, shp, tracker=tracker)
-        except ShapeMismatchError as exc:
-            return Err(exc)
+        step = broadcast_shapes_result(acc, shp, tracker=tracker)
+        if isinstance(step, Err):
+            return step
+        acc = step.value
     return Ok(acc)
 
 
 def compute_contiguous_strides(shape: Sequence[int | SymNode | SymInt]) -> tuple[int, ...]:
-    """Compute standard row-major contiguous strides for a concrete or symbolic tensor shape.
+    """Compute row-major contiguous strides for a concrete or symbolic tensor shape.
 
     Args:
         shape (Sequence[int | SymNode | SymInt]): Dimensions of the tensor.
@@ -2907,12 +1254,63 @@ def compute_contiguous_strides(shape: Sequence[int | SymNode | SymInt]) -> tuple
     """
     if not shape:
         return ()
-
     strides: list[int] = [1] * len(shape)
     for i in range(len(shape) - 2, -1, -1):
         next_dim = shape[i + 1]
-        if is_non_bool_int(next_dim):
-            strides[i] = strides[i + 1] * next_dim
-        else:
-            strides[i] = strides[i + 1]
+        strides[i] = strides[i + 1] * next_dim if is_non_bool_int(next_dim) else strides[i + 1]
     return tuple(strides)
+
+
+_ = (_IRShapeMismatchError, Ring, Semiring)
+
+__all__ = [
+    "AlgebraicRuleModel",
+    "AlgebraicRuleSetModel",
+    "BroadcastShapeElem",
+    "COMPILER_BROADCAST_EQ",
+    "COMPILER_BROADCAST_HASH",
+    "COMPILER_BROADCAST_LATTICE",
+    "COMPILER_BROADCAST_MONOID",
+    "COMPILER_POLYNOMIAL_EQ",
+    "COMPILER_POLYNOMIAL_HASH",
+    "COMPILER_POLYNOMIAL_RING",
+    "COMPILER_POLYNOMIAL_SEMIRING",
+    "COMPILER_SHAPE_REGISTRY",
+    "COMPILER_SYM_NODE_EQ",
+    "COMPILER_SYM_NODE_HASH",
+    "COMPILER_SYM_NODE_REWRITE",
+    "DIMENSION_SEMIRING",
+    "Polynomial",
+    "ShapeInferenceRuleRegistry",
+    "ShapeTracker",
+    "ShapeTransferContext",
+    "ShapeTransferWitness",
+    "ShapeType",
+    "SymBinaryOp",
+    "SymConst",
+    "SymInt",
+    "SymNode",
+    "SymPiecewise",
+    "SymUnaryOp",
+    "SymVar",
+    "SymbolicConstraintTracker",
+    "SymbolicSolver",
+    "_broadcast_dim",
+    "_from_str_shape",
+    "_matmul_shape_1d",
+    "_matmul_shape_2d",
+    "_parse_sym_str",
+    "_poly_to_symnode",
+    "_to_str_shape",
+    "_tokenize_expr",
+    "broadcast_many_shapes_result",
+    "broadcast_shapes",
+    "broadcast_shapes_result",
+    "compute_contiguous_strides",
+    "infer_compiler_op_specs_result",
+    "load_algebraic_rules",
+    "matmul_shape",
+    "matmul_shape_result",
+    "normalize_axis",
+    "normalize_axis_result",
+]

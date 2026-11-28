@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import os
-import sys
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
@@ -329,10 +328,10 @@ class Config:
         Returns:
             bool: True if eager mode is active.
         """
-        if "ml_switcheroo_compiler.tracing.state" in sys.modules:
-            global_tracing_state = sys.modules["ml_switcheroo_compiler.tracing.state"].global_tracing_state
-            if global_tracing_state.is_tracing:
-                return False
+        from ml_switcheroo_compiler.tracing.state import global_tracing_state
+
+        if global_tracing_state.is_tracing:
+            return False
         if os.environ.get("SWITCHEROO_EAGER_MODE") == "1":
             return True
         return self._state.execution.eager_mode

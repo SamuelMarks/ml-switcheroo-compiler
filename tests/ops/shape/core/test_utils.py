@@ -77,15 +77,6 @@ def test_emit_shape_node(mocker: MockerFixture) -> None:
 
     _emit_shape_node("Op", [t], {}, (2, 3), FakeDtype3())
 
-    class FakeNumpyDtype:
-        """Test class FakeNumpyDtype."""
-
-        def __init__(self) -> None:
-            """Test function __init__."""
-            self.name = "float64"
-
-    FakeNumpyDtype.__name__ = "dtype"
-
     class dtype(MockTestStub):
         """Test class dtype."""
 

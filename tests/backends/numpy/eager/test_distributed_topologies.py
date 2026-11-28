@@ -4,21 +4,17 @@ from __future__ import annotations
 
 import types
 import typing
+from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
 
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 from ml_switcheroo_compiler.backends.numpy.eager.distributed import TCPDistributedContext
 from tests.testing_utils import (
-    EagerBoundCallable,
-    EagerTensorProtocol,
     coerce_operand_list,
     extract_test_shape,
     require_callable,
 )
-
-if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
 
 
 def test_numpy_distributed_extra() -> None:
@@ -90,13 +86,11 @@ def test_numpy_distributed_extra() -> None:
 class _TestNumpyDistributedContextMethodsState(typing.TypedDict, total=False):
     """Typed shared state for `_test_numpy_distributed_context_methods` split helpers."""
 
-    MagicMock: type
-    TCPDistributedContext: type
-    ctx: EagerTensorProtocol
-    ctx_other: EagerTensorProtocol
+    ctx: TCPDistributedContext
+    ctx_other: TCPDistributedContext
     ctx_tree: TCPDistributedContext
+    mock_conn: MagicMock
     np: types.ModuleType
-    patch: EagerBoundCallable
 
 
 def _test_numpy_distributed_context_methods_part_1(_state: _TestNumpyDistributedContextMethodsState) -> None:
@@ -105,12 +99,8 @@ def _test_numpy_distributed_context_methods_part_1(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
-    from unittest.mock import MagicMock, mock_open, patch
-
     import numpy as np
     import yaml
-
-    from ml_switcheroo_compiler.backends.numpy.eager.distributed import TCPDistributedContext
 
     # Test load yaml config
     with patch("os.path.exists", return_value=True):
@@ -120,8 +110,7 @@ def _test_numpy_distributed_context_methods_part_1(_state: _TestNumpyDistributed
 
     # Test initialization with tree topology
     ctx_tree = TCPDistributedContext(world_size=2, rank=1, topology="tree")
-    _state.update({"MagicMock": MagicMock, "TCPDistributedContext": TCPDistributedContext, "ctx_tree": ctx_tree})
-    _state.update({"np": np, "patch": require_callable(patch)})
+    _state.update({"ctx_tree": ctx_tree, "np": np})
 
 
 def _test_numpy_distributed_context_methods_part_2(_state: _TestNumpyDistributedContextMethodsState) -> None:
@@ -130,7 +119,7 @@ def _test_numpy_distributed_context_methods_part_2(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
-    TCPDistributedContext, ctx_tree, patch = _state["TCPDistributedContext"], _state["ctx_tree"], _state["patch"]
+    ctx_tree = _state["ctx_tree"]
     with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Listener"):
         with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Client") as mock_client:
             pytest.MonkeyPatch().setattr(mock_client, "side_effect", ConnectionRefusedError, raising=False)
@@ -139,10 +128,7 @@ def _test_numpy_distributed_context_methods_part_2(_state: _TestNumpyDistributed
                     ctx_tree.initialize()  # Will break after retries
 
     ctx_other = TCPDistributedContext(world_size=2, rank=1, topology="other")
-    _state.update({"ctx_other": ctx_other})
-    _state.update(
-        {"TCPDistributedContext": TCPDistributedContext, "ctx_tree": ctx_tree, "patch": require_callable(patch)}
-    )
+    _state.update({"ctx_other": ctx_other, "ctx_tree": ctx_tree})
 
 
 def _test_numpy_distributed_context_methods_part_3(_state: _TestNumpyDistributedContextMethodsState) -> None:
@@ -151,17 +137,14 @@ def _test_numpy_distributed_context_methods_part_3(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
-    TCPDistributedContext, ctx_other, patch = _state["TCPDistributedContext"], _state["ctx_other"], _state["patch"]
+    ctx_other = _state["ctx_other"]
     with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Listener"):
         with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Client"):
             with patch("threading.Thread"):
                 ctx_other.initialize()
 
     ctx = TCPDistributedContext(world_size=2, rank=0)
-    _state.update({"ctx": ctx})
-    _state.update(
-        {"TCPDistributedContext": TCPDistributedContext, "ctx_other": ctx_other, "patch": require_callable(patch)}
-    )
+    _state.update({"ctx": ctx, "ctx_other": ctx_other})
 
 
 def _test_numpy_distributed_context_methods_part_4(_state: _TestNumpyDistributedContextMethodsState) -> None:
@@ -170,12 +153,7 @@ def _test_numpy_distributed_context_methods_part_4(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
-    MagicMock, TCPDistributedContext, ctx, patch = (
-        _state["MagicMock"],
-        _state["TCPDistributedContext"],
-        _state["ctx"],
-        _state["patch"],
-    )
+    ctx = _state["ctx"]
     with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Listener") as mock_listener:
         with patch("ml_switcheroo_compiler.backends.numpy.eager.distributed.Client") as mock_client:
             mock_listener_inst = MagicMock()
@@ -192,7 +170,8 @@ def _test_numpy_distributed_context_methods_part_4(_state: _TestNumpyDistributed
                 assert mock_thread.called
 
             # Manually run the target
-            target = mock_thread.call_args[1]["target"]
+            assert mock_thread.call_args is not None
+            target = require_callable(mock_thread.call_args[1]["target"])
             target()
 
             assert len(ctx.recv_conns) == 1
@@ -200,11 +179,9 @@ def _test_numpy_distributed_context_methods_part_4(_state: _TestNumpyDistributed
     # Test all_gather_tensors
     # Let's mock a simple socket scenario
     ctx = TCPDistributedContext(world_size=2, rank=0)
-    pytest.MonkeyPatch().setattr(ctx, "connections", [MagicMock()], raising=False)
-    _state.update({"ctx": ctx})
-    _state.update(
-        {"MagicMock": MagicMock, "TCPDistributedContext": TCPDistributedContext, "patch": require_callable(patch)}
-    )
+    mock_conn = MagicMock()
+    pytest.MonkeyPatch().setattr(ctx, "connections", [mock_conn], raising=False)
+    _state.update({"ctx": ctx, "mock_conn": mock_conn})
 
 
 def _test_numpy_distributed_context_methods_part_5(_state: _TestNumpyDistributedContextMethodsState) -> None:
@@ -213,17 +190,11 @@ def _test_numpy_distributed_context_methods_part_5(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
-    MagicMock, TCPDistributedContext, ctx, np = (
-        _state["MagicMock"],
-        _state["TCPDistributedContext"],
-        _state["ctx"],
-        _state["np"],
-    )
-    patch = _state["patch"]
+    ctx, mock_conn, np = _state["ctx"], _state["mock_conn"], _state["np"]
     with patch("pickle.dumps", return_value=b"data"):
         with patch("struct.pack", return_value=b"len"):
             # Mock receive length then data
-            pytest.MonkeyPatch().setattr(ctx.connections[0].recv, "side_effect", [b"len", b"data"], raising=False)
+            pytest.MonkeyPatch().setattr(mock_conn.recv, "side_effect", [b"len", b"data"], raising=False)
             with patch("struct.unpack", return_value=(4,)):
                 with patch("pickle.loads", return_value=np.array([1])):
                     res = ctx.all_gather_tensors(np.array([1]))
@@ -237,12 +208,14 @@ def _test_numpy_distributed_context_methods_part_5(_state: _TestNumpyDistributed
 
     # Test all_reduce_ring operations
     ctx_ring = TCPDistributedContext(world_size=2, rank=0)
-    pytest.MonkeyPatch().setattr(ctx_ring, "send_conns", [MagicMock()], raising=False)
-    pytest.MonkeyPatch().setattr(ctx_ring, "recv_conns", [MagicMock()], raising=False)
+    mock_send = MagicMock()
+    mock_recv = MagicMock()
+    pytest.MonkeyPatch().setattr(ctx_ring, "send_conns", [mock_send], raising=False)
+    pytest.MonkeyPatch().setattr(ctx_ring, "recv_conns", [mock_recv], raising=False)
 
     for op in ["prod", "max", "min"]:
-        ctx_ring.recv_conns[0].recv.return_value = np.array([2])
-        res = ctx_ring.all_reduce_ring(np.array([2]), op_type=op)
+        mock_recv.recv.return_value = np.array([2])
+        _ = ctx_ring.all_reduce_ring(np.array([2]), op_type=op)
 
     ctx_ring.all_gather_tensors(np.array([1]))
 

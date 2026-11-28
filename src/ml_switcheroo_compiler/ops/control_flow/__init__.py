@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import typing
-from collections.abc import Callable, Mapping, Sequence  # noqa: F401
+from collections.abc import Callable, Mapping, Sequence
 
 from ml_switcheroo_compiler.backends.registry import (
     coerce_operand_list,
@@ -11,12 +11,13 @@ from ml_switcheroo_compiler.backends.registry import (
 )
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     DTypeHolderProtocol,
     OpValue,
     extract_dtype,
     extract_shape,
-    is_variadic_callable,
+    require_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef, get_op, register_op
@@ -33,22 +34,34 @@ from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 from .cond import cond as cond
 from .eager import (
     assert_value_eager,
-    cond_eager,  # noqa: F401
     map_fn_eager,
     pmap_eager,
-    scan_eager,  # noqa: F401
     stop_gradient_eager,
-    while_loop_eager,  # noqa: F401
+)
+from .eager import (
+    cond_eager as cond_eager,
+)
+from .eager import (
+    scan_eager as scan_eager,
+)
+from .eager import (
+    while_loop_eager as while_loop_eager,
 )
 from .scan import scan as scan
 from .tracing import (
     assert_value_tracing,
-    cond_tracing,  # noqa: F401
     map_fn_tracing,
     pmap_tracing,
-    scan_tracing,  # noqa: F401
     stop_gradient_tracing,
-    while_loop_tracing,  # noqa: F401
+)
+from .tracing import (
+    cond_tracing as cond_tracing,
+)
+from .tracing import (
+    scan_tracing as scan_tracing,
+)
+from .tracing import (
+    while_loop_tracing as while_loop_tracing,
 )
 from .while_loop import while_loop as while_loop
 
@@ -186,8 +199,7 @@ def fori_loop(lower: OpValue, upper: OpValue, body_fun: OpValue, init_val: OpVal
             tuple[OpValue, OpValue]: Updated `(index, state)` tuple.
         """
         i, x = coerce_operand_list(val)
-        _callable_fn_1: OpValue = body_callable
-        assert is_variadic_callable(_callable_fn_1)
+        _callable_fn_1 = require_variadic_callable(body_callable, "ops.control_flow", "fori_loop_body")
         return add(i, 1), _callable_fn_1(i, x)
 
     loop_out = while_loop(cond_fn, body_wrapper, (lower, init_val))
@@ -297,8 +309,7 @@ def custom_gradient(func: OpValue) -> OpValue:
         Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
         """
-        _callable_fn_2: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_2)
+        _callable_fn_2 = require_variadic_callable(fn_callable, "ops.control_flow", "custom_vjp_fn")
         res_seq = list(coerce_operand_list(_callable_fn_2(*args, **kwargs)))
         val: OpValue = res_seq[0]
         _ = res_seq[1]
@@ -416,7 +427,7 @@ def switch_case(
 
     pred_fn_pairs: list[tuple[Tensor, Callable[[], OpValue]]] = []
     # Sort keys to ensure deterministic ordering (not strictly necessary but good practice)
-    for key, raw_branch in sorted(branch_fns.items(), key=lambda kv: (type(kv[0]).__name__, str(kv[0]))):
+    for key, raw_branch in sorted(branch_fns.items(), key=lambda kv: (describe_type_name(kv[0]), str(kv[0]))):
         key_tensor = Tensor(key, TensorConfig((), branch_index.dtype, branch_index.device))
         pred = ensure_tensor(equal(branch_index, key_tensor))
 

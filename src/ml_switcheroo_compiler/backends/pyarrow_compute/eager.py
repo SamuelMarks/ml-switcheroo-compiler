@@ -6,7 +6,7 @@ import importlib
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
 
 # Comprehensive mapping of standard IR operations to pyarrow.compute functions
 ARROW_COMPUTE_OP_MAP: dict[str, str] = {
@@ -215,7 +215,7 @@ def _unwrap_arg(arg: BackendArg) -> BackendArg:
     Returns:
         BackendArg: Unwrapped raw data.
     """
-    if type(arg).__name__ == "Tensor" and adapt_backend_module(arg).has_symbol("data"):
+    if describe_type_name(arg) == "Tensor" and adapt_backend_module(arg).has_symbol("data"):
         return adapt_backend_module(arg).require_symbol("data")
     return arg
 

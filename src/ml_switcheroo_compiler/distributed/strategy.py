@@ -13,6 +13,7 @@ import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, NodeDict, PartitionSpec
 
 import ml_switcheroo_compiler.backends.registry as registry
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, TypedVariadicCallable
 from ml_switcheroo_compiler.distributed import Distribution
 from ml_switcheroo_compiler.distributed.config_models import TopologyConfig
@@ -202,8 +203,8 @@ def _resolve_backend_hook(backend: OpValue, hook_name: AttrType) -> TypedVariadi
     mock_cand: OpValue | _MockChildrenProtocol = backend
     if isinstance(hook_name, str) and isinstance(mock_cand, _MockChildrenProtocol):
         raw_mock = mock_cand._mock_children.get(hook_name)
-        assert callable(raw_mock)
-        return _wrap_callable_mock(raw_mock)
+        if callable(raw_mock):
+            return _wrap_callable_mock(raw_mock)
 
     cand: OpValue | _PSPullBackendProtocol | _PSPushBackendProtocol | _SyncGradientsBackendProtocol = backend
     if hook_name == "ps_pull_weights" and isinstance(cand, _PSPullBackendProtocol) and callable(cand.ps_pull_weights):
@@ -656,7 +657,7 @@ class PreemptionCheckpointHandler:
         payload: dict[str, AttrType] = {
             "checkpoint_id": cp_id,
             "timestamp": time.time(),
-            "cluster_resolver": str(type(self.cluster_resolver).__name__),
+            "cluster_resolver": str(describe_type_name(self.cluster_resolver)),
             "data": checkpoint_data or {},
         }
         with open(cp_path, "w", encoding="utf-8") as f:
@@ -984,7 +985,24 @@ def _set_node_sharding(node: IRNode, sharding_spec: PartitionSpec | AttrType | N
         node (IRNode): Target IRNode.
         sharding_spec (PartitionSpec | AttrType | None): Sharding specification to assign.
     """
-    assert isinstance(sharding_spec, (PartitionSpec, dict, str)) or sharding_spec is None
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(sharding_spec, (PartitionSpec, dict, str)) and sharding_spec is not None:
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="distributed.strategy",
+                    invariant="valid_sharding_spec",
+                    context=describe_type_name(sharding_spec),
+                )
+            )
+        )
     node.sharding = sharding_spec
 
 
@@ -998,16 +1016,18 @@ def _eval_schedule_count_ast(node: ast.AST, env: dict[str, int]) -> int:
     Returns:
         int: Evaluated integer value.
     """
+    from ml_switcheroo_compiler.core.errors import require_instance
+
     if isinstance(node, ast.Expression):
         return _eval_schedule_count_ast(node.body, env)
     if isinstance(node, ast.Constant) and isinstance(node.value, int):
         return int(node.value)
     if isinstance(node, ast.Name):
         return env[node.id]
-    assert isinstance(node, ast.BinOp)
-    left = _eval_schedule_count_ast(node.left, env)
-    right = _eval_schedule_count_ast(node.right, env)
-    return left + right if isinstance(node.op, ast.Add) else left - right
+    bin_node = require_instance(node, ast.BinOp, "distributed.strategy", "_eval_schedule_count_ast")
+    left = _eval_schedule_count_ast(bin_node.left, env)
+    right = _eval_schedule_count_ast(bin_node.right, env)
+    return left + right if isinstance(bin_node.op, ast.Add) else left - right
 
 
 class PipelineParallelStrategy(Distribution):

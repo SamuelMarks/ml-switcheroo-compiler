@@ -572,11 +572,15 @@ class BufferAllocationPass:
         if isinstance(size, str):
             var_name = node.id if node.id else f"node_{i}"
             assigned_offset = allocator.allocate_dynamic(size, i, expire_t, var_name)
+            from ml_switcheroo_compiler.core.errors import require_instance
+
             graph_attrs = _ensure_graph_attributes(graph)
-            schema = graph_attrs.get("dynamic_memory_schema")
-            assert isinstance(schema, dict)
-            dyn_offsets = schema.get("dynamic_offsets")
-            assert isinstance(dyn_offsets, list)
+            schema = require_instance(
+                graph_attrs.get("dynamic_memory_schema"), dict, "transforms.buffer_allocation", "dynamic_memory_schema"
+            )
+            dyn_offsets = require_instance(
+                schema.get("dynamic_offsets"), list, "transforms.buffer_allocation", "dynamic_offsets"
+            )
             dyn_offsets.append(
                 {
                     "var_name": var_name,

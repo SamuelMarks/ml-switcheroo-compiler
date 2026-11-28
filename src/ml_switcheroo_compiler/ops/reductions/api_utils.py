@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: E402
 import typing
 import uuid
 from collections.abc import Mapping, Sequence
@@ -15,12 +14,14 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import (
     DataHolderProtocol,
     OpValue,
+    ShapeDim,
     TracedDataProtocol,
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ir.core import ensure_attrs
 from ml_switcheroo_compiler.ops.configs import WindowConfig
+from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, global_tracing_state
 
 
 @typing.runtime_checkable
@@ -61,10 +62,6 @@ class ReduceWindow:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
         """
         return ()
-
-
-from ml_switcheroo_compiler.core.shape import ShapeDim
-from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, global_tracing_state
 
 
 def _emit_reduction_node(

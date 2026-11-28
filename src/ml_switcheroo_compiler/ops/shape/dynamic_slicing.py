@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import builtins
+import typing
 from collections.abc import Sequence
 
 from ml_switcheroo_compiler.backends.registry import (
-    adapt_backend_module,
     coerce_int,
     coerce_shape,
     get_active_backend,
@@ -19,11 +19,47 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import (
     DataHolderProtocol,
     OpValue,
+    SliceProtocol,
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, register_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
+
+
+@typing.runtime_checkable
+class _SliceableDataProto(typing.Protocol):
+    """Protocol for eager array buffers supporting tuple-of-slice `__getitem__`."""
+
+    def __getitem__(self, key: tuple[SliceProtocol, ...]) -> OpValue:
+        """Index array buffer with `key`.
+
+        Args:
+            key (tuple[SliceProtocol, ...]): Per-axis slice tuple.
+
+        Returns:
+            OpValue: Sliced buffer.
+        """
+        ...
+
+
+def _slice_backend_buffer(buf: OpValue, idx: tuple[SliceProtocol, ...]) -> OpValue:
+    """Slice `buf` using `idx` after structural verification.
+
+    Args:
+        buf (OpValue): Eager backend array buffer.
+        idx (tuple[SliceProtocol, ...]): Per-axis slice tuple.
+
+    Returns:
+        OpValue: Sliced backend array buffer.
+
+    Raises:
+        TypeError: If `buf` does not support `__getitem__`.
+    """
+    cand: OpValue | _SliceableDataProto = buf
+    if not isinstance(cand, _SliceableDataProto):
+        raise TypeError("Active backend array buffer does not support slice indexing.")
+    return cand[idx]
 
 
 def dynamic_slice(
@@ -55,7 +91,7 @@ def dynamic_slice(
         in_shape = extract_shape(input)
         starts = [min(max(0, s), d - sz) for s, d, sz in zip(starts, in_shape, slice_sizes)]
         idx = tuple(builtins.slice(s, s + sz) for s, sz in zip(starts, slice_sizes))
-        data = adapt_backend_module(get_active_backend()).asarray(input.data)[idx]
+        data = _slice_backend_buffer(get_active_backend().asarray(input.data), idx)
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     inputs = [input, *start_indices]
     if len(input.shape) > 0 and len(slice_sizes) != len(input.shape):

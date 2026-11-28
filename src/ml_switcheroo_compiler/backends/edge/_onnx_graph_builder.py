@@ -7,7 +7,7 @@ import os
 import typing
 
 import yaml
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -22,12 +22,26 @@ from ml_switcheroo_compiler.backends.edge._onnx_wire import (
     _node_shape_tuple,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
 from ml_switcheroo_compiler.ir.core import ensure_graph
 
 
+@typing.runtime_checkable
+class _SerializedGraphProtoProtocol(typing.Protocol):
+    """Runtime-checkable protocol for C-extension protobuf `GraphProto` messages."""
+
+    def SerializeToString(self) -> bytes:
+        """Serialize protobuf message to bytes.
+
+        Returns:
+            bytes: Encoded binary protobuf payload.
+        """
+        ...
+
+
 def _is_graph_proto(val: BackendArg) -> typing.TypeGuard[GraphProtoType]:
-    """Check whether `val` exposes an ONNX `GraphProto` `.name` attribute.
+    """Check whether `val` exposes an ONNX `GraphProto` `.name` attribute or protobuf serializer.
 
     Args:
         val (BackendArg): Candidate graph protobuf or mock object.
@@ -35,26 +49,24 @@ def _is_graph_proto(val: BackendArg) -> typing.TypeGuard[GraphProtoType]:
     Returns:
         typing.TypeGuard[GraphProtoType]: `True` if `val` is a `GraphProto`.
     """
-    found: bool = isinstance(val, GraphProtoType)
-    return found or "name" in dir(val) or is_mock_with_attrs(val, "name")
+    found: bool = isinstance(val, (GraphProtoType, _SerializedGraphProtoProtocol))
+    return found or is_mock_with_attrs(val, "name")
 
 
 class _OnnxGraphBuilderMixin(BaseGenerator):
     """Mixin providing ONNX schema loading, text-proto fallback, and `onnx.helper` graph construction."""
 
-    def __init__(self, graph: IRGraph, delegates: list[BaseGenerator] | BackendArg | None = None) -> None:
+    def __init__(self, graph: GraphInputType, delegates: list[BaseGenerator] | BackendArg | None = None) -> None:
         """Initialize the ONNX generator state and load `onnx_schema.yaml`.
 
         Args:
-            graph (IRGraph): The IR graph to process.
+            graph (GraphInputType): The IR graph or ProvenGraph to process.
             delegates (list[BaseGenerator] | BackendArg | None): Visitor delegates.
         """
-        import ml_switcheroo_compiler.backends.edge.onnx as _onnx_mod
-
         super().__init__(graph, list(delegates) if isinstance(delegates, list) else None)
         self.var_map: dict[str, str] = {}
 
-        yaml_path: str = os.path.join(os.path.dirname(_onnx_mod.__file__), "onnx_schema.yaml")
+        yaml_path: str = os.path.join(os.path.dirname(__file__), "onnx_schema.yaml")
         if os.path.exists(yaml_path):
             with open(yaml_path) as f:
                 self.schema = yaml.safe_load(f)
@@ -283,17 +295,31 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
         """
         from onnx import TensorProto, helper
 
-        input_nodes = [
-            n for n in self.sorted_nodes if coerce_str(adapt_backend_module(n).get_symbol("op_type", "")) == "Input"
-        ]
-        build_fn = adapt_backend_module(self).require_op("_build_onnx_value_infos")
-        onnx_inputs = build_fn(input_nodes, dynamic_axes, TensorProto, is_output=False)
+        input_nodes: list[IRNode | str] = [n for n in self.sorted_nodes if n.op_type == "Input"]
+        onnx_inputs = self._build_onnx_value_infos(input_nodes, dynamic_axes, TensorProto, is_output=False)
 
-        raw_outs = adapt_backend_module(self.graph).get_symbol("outputs", []) or []
-        output_ids: list[str] = [str(x) for x in raw_outs] if isinstance(raw_outs, (list, tuple)) else []
-        onnx_outputs = build_fn(output_ids, dynamic_axes, TensorProto, is_output=True)
+        raw_outs = self.graph.outputs
+        output_ids: list[IRNode | str] = [str(x) for x in raw_outs]
+        onnx_outputs = self._build_onnx_value_infos(output_ids, dynamic_axes, TensorProto, is_output=True)
+
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
 
         onnx_nodes = self._build_onnx_nodes(TensorProto)
         graph_proto: BackendArg = helper.make_graph(onnx_nodes, "ml_switcheroo_graph", onnx_inputs, onnx_outputs)
-        assert _is_graph_proto(graph_proto)
+        if not _is_graph_proto(graph_proto):
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="backends.edge.onnx",
+                        invariant="graph_proto_protocol",
+                        context=describe_type_name(graph_proto),
+                    )
+                )
+            )
         return graph_proto

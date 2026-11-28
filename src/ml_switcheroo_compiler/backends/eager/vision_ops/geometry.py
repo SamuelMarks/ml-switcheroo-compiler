@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import types
 
-from ml_switcheroo_compiler.backends.eager import iou_eager, nms_eager
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
+from ml_switcheroo_compiler.backends.eager.vision_filtering import iou_eager, nms_eager
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     EagerTensorProtocol,
@@ -77,7 +77,7 @@ def _np_elastic_transform(
     arr_mod = _resolve_eager_mod(backend_module)
     arr = _ensure_arr(arr_mod.asarray(images))
     disp = arr_mod.asarray(displacement)
-    if disp.ndim < 1 or disp.size == 0 or disp.all() is None:
+    if disp.ndim < 1 or disp.size == 0 or adapt_backend_module(disp).require_op("all")() is None:
         return arr
     if arr.ndim >= 2:
         shift_y = int(adapt_backend_module(arr_mod).require_symbol("mean")(disp[..., 0])) if disp.size > 0 else 0

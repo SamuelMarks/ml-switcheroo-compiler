@@ -9,6 +9,8 @@ import math
 from ml_switcheroo_ir import Codec, CodecError, Eq, Err, Ok, Result
 from ml_switcheroo_ir.typeclasses import compose_codec, imap_codec
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
+
 
 def _decode_utf8_bytes(wire: bytes) -> Result[CodecError, str]:
     """Decode UTF-8 ``bytes`` into ``str``, returning ``Err(CodecError)`` on invalid byte sequences.
@@ -76,7 +78,7 @@ def _decode_tensor_map_json(wire: str) -> Result[CodecError, dict[str, tuple[flo
             CodecError(
                 path=(),
                 expected="JSON object mapping str -> list[float]",
-                actual_description=type(parsed).__name__,
+                actual_description=describe_type_name(parsed),
                 message="Top-level tensor map payload must be a JSON object.",
             )
         )
@@ -88,7 +90,7 @@ def _decode_tensor_map_json(wire: str) -> Result[CodecError, dict[str, tuple[flo
                 CodecError(
                     path=(key_str,),
                     expected="list[float]",
-                    actual_description=type(raw_vals).__name__,
+                    actual_description=describe_type_name(raw_vals),
                     message=f"Entry {key_str!r} must be a JSON array of finite numbers.",
                 )
             )

@@ -23,7 +23,7 @@ from ml_switcheroo_compiler.backends.pyarrow_compute.types import (
     tensor_to_record_batch,
     to_arrow,
 )
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from tests.testing_utils import (
     EagerTensorProtocol,
@@ -92,8 +92,11 @@ def test_record_batch_and_tensor_conversions() -> None:
     rb = tensor_to_record_batch(t2d, names=["col_x", "col_y"])
     assert adapt_backend_module(rb).require_symbol("num_rows") == 3
     assert adapt_backend_module(rb).require_symbol("num_columns") == 2
-    assert adapt_backend_module(rb).require_symbol("schema").field(0).name == "col_x"
-    assert adapt_backend_module(rb).require_symbol("schema").field(1).name == "col_y"
+    rb_schema = adapt_backend_module(rb).require_symbol("schema")
+    field0 = adapt_backend_module(rb_schema).require_symbol("field")(0)
+    field1 = adapt_backend_module(rb_schema).require_symbol("field")(1)
+    assert adapt_backend_module(field0).require_symbol("name") == "col_x"
+    assert adapt_backend_module(field1).require_symbol("name") == "col_y"
 
     # RecordBatch back to Tensor
     t_reconstructed = record_batch_to_tensor(rb)
@@ -125,7 +128,7 @@ def test_from_arrow_and_to_arrow_universal_dispatch() -> None:
 
     # To arrow types
     arrow_t = to_arrow(t, target_type="tensor")
-    assert type(arrow_t).__name__ == "Tensor"
+    assert describe_type_name(arrow_t) == "Tensor"
 
     arrow_rb = to_arrow(t, target_type="record_batch")
     assert isinstance(arrow_rb, pa.RecordBatch)
@@ -365,7 +368,7 @@ def test_aot_execution_with_arrow_inputs_and_zero_copy() -> None:
     pa_y = pa.array([10.0, 20.0, 30.0], type=pa.float32())
     out_zc = require_callable(runner_zc)(pa_x, y=pa_y)
     assert out_zc is not None
-    assert type(out_zc).__name__ == "Tensor"
+    assert describe_type_name(out_zc) == "Tensor"
 
     # Execute without zero_copy
     gen_no_zc = PyArrowComputeGenerator(g, zero_copy=False)
@@ -415,12 +418,12 @@ def test_generator_ops_map_coverage() -> None:
 class _TestFallbackAndEdgeBranchesState(typing.TypedDict, total=False):
     """Typed shared state for `_test_fallback_and_edge_branches` split helpers."""
 
-    mock_buf2: EagerTensorProtocol
-    mock_col: EagerTensorProtocol
-    mock_pa_no_rb: EagerTensorProtocol
-    mock_pa_t_fail: EagerTensorProtocol
-    obj_with_buf1: EagerTensorProtocol
-    obj_with_buf2: EagerTensorProtocol
+    mock_buf2: mock.MagicMock
+    mock_col: mock.MagicMock
+    mock_pa_no_rb: mock.MagicMock
+    mock_pa_t_fail: mock.MagicMock
+    obj_with_buf1: mock.MagicMock
+    obj_with_buf2: mock.MagicMock
 
 
 def _test_fallback_and_edge_branches_part_1(_state: _TestFallbackAndEdgeBranchesState) -> None:
@@ -572,8 +575,26 @@ def _test_fallback_and_edge_branches_part_4(_state: _TestFallbackAndEdgeBranches
     assert extract_test_shape(extract_test_data(raw_t)) == (2,)
 
     # record_batch_to_tensor when column lacks to_numpy
-    col_no_to_numpy = mock.MagicMock(spec=[])
-    col_no_to_numpy.__array__ = lambda: np.array([7.0, 8.0])
+    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+
+    class _ColArrayStub:
+        """Column stub exposing ``__array__`` without ``to_numpy``."""
+
+        def __array__(self, dtype: BackendArg = None) -> EagerTensorProtocol:
+            """Return 1-D numpy array.
+
+            Args:
+                dtype (BackendArg): Optional dtype.
+
+            Returns:
+                EagerTensorProtocol: Materialized array.
+            """
+            del dtype
+            from tests.testing_utils import adapt_backend_module
+
+            return adapt_backend_module(np).require_op("array")([7.0, 8.0])
+
+    col_no_to_numpy = _ColArrayStub()
     rb_col_no_to_numpy = mock.MagicMock()
     rb_col_no_to_numpy.num_columns = 1
     rb_col_no_to_numpy.schema.field.return_value.name = "col"

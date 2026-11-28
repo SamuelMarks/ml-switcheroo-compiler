@@ -295,7 +295,7 @@ class OneHot(OpDef):
         Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
         """
-        from ml_switcheroo_compiler.core.shape import broadcast_shapes  # noqa: F401
+        from ml_switcheroo_compiler.core.shape import broadcast_shapes as broadcast_shapes
 
         shapes = [extract_shape(a) for a in args if isinstance(a, ShapeProtocol)]
         indices_shape = shapes[0] if shapes else ()

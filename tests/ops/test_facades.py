@@ -7,7 +7,7 @@ import ml_switcheroo_compiler.interpreter as interpreter_pkg
 import ml_switcheroo_compiler.nn as nn_pkg
 import ml_switcheroo_compiler.transforms as transforms_pkg
 import ml_switcheroo_compiler.transforms.autodiff_rules as autodiff_rules_pkg
-from tests.testing_utils import adapt_backend_module
+from tests.testing_utils import adapt_backend_module, get_module_all
 
 
 class _DummyBadShape:
@@ -40,7 +40,7 @@ def test_package_facades_exhaustive() -> None:
     assert adapt_backend_module(interpreter_pkg).has_symbol("Environment")
     assert adapt_backend_module(interpreter_pkg).has_symbol("evaluate_graph")
 
-    assert "glorot_uniform" in nn_pkg.__all__
+    assert "glorot_uniform" in get_module_all(nn_pkg)
     assert adapt_backend_module(nn_pkg).has_symbol("glorot_uniform")
 
     assert adapt_backend_module(transforms_pkg).has_symbol("PassManager")

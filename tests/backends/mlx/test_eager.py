@@ -11,7 +11,7 @@ import pytest
 
 import ml_switcheroo_compiler.backends.mlx.eager as eager
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
-from tests.testing_utils import MockTestStub, adapt_backend_module
+from tests.testing_utils import MockTestStub, adapt_backend_module, make_package_stub
 
 real_mx: types.ModuleType | None = None
 try:
@@ -26,8 +26,52 @@ if typing.TYPE_CHECKING:
     from collections.abc import Iterator
 
 mock_mx = MagicMock()
-mock_pkg = MagicMock()
-mock_pkg.__spec__ = MagicMock()
+mock_pkg = make_package_stub("mlx", is_package=True)
+
+
+class _MutableArrayStub:
+    """Typed subscriptable array test double recording ``__getitem__`` and ``__setitem__`` calls."""
+
+    def __init__(
+        self,
+        shape: tuple[int, ...] = (2, 2),
+        ndim: int = 2,
+        getitem_value: BackendArg = 1,
+    ) -> None:
+        """Initialize stub array state.
+
+        Args:
+            shape (tuple[int, ...]): Array shape tuple.
+            ndim (int): Number of dimensions.
+            getitem_value (BackendArg): Value returned by ``__getitem__``.
+        """
+        self.shape = shape
+        self.ndim = ndim
+        self.dtype = "float32"
+        self.getitem_value = getitem_value
+        self.getitem_calls: list[BackendArg] = []
+        self.setitem_calls: list[tuple[BackendArg, BackendArg]] = []
+
+    def __getitem__(self, key: BackendArg) -> BackendArg:
+        """Record index lookup and return ``self.getitem_value``.
+
+        Args:
+            key (BackendArg): Subscript index key.
+
+        Returns:
+            BackendArg: Configured ``getitem_value``.
+        """
+        self.getitem_calls.append(key)
+        return self.getitem_value
+
+    def __setitem__(self, key: BackendArg, val: BackendArg) -> None:
+        """Record subscript assignment ``(key, val)``.
+
+        Args:
+            key (BackendArg): Subscript index key.
+            val (BackendArg): Assigned value.
+        """
+        self.setitem_calls.append((key, val))
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -112,48 +156,47 @@ def test_take() -> None:
 
 def test_tensor_scatter_update() -> None:
     """Test function test_tensor_scatter_update."""
-    res = MagicMock()
+    res = _MutableArrayStub()
     mock_mx.array = MagicMock(return_value=res)
     indices = MagicMock()
     indices.shape = (2, 2, 2)
     updates = MagicMock()
     eager._mlx_tensor_scatter_update(mock_mx, "tensor", indices, updates)
-    res.__setitem__.assert_called()
+    assert len(res.setitem_calls) == 1
 
 
 def test_tensor_scatter_add() -> None:
     """Test function test_tensor_scatter_add."""
-    res = MagicMock()
-    res.__getitem__.return_value = 1
+    res = _MutableArrayStub(getitem_value=1)
     mock_mx.array = MagicMock(return_value=res)
     indices = MagicMock()
     indices.shape = (2, 2)
     eager._mlx_tensor_scatter_add(mock_mx, "tensor", indices, 2)
-    res.__setitem__.assert_called_with(tuple([indices[..., 0], indices[..., 1]]), 3)
+    assert res.setitem_calls == [(tuple([indices[..., 0], indices[..., 1]]), 3)]
 
 
 def test_tensor_scatter_max() -> None:
     """Test function test_tensor_scatter_max."""
-    res = MagicMock()
+    res = _MutableArrayStub()
     mock_mx.array.return_value = res
     mock_mx.maximum = MagicMock(return_value="max")
     indices = MagicMock()
     indices.shape = (1,)
     with patch("mlx.core.maximum", return_value="max"):
         eager._mlx_tensor_scatter_max(mock_mx, "tensor", indices, 5)
-    res.__setitem__.assert_called_with(tuple([indices[..., 0]]), mock_mx.maximum())
+    assert res.setitem_calls == [(tuple([indices[..., 0]]), mock_mx.maximum())]
 
 
 def test_tensor_scatter_min() -> None:
     """Test function test_tensor_scatter_min."""
-    res = MagicMock()
+    res = _MutableArrayStub()
     mock_mx.array.return_value = res
     mock_mx.minimum = MagicMock(return_value="min")
     indices = MagicMock()
     indices.shape = (1,)
     with patch("mlx.core.minimum", return_value="min"):
         eager._mlx_tensor_scatter_min(mock_mx, "tensor", indices, 5)
-    res.__setitem__.assert_called_with(tuple([indices[..., 0]]), mock_mx.minimum())
+    assert res.setitem_calls == [(tuple([indices[..., 0]]), mock_mx.minimum())]
 
 
 def test_scatter_nd() -> None:
@@ -328,10 +371,9 @@ def test_cum_ops() -> None:
 
 def test_slice() -> None:
     """Test function test_slice."""
-    a = MagicMock()
-    a.shape = (2, 2)
+    a = _MutableArrayStub(shape=(2, 2))
     eager._mlx_slice(mock_mx, a, dim=1, start=0, end=1)
-    a.__getitem__.assert_called()
+    assert len(a.getitem_calls) == 1
 
 
 def test_eye() -> None:
@@ -373,10 +415,7 @@ def test_distributed_ops() -> None:
     with patch("mlx.core.distributed.all_to_all", return_value="all_to_all", create=True):
         assert eager._mlx_all_to_all(mock_mx, "tensor") == "all_to_all"
 
-    mock_reduced = MagicMock()
-    mock_reduced.shape = (4, 4)
-    mock_reduced.ndim = 2
-    mock_reduced.__getitem__.return_value = "sliced_tensor"
+    mock_reduced = _MutableArrayStub(shape=(4, 4), ndim=2, getitem_value="sliced_tensor")
     mock_mx.distributed.all_sum.return_value = mock_reduced
     with patch("mlx.core.distributed.all_sum", return_value=mock_reduced, create=True):
         assert eager._mlx_reduce_scatter(mock_mx, "tensor") == "sliced_tensor"
@@ -500,10 +539,7 @@ def test_mlx_relu_and_zeros_and_reduce_scatter_coverage() -> None:
             """
             raise RuntimeError("rank error")
 
-    mock_tensor = MagicMock()
-    mock_tensor.ndim = 2
-    mock_tensor.shape = (4, 4)
-    mock_tensor.__getitem__.return_value = "sliced"
+    mock_tensor = _MutableArrayStub(shape=(4, 4), ndim=2, getitem_value="sliced")
     mock_dist = MagicMock()
     mock_dist.all_sum.return_value = mock_tensor
     mock_mx.distributed = mock_dist

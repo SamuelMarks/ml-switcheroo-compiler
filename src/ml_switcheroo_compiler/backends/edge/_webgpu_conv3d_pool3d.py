@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
 from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -35,7 +33,7 @@ class _WebGPUConv3DPool3D(_WebGPUMatMulPoolTelem):
             tuple[list[str], str, str, str]: Computed result.
         """
         shape = coerce_int_list(kwargs.get("shape", []))
-        nelem = int(coerce_int(kwargs.get("nelem", 1)))  # noqa: F841
+        _ = int(coerce_int(kwargs.get("nelem", 1)))
         clean_id = str(kwargs.get("clean_id", ""))
 
         from ml_switcheroo_compiler.backends.edge.wgsl.wgsl_provider import get_wgsl_template

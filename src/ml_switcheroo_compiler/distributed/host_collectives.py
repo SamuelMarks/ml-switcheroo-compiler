@@ -180,9 +180,11 @@ def pmean(
             div_arr,
             TensorConfig(shape=extract_int_shape(div_arr), dtype=_hc_opt_str(summed.dtype), device=summed.device),
         )
-    assert isinstance(tensor, Tensor)
+    from ml_switcheroo_compiler.core.errors import require_instance
+
+    t_tensor = require_instance(tensor, Tensor, "distributed.host_collectives", "pmean")
     return _emit_shape_node(
-        "PMean", [tensor], {"mesh_axis": mesh_axis, **kwargs}, tensor.shape, _hc_opt_str(tensor.dtype)
+        "PMean", [t_tensor], {"mesh_axis": mesh_axis, **kwargs}, t_tensor.shape, _hc_opt_str(t_tensor.dtype)
     )
 
 

@@ -11,13 +11,14 @@ import uuid
 
 import yaml
 from ml_switcheroo_ir import AttributeValue as IRAttributeValue
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import LogicalGraph, LogicalNode, Result
 from pydantic import BaseModel, ConfigDict, Field
 
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, VariadicCallableProtocol, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
+from ml_switcheroo_compiler.core.shape import OpValue, VariadicCallableProtocol
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.core.tensor_mixins import TracedDataProtocol
 from ml_switcheroo_compiler.grad.utils import DifferentiableFn, PrimalTree, as_primal_tree
@@ -119,38 +120,33 @@ def get_rematerialization_policy(
     raise ValueError(f"Rematerialization policy '{policy_name}' not found in configuration.")
 
 
-def checkpoint(
+def checkpoint_call_result(
     fun: DifferentiableFn,
-    policy: str | RematerializationPolicyModel | None = None,
-) -> VariadicCallableProtocol:
-    """Apply gradient checkpointing / rematerialization to a function.
+    active_policy: RematerializationPolicyModel,
+    args: tuple[OpValue, ...],
+    kwargs: dict[str, OpValue],
+) -> Result[CompilerDomainError, PrimalTree]:
+    """Evaluate a checkpointed function returning ``Result[CompilerDomainError, PrimalTree]``.
 
     Args:
-        fun (DifferentiableFn): The function to checkpoint.
-        policy (str | RematerializationPolicyModel | None): Checkpointing policy.
+        fun (DifferentiableFn): Function to checkpoint.
+        active_policy (RematerializationPolicyModel): Resolved rematerialization policy.
+        args (tuple[OpValue, ...]): Positional call arguments.
+        kwargs (dict[str, OpValue]): Keyword call arguments.
 
     Returns:
-        VariadicCallableProtocol: The checkpointed function.
+        Result[CompilerDomainError, PrimalTree]: ``Ok(result)`` or ``Err(CompilerDomainError)``.
     """
-    active_policy = get_rematerialization_policy(policy)
+    from ml_switcheroo_ir import Err, Ok
 
-    def wrapper(
-        *args: OpValue,
-        **kwargs: OpValue,
-    ) -> PrimalTree:
-        """Execute checkpointed function wrapper.
+    from ml_switcheroo_compiler.core.errors import CompilerError
 
-        Args:
-            *args (OpValue): Positional arguments.
-            **kwargs (OpValue): Keyword arguments.
+    from .utils import require_variadic_callable
 
-        Returns:
-            PrimalTree: Computed result or proxy tensor.
-        """
+    try:
         if config.eager_mode or not global_tracing_state.is_tracing:
-            _callable_fn_1: OpValue = fun
-            assert is_variadic_callable(_callable_fn_1)
-            return as_primal_tree(_callable_fn_1(*args, **kwargs))
+            callable_fn = require_variadic_callable(fun, "grad.checkpoint", "checkpoint[eager]")
+            return Ok(as_primal_tree(callable_fn(*args, **kwargs)))
 
         tensor_args = [a for a in args if isinstance(a, Tensor)]
         fwd_block = control_flow_utils._trace_function(fun, tuple(tensor_args), f"checkpoint_{uuid.uuid4().hex[:6]}")
@@ -189,7 +185,45 @@ def checkpoint(
         global_tracing_state.add_node(node)
 
         proxy = ProxyTensor(id=out_id, shape=shape, dtype=dtype)
-        return Tensor(proxy, TensorConfig(shape, DType(dtype), device))
+        return Ok(Tensor(proxy, TensorConfig(shape, DType(dtype), device)))
+    except CompilerError as exc:
+        return Err(exc.domain_error)
+
+
+def checkpoint(
+    fun: DifferentiableFn,
+    policy: str | RematerializationPolicyModel | None = None,
+) -> VariadicCallableProtocol:
+    """Apply gradient checkpointing / rematerialization to a function.
+
+    Args:
+        fun (DifferentiableFn): The function to checkpoint.
+        policy (str | RematerializationPolicyModel | None): Checkpointing policy.
+
+    Returns:
+        VariadicCallableProtocol: The checkpointed function.
+    """
+    active_policy = get_rematerialization_policy(policy)
+
+    def wrapper(
+        *args: OpValue,
+        **kwargs: OpValue,
+    ) -> PrimalTree:
+        """Execute checkpointed function wrapper.
+
+        Args:
+            *args (OpValue): Positional arguments.
+            **kwargs (OpValue): Keyword arguments.
+
+        Returns:
+            PrimalTree: Computed result or proxy tensor.
+
+        Raises:
+            CompilerError: If checkpoint evaluation or tracing fails.
+        """
+        from ml_switcheroo_compiler.core.errors import raise_compiler_boundary
+
+        return raise_compiler_boundary(checkpoint_call_result(fun, active_policy, args, kwargs))
 
     return wrapper
 

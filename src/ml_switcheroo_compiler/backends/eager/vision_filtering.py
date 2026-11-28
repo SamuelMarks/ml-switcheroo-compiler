@@ -438,7 +438,7 @@ def _sort_boxes_by_score(
     filtered_scores = scores_arr[mask]
     indices = adapt_backend_module(np_mod).require_symbol("where")(mask)[0]
 
-    order = filtered_scores.argsort()[::-1]
+    order = adapt_backend_module(filtered_scores).require_op("argsort")()[::-1]
     return filtered_boxes, filtered_scores, indices, order
 
 

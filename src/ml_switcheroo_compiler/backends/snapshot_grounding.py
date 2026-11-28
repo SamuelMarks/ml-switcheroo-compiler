@@ -16,25 +16,37 @@ from collections.abc import Sequence
 
 import yaml
 from ml_switcheroo_ir import (
+    AcyclicSchemaShardingPhase,
     Err,
+    FullyVerifiedPhase,
     GroundedPhase,
+    GroundingAuditBatchError,
     GroundingDiagnostic,
     Invalid,
     LogicalGraph,
+    NonEmpty,
     Ok,
     ProvenGraph,
     Result,
     Valid,
     Validation,
     prove_grounded,
+    upgrade_to_fully_verified,
 )
 from ml_switcheroo_ir.schema.ghost import ExtendedGhostRef
-from ml_switcheroo_ir.typeclasses import Semigroup, traverse_validation
+from ml_switcheroo_ir.typeclasses import invalid_one, traverse_validation_ne
 from ml_switcheroo_ir.validation import ValidationError
 from ml_switcheroo_ir.validation import compute_levenshtein as _ir_compute_levenshtein
 from pydantic import BaseModel, Field
 
-from ml_switcheroo_compiler.core.errors import SnapshotGroundingError
+from ml_switcheroo_compiler.core.errors import (
+    BackendCapabilityFault,
+    CapabilityKind,
+    CompilerDomainError,
+    IrUpstreamFault,
+    SnapshotGroundingError,
+    _opt_op_name,
+)
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.shape import OpValue as AttributeValue
 
@@ -677,8 +689,11 @@ def _extract_ast_canonical_ops(py_path: str) -> list[AttributeValue]:
         list_node = val_node.args[0] if isinstance(val_node, ast.Call) and val_node.args else val_node
         unparsed = ast.unparse(node) if isinstance(list_node, ast.List) else ""
         if isinstance(list_node, ast.List) and ("CANONICAL_" in unparsed or "_DEFS" in unparsed):
-            raw_ops = ast.literal_eval(list_node)
-            assert isinstance(raw_ops, list)
+            from ml_switcheroo_compiler.core.errors import require_instance
+
+            raw_ops = require_instance(
+                ast.literal_eval(list_node), list, "backends.snapshot_grounding", "canonical_defs_list"
+            )
             collected.extend(
                 {
                     "name": it[0],
@@ -1397,8 +1412,8 @@ class SnapshotGroundingEngine:
         endpoint: str,
         positional_args_count: int,
         keyword_arg_names: Sequence[str],
-    ) -> Validation[tuple[str, ...], None]:
-        """Validate parameter contracts as an applicative ``Validation[tuple[str, ...], None]``.
+    ) -> Validation[NonEmpty[str], None]:
+        """Validate parameter contracts as an applicative ``Validation[NonEmpty[str], None]``.
 
         Args:
             backend_name (str): Target backend framework identifier.
@@ -1407,7 +1422,7 @@ class SnapshotGroundingEngine:
             keyword_arg_names (Sequence[str]): Keyword argument names supplied.
 
         Returns:
-            Validation[tuple[str, ...], None]: ``Valid(None)`` when valid, else ``Invalid`` error tuple.
+            Validation[NonEmpty[str], None]: ``Valid(None)`` when valid, else ``Invalid`` non-empty error batch.
         """
         errs = self.validate_parameter_contract(
             backend_name,
@@ -1417,21 +1432,21 @@ class SnapshotGroundingEngine:
             raise_on_error=False,
         )
         if errs:
-            return Invalid(tuple(errs))
+            return Invalid(NonEmpty(head=errs[0], tail=tuple(errs[1:])))
         return Valid(None)
 
     def prove_graph_grounded(
         self,
         graph: LogicalGraph,
-    ) -> Validation[tuple[GroundingDiagnostic | ValidationError, ...], ProvenGraph[GroundedPhase]]:
+    ) -> Validation[NonEmpty[GroundingDiagnostic | ValidationError], ProvenGraph[GroundedPhase]]:
         """Audit ``graph`` against ``self.snapshot_dir`` and mint ``ProvenGraph[GroundedPhase]``.
 
         Args:
             graph (LogicalGraph): Candidate computation graph to ground.
 
         Returns:
-            Validation[tuple[GroundingDiagnostic | ValidationError, ...], ProvenGraph[GroundedPhase]]:
-                ``Valid`` proven grounded graph or ``Invalid`` tuple of grounding diagnostics.
+            Validation[NonEmpty[GroundingDiagnostic | ValidationError], ProvenGraph[GroundedPhase]]:
+                ``Valid`` proven grounded graph or ``Invalid`` non-empty grounding diagnostic batch.
         """
         snap_arg: str | None = self.snapshot_dir if os.path.isdir(self.snapshot_dir) else None
         return prove_grounded(graph, snapshots_path=snap_arg)
@@ -1440,7 +1455,7 @@ class SnapshotGroundingEngine:
         self,
         backend_name: str,
         endpoints: Sequence[str],
-    ) -> Validation[tuple[str, ...], tuple[str, ...]]:
+    ) -> Validation[NonEmpty[str], tuple[str, ...]]:
         """Applicatively validate a batch of API endpoints, accumulating all errors and Levenshtein hints.
 
         Args:
@@ -1448,27 +1463,85 @@ class SnapshotGroundingEngine:
             endpoints (Sequence[str]): Candidate API endpoint strings to verify against snapshots.
 
         Returns:
-            Validation[tuple[str, ...], tuple[str, ...]]: ``Valid(tuple(endpoints))`` or ``Invalid`` with all errors.
+            Validation[NonEmpty[str], tuple[str, ...]]: ``Valid(tuple(endpoints))`` or ``Invalid`` non-empty errors.
         """
-        err_sg: Semigroup[tuple[str, ...]] = Semigroup(combine=lambda a, b: a + b)
 
-        def _check_one(ep: str) -> Validation[tuple[str, ...], str]:
+        def _check_one(ep: str) -> Validation[NonEmpty[str], str]:
             """Validate a single endpoint ``ep`` and attach Levenshtein suggestion on failure.
 
             Args:
                 ep (str): Single endpoint path string.
 
             Returns:
-                Validation[tuple[str, ...], str]: ``Valid(ep)`` or ``Invalid`` diagnostic tuple.
+                Validation[NonEmpty[str], str]: ``Valid(ep)`` or ``Invalid(NonEmpty[str])`` diagnostic.
             """
             if self.is_endpoint_valid(backend_name, ep):
                 return Valid(ep)
             suggestion = self.suggest_closest_endpoint(backend_name, ep)
             if suggestion is not None:
-                return Invalid((f"{backend_name}: invalid endpoint {ep!r} (did you mean {suggestion!r}?)",))
-            return Invalid((f"{backend_name}: invalid endpoint {ep!r}",))
+                return invalid_one(f"{backend_name}: invalid endpoint {ep!r} (did you mean {suggestion!r}?)")
+            return invalid_one(f"{backend_name}: invalid endpoint {ep!r}")
 
-        return traverse_validation(err_sg, endpoints, _check_one)
+        return traverse_validation_ne(endpoints, _check_one)
+
+    def validate_endpoints_batch_domain(
+        self,
+        backend_name: str,
+        endpoints: Sequence[str],
+    ) -> Validation[NonEmpty[CompilerDomainError], tuple[str, ...]]:
+        """Applicatively validate endpoints into ``Validation[NonEmpty[CompilerDomainError], tuple[str, ...]]``.
+
+        Args:
+            backend_name (str): Target backend name.
+            endpoints (Sequence[str]): Candidate API endpoint strings to verify against snapshots.
+
+        Returns:
+            Validation[NonEmpty[CompilerDomainError], tuple[str, ...]]:
+                ``Valid(tuple(endpoints))`` or ``Invalid`` accumulating ``BackendCapabilityFault`` witnesses.
+        """
+
+        def _check_domain(ep: str) -> Validation[NonEmpty[CompilerDomainError], str]:
+            """Validate one endpoint ``ep`` into a ``CompilerDomainError`` witness.
+
+            Args:
+                ep (str): Candidate endpoint path.
+
+            Returns:
+                Validation[NonEmpty[CompilerDomainError], str]: ``Valid(ep)`` or ``Invalid`` fault.
+            """
+            if self.is_endpoint_valid(backend_name, ep):
+                return Valid(ep)
+            suggestion = self.suggest_closest_endpoint(backend_name, ep)
+            hint = f" (did you mean {suggestion!r}?)" if suggestion is not None else ""
+            fault: CompilerDomainError = BackendCapabilityFault(
+                backend=backend_name,
+                missing_capability=CapabilityKind.CORE_EAGER,
+                op_type=_opt_op_name(ep),
+                reason=f"{backend_name}: invalid snapshot endpoint {ep!r}{hint}",
+            )
+            return invalid_one(fault)
+
+        return traverse_validation_ne(endpoints, _check_domain)
+
+    def upgrade_to_fully_verified_grounded(
+        self,
+        proven: ProvenGraph[AcyclicSchemaShardingPhase],
+    ) -> Validation[NonEmpty[CompilerDomainError], ProvenGraph[FullyVerifiedPhase]]:
+        """Upgrade ``ProvenGraph[AcyclicSchemaShardingPhase]`` to ``ProvenGraph[FullyVerifiedPhase]``.
+
+        Args:
+            proven (ProvenGraph[AcyclicSchemaShardingPhase]): Graph already proven acyclic, schema-valid, and sharded.
+
+        Returns:
+            Validation[NonEmpty[CompilerDomainError], ProvenGraph[FullyVerifiedPhase]]:
+                ``Valid`` cumulative ``FullyVerifiedPhase`` witness or ``Invalid`` ``CompilerDomainError`` batch.
+        """
+        snap_arg: str | None = self.snapshot_dir if os.path.isdir(self.snapshot_dir) else None
+        upgraded = upgrade_to_fully_verified(proven, snapshots_path=snap_arg)
+        if isinstance(upgraded, Valid):
+            return upgraded
+        fault: CompilerDomainError = IrUpstreamFault(GroundingAuditBatchError(diagnostics=upgraded.errors))
+        return invalid_one(fault)
 
 
 def validate_endpoints_batch_checked(
@@ -1476,7 +1549,7 @@ def validate_endpoints_batch_checked(
     endpoints: Sequence[str],
     *,
     engine: SnapshotGroundingEngine | None = None,
-) -> Validation[tuple[str, ...], tuple[str, ...]]:
+) -> Validation[NonEmpty[str], tuple[str, ...]]:
     """Applicatively validate a batch of API endpoints using ``engine`` or a default ``SnapshotGroundingEngine``.
 
     Args:
@@ -1485,7 +1558,7 @@ def validate_endpoints_batch_checked(
         engine (SnapshotGroundingEngine | None): Optional pre-configured grounding engine instance.
 
     Returns:
-        Validation[tuple[str, ...], tuple[str, ...]]: ``Valid(tuple(endpoints))`` or ``Invalid`` with all errors.
+        Validation[NonEmpty[str], tuple[str, ...]]: ``Valid(tuple(endpoints))`` or ``Invalid`` non-empty errors.
     """
     active_engine = engine if engine is not None else SnapshotGroundingEngine()
     return active_engine.validate_endpoints_batch_checked(backend_name, endpoints)

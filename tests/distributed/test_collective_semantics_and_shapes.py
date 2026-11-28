@@ -9,6 +9,7 @@ import numpy as np
 from ml_switcheroo_compiler.backends.edge.config_models import WebrtcCollectivesConfig, load_webrtc_collectives
 from ml_switcheroo_compiler.backends.edge.webgpu_webrtc import emit_webrtc_init, emit_webrtc_op
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.distributed.collectives import dispatch_collective
 from ml_switcheroo_compiler.ops.distributed_ops import AllGather, AllReduce, AllToAll, Broadcast, ReduceScatter
@@ -83,35 +84,35 @@ def test_collective_gradient_propagation() -> None:
     """Test VJP and JVP rules for collective operations."""
     # VJP checks
     vjp_ar = get_vjp("AllReduce")
-    assert type(vjp_ar).__name__ == "function"
+    assert describe_type_name(vjp_ar) == "function"
 
     vjp_ag = get_vjp("AllGather")
-    assert type(vjp_ag).__name__ == "function"
+    assert describe_type_name(vjp_ag) == "function"
 
     vjp_rs = get_vjp("ReduceScatter")
-    assert type(vjp_rs).__name__ == "function"
+    assert describe_type_name(vjp_rs) == "function"
 
     vjp_bc = get_vjp("Broadcast")
-    assert type(vjp_bc).__name__ == "function"
+    assert describe_type_name(vjp_bc) == "function"
 
     vjp_a2a = get_vjp("AllToAll")
-    assert type(vjp_a2a).__name__ == "function"
+    assert describe_type_name(vjp_a2a) == "function"
 
     # JVP checks
     jvp_ar = get_jvp("AllReduce")
-    assert type(jvp_ar).__name__ == "function"
+    assert describe_type_name(jvp_ar) == "function"
 
     jvp_ag = get_jvp("AllGather")
-    assert type(jvp_ag).__name__ == "function"
+    assert describe_type_name(jvp_ag) == "function"
 
     jvp_rs = get_jvp("ReduceScatter")
-    assert type(jvp_rs).__name__ == "function"
+    assert describe_type_name(jvp_rs) == "function"
 
     jvp_bc = get_jvp("Broadcast")
-    assert type(jvp_bc).__name__ == "function"
+    assert describe_type_name(jvp_bc) == "function"
 
     jvp_a2a = get_jvp("AllToAll")
-    assert type(jvp_a2a).__name__ == "function"
+    assert describe_type_name(jvp_a2a) == "function"
 
 
 def test_collective_communication_semantics_eager() -> None:

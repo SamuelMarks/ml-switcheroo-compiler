@@ -254,9 +254,26 @@ class HardwareTemplatesConfig(BaseModel):
                 out[str(key)] = HardwareTemplateConfig.model_validate(val)
             elif isinstance(val, str):
                 out[str(key)] = HardwareTemplateConfig(body=val)
-            else:
-                assert _is_template_entry(val)
+            elif _is_template_entry(val):
                 out[str(key)] = val
+            else:
+                from ml_switcheroo_ir import Err
+
+                from ml_switcheroo_compiler.core.errors import (
+                    InvariantViolationFault,
+                    describe_type_name,
+                    raise_compiler_boundary,
+                )
+
+                raise_compiler_boundary(
+                    Err(
+                        InvariantViolationFault(
+                            subsystem="backends.hardware_config_models",
+                            invariant="valid_template_entry",
+                            context=describe_type_name(val),
+                        )
+                    )
+                )
         return out
 
     _validate_templates = _coerce_templates

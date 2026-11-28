@@ -14,6 +14,7 @@ from ml_switcheroo_ir import IRGraph, IRNode
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_float, coerce_int
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
 
 
@@ -115,11 +116,11 @@ def verify_stablehlo_mlir(mlir_text: str, mlir_opt_path: str | None = None) -> b
 class StableHLOCodeGenerator(BaseGenerator):
     """StableHLO Code Generator for emitting MLIR text format from IR Graph."""
 
-    def __init__(self, graph: IRGraph, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
+    def __init__(self, graph: GraphInputType, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
         """Initialize StableHLOCodeGenerator.
 
         Args:
-            graph (IRGraph): The IR graph to process.
+            graph (GraphInputType): The IR graph or ProvenGraph to process.
             delegates (list[CodeGeneratorVisitor] | None): Optional visitor delegates.
         """
         super().__init__(graph, delegates)

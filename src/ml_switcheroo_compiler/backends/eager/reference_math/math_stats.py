@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     global_eager_registry,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 @global_eager_registry.register("Average")
@@ -335,7 +336,7 @@ def _np_randompermutation(
     if adapt_backend_module(x).has_symbol("data"):
         x = adapt_backend_module(x).require_symbol("data")
 
-    if isinstance(x, int) or str(type(x).__name__).startswith(("int", "uint")):
+    if isinstance(x, int) or str(describe_type_name(x)).startswith(("int", "uint")):
         return adapt_backend_module(arr_mod.random).require_symbol("permutation")(x)
     return adapt_backend_module(arr_mod.random).require_symbol("permutation")(
         adapt_backend_module(arr_mod).require_symbol("copy")(x)
@@ -358,7 +359,7 @@ def _np_randomtruncatednormal(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     shape = kwargs.get("shape", args[0] if len(args) > 0 else None)
-    return adapt_backend_module(backend_module).require_symbol("random").standard_normal(size=shape)
+    return adapt_backend_module(backend_module).require_op("random.standard_normal")(size=shape)
 
 
 @global_eager_registry.register("RandomBernoulli")
@@ -378,7 +379,7 @@ def _np_randombernoulli(
     """
     shape = kwargs.get("shape", args[0] if len(args) > 0 else None)
     p = kwargs.get("p", args[1] if len(args) > 1 else 0.5)
-    return adapt_backend_module(backend_module).require_symbol("random").binomial(1, p, size=shape)
+    return adapt_backend_module(backend_module).require_op("random.binomial")(1, p, size=shape)
 
 
 @global_eager_registry.register("RandomUniform")
@@ -399,7 +400,7 @@ def _np_randomuniform(
     shape = kwargs.get("shape", args[0] if len(args) > 0 else None)
     low = kwargs.get("minval", args[1] if len(args) > 1 else 0.0)
     high = kwargs.get("maxval", args[2] if len(args) > 2 else 1.0)
-    return adapt_backend_module(backend_module).require_symbol("random").uniform(low=low, high=high, size=shape)
+    return adapt_backend_module(backend_module).require_op("random.uniform")(low=low, high=high, size=shape)
 
 
 @global_eager_registry.register("RandomChoice")

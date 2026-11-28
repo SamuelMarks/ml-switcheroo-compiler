@@ -1,12 +1,20 @@
-"""Unit tests for `scripts/verify_typeclasses.py` CLI."""
+"""Unit tests for `scripts/verify_typeclasses.py` CLI and algebraic law failure paths."""
 
 from __future__ import annotations
 
 import pathlib
 
 import pytest
+from ml_switcheroo_ir import Invalid, NonEmpty
 
-from scripts.verify_typeclasses import main
+import scripts.verify_typeclasses as vt_mod
+from ml_switcheroo_compiler.core.errors import InvariantViolationFault
+from scripts.verify_typeclasses import (
+    _ref_array,
+    _verify_reference_core_eager_laws,
+    main,
+    verify_compiler_algebraic_laws,
+)
 
 
 def test_verify_typeclasses_cli_pass_and_fail(
@@ -28,3 +36,49 @@ def test_verify_typeclasses_cli_pass_and_fail(
     captured_fail = capsys.readouterr()
     assert rc_fail == 1
     assert "backends directory does not exist" in captured_fail.err
+
+
+def test_verify_typeclasses_reference_laws_error_branches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover Invalid propagation branches in `_verify_reference_core_eager_laws` and `verify_compiler_algebraic_laws`.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    assert _ref_array(3.5, None) == ((1,), (3.5,))
+    assert _ref_array([1, 2], "float32") == ((2,), (1.0, 2.0))
+
+    fault = InvariantViolationFault(subsystem="test", invariant="law", context="forced")
+
+    monkeypatch.setattr(
+        vt_mod,
+        "verify_core_eager_algebraic_laws",
+        lambda *_a, **_kw: Invalid(NonEmpty(head=fault, tail=())),
+    )
+    res_core = _verify_reference_core_eager_laws()
+    assert isinstance(res_core, Invalid)
+    assert len(res_core.errors) == 1
+    monkeypatch.undo()
+
+    with monkeypatch.context() as mp_bundle:
+        mp_bundle.setattr(
+            vt_mod,
+            "verify_backend_algebra_bundle",
+            lambda *_a, **_kw: Invalid(NonEmpty(head=fault, tail=())),
+        )
+        res_bundle = _verify_reference_core_eager_laws()
+        assert isinstance(res_bundle, Invalid)
+        assert len(res_bundle.errors) == 1
+
+    with monkeypatch.context() as mp_iso:
+        mp_iso.setattr(
+            vt_mod,
+            "verify_checked_iso_laws",
+            lambda *_a, **_kw: Invalid(NonEmpty(head=fault, tail=())),
+        )
+        res_iso = _verify_reference_core_eager_laws()
+        assert isinstance(res_iso, Invalid)
+        assert len(res_iso.errors) == 1
+        errs = verify_compiler_algebraic_laws()
+        assert len(errs) >= 1

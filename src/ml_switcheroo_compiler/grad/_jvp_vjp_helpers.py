@@ -171,8 +171,18 @@ def _unpack_pair(val: OpValue | PrimalTree) -> tuple[OpValue, OpValue]:
 
     Returns:
         tuple[OpValue, OpValue]: Unpacked pair of elements.
+
+    Raises:
+        CompilerError: If ``val`` is not an iterable of at least 2 elements.
     """
-    assert isinstance(val, Iterable)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    if not isinstance(val, Iterable):
+        raise_compiler_boundary(
+            Err(InvariantViolationFault(subsystem="grad", invariant="iterable_pair", context=repr(type(val))))
+        )
     seq = list(val)
     return seq[0], seq[1]
 

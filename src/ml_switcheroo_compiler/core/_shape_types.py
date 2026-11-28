@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
@@ -57,19 +56,27 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.ir.shape_system import SymInt, SymNode, SymVar
 
 if typing.TYPE_CHECKING:
+    from typing import TypeAlias
+
     from ml_switcheroo_compiler.core.tensor import Tensor
 
-if sys.version_info >= (3, 10):  # noqa: UP036
-    from types import EllipsisType as _EllipsisType
-
-    _OpValueSelf: typing.TypeAlias = "OpValue"
-    _IRAttrSelf: typing.TypeAlias = "IRAttrValue"
-else:
-    _EllipsisType = type(Ellipsis)
-    _OpValueSelf = DType
-    _IRAttrSelf = DType
+_OpValueSelf: TypeAlias = "OpValue"
+_IRAttrSelf: TypeAlias = "IRAttrValue"
 
 _PassValT = typing.TypeVar("_PassValT")
+
+
+@typing.runtime_checkable
+class EllipsisProtocol(typing.Protocol):
+    """Structural protocol matching Python's ``Ellipsis`` singleton across Python versions."""
+
+    def __reduce__(self) -> str | tuple[str, ...]:
+        """Return pickle reduction identifier for ``Ellipsis``.
+
+        Returns:
+            str | tuple[str, ...]: Pickle reduction representation.
+        """
+        ...
 
 
 def _passthrough_identity(val: _PassValT) -> _PassValT:
@@ -107,8 +114,8 @@ class _PassthroughPydanticAnnotation:
 _AttributeValuePydanticAnnotation = _PassthroughPydanticAnnotation()
 
 SliceType = SliceProtocol
-CallableLike = typing.Union[  # noqa: UP007
-    Callable[[], _R_co],
+CallableLike = typing.Union[
+    "Callable[[], _R_co]",
     Callable[[typing.NoReturn], _R_co],
     Callable[[typing.NoReturn, typing.NoReturn], _R_co],
     Callable[[typing.NoReturn, typing.NoReturn, typing.NoReturn], _R_co],
@@ -116,18 +123,22 @@ CallableLike = typing.Union[  # noqa: UP007
     Callable[[typing.NoReturn, typing.NoReturn, typing.NoReturn, typing.NoReturn, typing.NoReturn], _R_co],
     TypedVariadicCallable[_R_co],
 ]
-IRSymbolicLeaf = typing.Union[  # noqa: UP007
+SymbolicDim = typing.Union[
+    "str",
+    SymNode,
+    SymInt,
+    SymVar,
     IRSymNode,
     IRSymInt,
     SymbolicNodeProtocol,
     SymbolicIntWrapperProtocol,
 ]
-SymbolicDim = typing.Union[str, SymNode, SymInt, SymVar, IRSymbolicLeaf]  # noqa: UP007
+_OptSymbolicElem = typing.Union["int", SymbolicDim, None]
 ShapeLike = typing.Annotated[
-    typing.Union[  # noqa: UP007
-        tuple[typing.Union[int, SymbolicDim, None], ...],  # noqa: UP007
-        Sequence[typing.Union[int, SymbolicDim, None]],  # noqa: UP007
-        int,
+    typing.Union[
+        "int",
+        tuple[_OptSymbolicElem, ...],
+        Sequence[_OptSymbolicElem],
         SymbolicDim,
         TensorShape,
         ShapeProtocol,
@@ -136,12 +147,12 @@ ShapeLike = typing.Annotated[
     _AttributeValuePydanticAnnotation,
 ]
 AxesLike = typing.Annotated[
-    typing.Union[int, Sequence[int], ShapeProtocol, None],  # noqa: UP007
+    typing.Union["int", Sequence[int], ShapeProtocol, None],
     _AttributeValuePydanticAnnotation,
 ]
-Scalar = typing.Union[int, float, bool, complex]  # noqa: UP007
+Scalar = typing.Union["int", float, bool, complex]
 ScalarLike = Scalar
-TensorOperand = typing.Union["Tensor", Scalar]  # noqa: UP007
+TensorOperand = typing.Union["Tensor", Scalar]
 T_Tensor = typing.TypeVar("T_Tensor", bound=ShapeProtocol)
 
 
@@ -159,7 +170,8 @@ class CustomRuleHandleProtocol(typing.Protocol):
         ...
 
 
-IRProtocolLeaf = typing.Union[  # noqa: UP007
+IRProtocolLeaf = typing.Union[
+    "None",
     IRDType,
     DTypeLikeProtocol,
     DeviceLikeProtocol,
@@ -167,16 +179,17 @@ IRProtocolLeaf = typing.Union[  # noqa: UP007
     IRArrayBufferProtocol,
     pydantic.BaseModel,
 ]
-IRTypeMeta = typing.Union[  # noqa: UP007
+IRTypeMeta = typing.Union[
+    "None",
     DType,
     Device,
     TensorShape,
     TensorSpec,
     PartitionSpec,
-    IRSymbolicLeaf,
     IRProtocolLeaf,
 ]
-IRGraphOrHook = typing.Union[  # noqa: UP007
+IRGraphOrHook = typing.Union[
+    "None",
     LogicalNode,
     LogicalGraph,
     IRGraph,
@@ -184,10 +197,11 @@ IRGraphOrHook = typing.Union[  # noqa: UP007
     LoopOptionsProtocol,
     CustomRuleHandleProtocol,
 ]
-IRDescriptor = typing.Union[IRTypeMeta, IRGraphOrHook]  # noqa: UP007
-IRLeafOrDescriptor = typing.Union[Scalar, SymbolicDim, bytes, None, IRDescriptor, ShapeProtocol]  # noqa: UP007
+IRDescriptor = typing.Union["None", IRTypeMeta, IRGraphOrHook]
+IRLeafOrDescriptor = typing.Union["bytes", Scalar, SymbolicDim, None, IRDescriptor, ShapeProtocol]
 IRAttrValue = typing.Annotated[
-    typing.Union[  # noqa: UP007
+    typing.Union[
+        "None",
         IRLeafOrDescriptor,
         Sequence[_IRAttrSelf],
         Mapping[str, _IRAttrSelf],
@@ -198,7 +212,7 @@ IRAttrValue = typing.Annotated[
 
 @typing.runtime_checkable
 class CompilerConfigProtocol(typing.Protocol):
-    """Protocol for structured operator/compiler configuration models exposing `model_dump`."""
+    """Protocol for structured operator/compiler configuration models exposing ``model_dump``."""
 
     def model_dump(self) -> dict[str, IRAttrValue]:
         """Serialize configuration fields into a dictionary.
@@ -211,7 +225,7 @@ class CompilerConfigProtocol(typing.Protocol):
 
 @typing.runtime_checkable
 class NdimHolderProtocol(typing.Protocol):
-    """Protocol for multidimensional array buffers exposing `.ndim`."""
+    """Protocol for multidimensional array buffers exposing ``.ndim``."""
 
     @property
     def ndim(self) -> int:
@@ -223,34 +237,41 @@ class NdimHolderProtocol(typing.Protocol):
         ...
 
 
-ArrayBufferProtocol = typing.Union[  # noqa: UP007
-    ShapeProtocol,
-    NdimHolderProtocol,
-    ShapeMetadataProtocol,
+_BufferMetaProtocol = typing.Union[
+    "memoryview",
     DTypeHolderProtocol,
     DeviceHolderProtocol,
     DataHolderProtocol,
     CtypesArrayProtocol,
     _ItemMemberProtocol,
 ]
-IndexSpec = typing.Union[SliceType, _EllipsisType]  # noqa: UP007
-OpCallableOrConfig = typing.Union[  # noqa: UP007
+ArrayBufferProtocol = typing.Union[
+    "memoryview",
+    ShapeProtocol,
+    NdimHolderProtocol,
+    ShapeMetadataProtocol,
+    _BufferMetaProtocol,
+]
+IndexSpec = typing.Union["None", SliceType, EllipsisProtocol]
+OpCallableOrConfig = typing.Union[
+    "type",
     CallableObjectProtocol,
     UfuncProtocol,
     VariadicCallableProtocol,
     CompilerConfigProtocol,
-    type,
 ]
+_OpNonBufferLeaf = typing.Union["type", IndexSpec, OpCallableOrConfig]
+_StrOrIntKey = typing.Union["str", int]
 OpValue = typing.Annotated[
-    typing.Union[  # noqa: UP007
+    typing.Union[
+        "None",
         IRLeafOrDescriptor,
         ArrayBufferProtocol,
-        IndexSpec,
-        OpCallableOrConfig,
+        _OpNonBufferLeaf,
         TypedVariadicCallable[_OpValueSelf],
         Sequence[_OpValueSelf],
         Mapping[str, _OpValueSelf],
-        Mapping[typing.Union[str, int], _OpValueSelf],  # noqa: UP007
+        Mapping[_StrOrIntKey, _OpValueSelf],
     ],
     _AttributeValuePydanticAnnotation,
 ]

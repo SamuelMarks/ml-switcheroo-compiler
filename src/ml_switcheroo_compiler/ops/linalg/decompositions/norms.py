@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.backends.registry import (
     unpack_triple,
 )
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, broadcast_shapes, extract_device, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
@@ -33,7 +34,7 @@ def matrix_power(input: Tensor, n: int) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("MatrixPower", (input.data if type(input).__name__ == "Tensor" else input), n)
+        data = backend.execute_op("MatrixPower", (input.data if describe_type_name(input) == "Tensor" else input), n)
         return Tensor(
             data, TensorConfig(extract_shape(data), _extract_linalg_dtype(input, None), extract_device(input, None))
         )
@@ -81,7 +82,7 @@ def norm(
 
         backend = get_active_backend()
         data = backend.execute_op(
-            "Norm", (x.data if type(x).__name__ == "Tensor" else x), ord=ord, axis=axis, keepdims=keepdims
+            "Norm", (x.data if describe_type_name(x) == "Tensor" else x), ord=ord, axis=axis, keepdims=keepdims
         )
 
         return Tensor(data, TensorConfig(out_shape, _extract_linalg_dtype(x, None), extract_device(x, None)))
@@ -104,7 +105,7 @@ def matrix_exponential(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("MatrixExponential", (a.data if type(a).__name__ == "Tensor" else a))
+        data = backend.execute_op("MatrixExponential", (a.data if describe_type_name(a) == "Tensor" else a))
         return Tensor(data, TensorConfig(extract_shape(data), _extract_linalg_dtype(a, None), extract_device(a, None)))
     return _emit_linalg_node("MatrixExponential", [a], {}, [a.shape], [_extract_linalg_dtype(a, None)])
 
@@ -143,9 +144,9 @@ def _power_iteration_eager(
     v_data, u_data, sigma_data = unpack_triple(
         backend.execute_op(
             "PowerIteration",
-            (input.data if type(input).__name__ == "Tensor" else input),
+            (input.data if describe_type_name(input) == "Tensor" else input),
             num_iters=num_iters,
-            u=(u.data if type(u).__name__ == "Tensor" else u) if u is not None else None,
+            u=(u.data if describe_type_name(u) == "Tensor" else u) if u is not None else None,
         )
     )
 

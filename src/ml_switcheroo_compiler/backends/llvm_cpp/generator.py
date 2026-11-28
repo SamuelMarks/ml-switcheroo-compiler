@@ -11,7 +11,7 @@ import ctypes as ctypes
 import os as os
 import subprocess as subprocess
 import tempfile as tempfile
-from collections.abc import Callable, Sequence  # noqa: F401
+from collections.abc import Callable
 
 import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
@@ -139,8 +139,9 @@ class CppGenerator(_CppGenDispatch):
             graph_to_use (IRGraph | None): Input `graph_to_use` argument (graph to use).
         """
         from ml_switcheroo_compiler.backends.llvm_cpp.cpp_provider import get_cpp_template
+        from ml_switcheroo_compiler.core.errors import require_invariant
 
-        assert len(node.inputs) >= 1
+        require_invariant(len(node.inputs) >= 1, "backends.llvm_cpp", "if_op_has_cond_input", node.id)
         cond_var: str = node.inputs[0]
 
         then_lines: list[str] = []

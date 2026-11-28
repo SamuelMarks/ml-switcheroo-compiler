@@ -1,29 +1,33 @@
 """Pass Manager Infrastructure for Middle-End Transformations.
 
-This module provides components for managing, validating, and executing optimization and
-transformation passes on Intermediate Representation (IR) graphs. It includes
-topological sorting, structural and shape validation, and a pass manager that can run
-passes sequentially or until fixpoint convergence with cyclic oscillation detection.
+Executes middle-end optimization and transformation passes as phase-indexed Kleisli
+``TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]`` and ``Endo[ProvenGraph[AcyclicSortedPhase]]``
+combinators over immutable ``ProvenGraph`` witnesses rather than mutating ``LogicalGraph.nodes`` in-place.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import typing
-from collections.abc import Callable, Iterable, Mapping, Sequence  # noqa: F401
+from collections.abc import Callable, Iterable
 
+import yaml
 from ml_switcheroo_ir import (
+    FROZEN_LOGICAL_GRAPH_EQ,
     AcyclicSortedPhase,
     AttributeValue,
     CyclicGraphError,
     Endo,
     Err,
-    GroundedPhase,
+    FullyVerifiedPhase,
+    GraphCycleDiagnosticError,
     IRGraph,
     IRNode,
     Monoid,
-    NodeDict,  # noqa: F401
+    NodeId,
+    NonEmpty,
     Ok,
     ProvenGraph,
     Result,
@@ -32,41 +36,52 @@ from ml_switcheroo_ir import (
     prove_acyclic_sorted,
     prove_schema_valid,
 )
+from ml_switcheroo_ir.transforms import AcyclicGraphPass
 from ml_switcheroo_ir.typeclasses import endo_monoid
 from ml_switcheroo_ir.validation import ValidationError
 
-from ml_switcheroo_compiler.core.errors import CompilationError
+from ml_switcheroo_compiler.core.errors import (
+    CompilationError,
+    CompilerDomainError,
+    CompilerError,
+    IrUpstreamFault,
+    PassExecutionFault,
+    raise_compiler_boundary,
+)
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
-from ml_switcheroo_compiler.ir.core import as_node_list, clone_logical_node
+from ml_switcheroo_compiler.ir.core import (
+    as_node_list,
+    clone_logical_node,
+    stash_attribute_subgraphs,
+    sync_logical_graph_inplace,
+    unstash_attribute_subgraphs,
+)
 from ml_switcheroo_compiler.transforms.typeclasses import (
     LOGICAL_GRAPH_EQ,
     GroundingManifestArg,
+    TypedCompilerPass,
+    compose_typed_passes,
     fixpoint_endo_pass,
+    lift_callable_to_typed_pass,
     prove_full_graph_pipeline,
+    typed_pass_to_proven_endo,
 )
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.transforms.passes.config_models import ConvergenceCriteria
 
-
-@typing.runtime_checkable
-class _NamedPassProtocol(typing.Protocol):
-    """Protocol for pass callables exposing a `__name__` attribute."""
-
-    @property
-    def __name__(self) -> str:
-        """Return pass function name.
-
-        Returns:
-            str: Pass name.
-        """
-        ...
+PassInputSpec = typing.Union[
+    "TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]",
+    "Endo[ProvenGraph[AcyclicSortedPhase]]",
+    "AcyclicGraphPass",
+    "Callable[[IRGraph], IRGraph | bool]",
+]
 
 
 @typing.runtime_checkable
 class _NodesMappingProtocol(typing.Protocol):
-    """Protocol for node containers supporting `.values()` and `.items()`."""
+    """Protocol for node containers supporting ``.values()`` and ``.items()``."""
 
     def values(self) -> Iterable[IRNode]:
         """Return node values.
@@ -87,7 +102,7 @@ class _NodesMappingProtocol(typing.Protocol):
 
 @typing.runtime_checkable
 class _MutableNodesMappingProtocol(typing.Protocol):
-    """Protocol for mutable node containers supporting `.clear()` and `.update()`."""
+    """Protocol for mutable node containers supporting ``.clear()`` and ``.update()``."""
 
     def clear(self) -> None:
         """Clear all nodes."""
@@ -100,14 +115,6 @@ class _MutableNodesMappingProtocol(typing.Protocol):
             other (dict[str, IRNode]): Nodes dictionary.
         """
         ...
-
-
-@typing.runtime_checkable
-class _GraphInputsAttrProtocol(typing.Protocol):
-    """Protocol for graphs exposing `inputs` and `outputs`."""
-
-    inputs: list[str]
-    outputs: list[str]
 
 
 class IRValidator:
@@ -124,13 +131,13 @@ class IRValidator:
 
     @staticmethod
     def check_shapes(graph: IRGraph) -> None:
-        """Validate shape consistency.
+        """Validate shape consistency across all nodes in ``graph``.
 
         Args:
             graph (IRGraph): The intermediate representation graph.
 
         Raises:
-            CompilationError: If a node is missing shape metadata.
+            CompilationError: If a node is missing ``shape_metadata``.
         """
         raw_nodes: OpValue | _NodesMappingProtocol = graph.nodes
         nodes_iterable: Iterable[IRNode] = (
@@ -138,8 +145,7 @@ class IRValidator:
         )
         for node in nodes_iterable:
             if node.shape_metadata is None:
-                msg = f"Node {node.id} is missing shape_metadata."
-                raise CompilationError(msg)
+                raise CompilationError(f"Node {node.id} is missing shape_metadata.")
 
     @staticmethod
     def prove_acyclic(graph: IRGraph) -> Result[CompilationError, ProvenGraph[AcyclicSortedPhase]]:
@@ -152,30 +158,31 @@ class IRValidator:
             Result[CompilationError, ProvenGraph[AcyclicSortedPhase]]:
                 ``Ok`` proven acyclic graph or ``Err(CompilationError)`` on cycle detection.
         """
-        outcome: Result[CyclicGraphError, ProvenGraph[AcyclicSortedPhase]] = prove_acyclic_sorted(graph)
+        stashed = stash_attribute_subgraphs(graph)
+        outcome: Result[CyclicGraphError, ProvenGraph[AcyclicSortedPhase]] = prove_acyclic_sorted(stashed)
         if isinstance(outcome, Ok):
             return outcome
         return Err(CompilationError(str(outcome.error)))
 
     @staticmethod
-    def prove_schema(graph: IRGraph) -> Validation[tuple[ValidationError, ...], ProvenGraph[SchemaValidPhase]]:
+    def prove_schema(graph: IRGraph) -> Validation[NonEmpty[ValidationError], ProvenGraph[SchemaValidPhase]]:
         """Validate Tier-1 IR schema rules and mint ``ProvenGraph[SchemaValidPhase]``.
 
         Args:
             graph (IRGraph): Candidate intermediate representation graph.
 
         Returns:
-            Validation[tuple[ValidationError, ...], ProvenGraph[SchemaValidPhase]]:
-                ``Valid`` proven schema-valid graph or ``Invalid`` tuple of fatal ``ValidationError`` items.
+            Validation[NonEmpty[ValidationError], ProvenGraph[SchemaValidPhase]]:
+                ``Valid`` proven schema-valid graph or ``Invalid`` non-empty ``ValidationError`` batch.
         """
-        return prove_schema_valid(graph)
+        return prove_schema_valid(stash_attribute_subgraphs(graph))
 
 
 def _graph_hash(graph: IRGraph) -> str:
     """Compute a deterministic hash representing graph nodes and edges.
 
     Args:
-        graph (IRGraph): Input `graph` argument (graph).
+        graph (IRGraph): Input ``graph`` argument.
 
     Returns:
         str: MD5 hash digest of the serialized graph structure.
@@ -229,28 +236,86 @@ def _restore_graph(graph: IRGraph, snapshot: dict[str, dict[str, IRNode] | list[
         if isinstance(raw_nodes, _MutableNodesMappingProtocol):
             raw_nodes.clear()
             raw_nodes.update(nodes_data)
-        else:
-            assert isinstance(raw_nodes, list)
+        elif isinstance(raw_nodes, list):
             raw_nodes.clear()
             raw_nodes.extend(nodes_data.values())
     in_snap = snapshot.get("inputs", [])
     out_snap = snapshot.get("outputs", [])
-    assert isinstance(in_snap, list)
-    assert isinstance(out_snap, list)
-    graph.inputs = list(in_snap)
-    graph.outputs = list(out_snap)
+    if isinstance(in_snap, list):
+        graph.inputs = [str(x) for x in in_snap]
+    if isinstance(out_snap, list):
+        graph.outputs = [str(x) for x in out_snap]
+
+
+def _coerce_to_typed_pass(
+    ir_pass: PassInputSpec,
+    resolved_name: str,
+) -> TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]:
+    """Normalize a ``PassInputSpec`` witness or callable into a ``TypedCompilerPass``.
+
+    Args:
+        ir_pass (PassInputSpec): Candidate pass object.
+        resolved_name (str): Canonical pass identifier.
+
+    Returns:
+        TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]: Pure Kleisli compiler pass.
+    """
+    if isinstance(ir_pass, TypedCompilerPass):
+        return ir_pass
+    if isinstance(ir_pass, Endo):
+        return TypedCompilerPass(name=resolved_name, run_pass=lambda proven: Ok(ir_pass.app(proven)))
+    if isinstance(ir_pass, AcyclicGraphPass):
+        return TypedCompilerPass(name=ir_pass.name, run_pass=lambda proven: Ok(ir_pass.apply_acyclic(proven)))
+    return lift_callable_to_typed_pass(resolved_name, ir_pass)
+
+
+def _typed_pass_to_graph_callable(
+    typed_pass: TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase],
+) -> Callable[[IRGraph], bool]:
+    """Wrap a ``TypedCompilerPass`` as an ``(IRGraph) -> bool`` function for legacy ``self.passes`` inspection.
+
+    Args:
+        typed_pass (TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]): Source Kleisli pass.
+
+    Returns:
+        Callable[[IRGraph], bool]: Callable executing ``typed_pass`` purely and syncing ``graph``.
+    """
+
+    def _invoke(graph: IRGraph) -> bool:
+        """Execute ``typed_pass`` over a fresh ``ProvenGraph`` and synchronize ``graph``.
+
+        Args:
+            graph (IRGraph): Input graph handle.
+
+        Returns:
+            bool: ``True`` if the graph changed structurally.
+        """
+        stashed = stash_attribute_subgraphs(graph)
+        acyc = prove_acyclic_sorted(stashed)
+        proven_in = raise_compiler_boundary(
+            Ok(acyc.value)
+            if isinstance(acyc, Ok)
+            else Err(
+                IrUpstreamFault(
+                    GraphCycleDiagnosticError(
+                        cycle_nodes=tuple(NodeId(nid) for nid in stashed.nodes),
+                        message=str(acyc.error),
+                    )
+                )
+            )
+        )
+        proven_out = raise_compiler_boundary(typed_pass.run_pass(proven_in))
+        return sync_logical_graph_inplace(graph, unstash_attribute_subgraphs(proven_out.thaw()))
+
+    return _invoke
 
 
 class PassManager:
-    """Manages and executes optimization and transformation passes on an IR graph.
-
-    The PassManager maintains a list of transformation passes and validation checks,
-    ensuring that the graph remains structurally valid before and after
-    transformations.
-    """
+    """Manages and executes ``TypedCompilerPass`` / ``Endo[ProvenGraph[AcyclicSortedPhase]]`` pipelines."""
 
     def __init__(self) -> None:
-        """Initialize the PassManager."""
+        """Initialize the ``PassManager`` with empty ``TypedCompilerPass`` pipeline and default validators."""
+        self.typed_passes: list[TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]] = []
         self.passes: list[Callable[[IRGraph], IRGraph | bool]] = []
         self.pass_names: list[str] = []
         self.convergence_criteria: ConvergenceCriteria | None = None
@@ -259,27 +324,29 @@ class PassManager:
             IRValidator.check_shapes,
         ]
 
-    def add_pass(self, ir_pass: Callable[[IRGraph], IRGraph | bool], name: str | None = None) -> None:
-        """Add a pass to the manager.
-
-        A pass should return True if it modified the graph.
+    def add_pass(
+        self,
+        ir_pass: PassInputSpec,
+        name: str | None = None,
+    ) -> None:
+        """Register a ``TypedCompilerPass``, ``Endo[ProvenGraph]``, ``AcyclicGraphPass``, or callable pass.
 
         Args:
-            ir_pass (Callable[[IRGraph], IRGraph | bool]): The transformation pass.
-            name (str | None): The name of the pass.
+            ir_pass (PassInputSpec): The transformation pass witness or callable.
+            name (str | None): Explicit pass name override.
         """
-        self.passes.append(ir_pass)
-
-        raw_pass: OpValue = ir_pass
-        pass_name = (
-            name
-            if name is not None
-            else (
-                str(raw_pass.__name__)
-                if isinstance(raw_pass, _NamedPassProtocol) and raw_pass.__name__
-                else "unknown_pass"
-            )
+        default_name = (
+            ir_pass.name
+            if isinstance(ir_pass, (TypedCompilerPass, AcyclicGraphPass))
+            else f"pass_{len(self.typed_passes)}"
         )
+        pass_name = name if name is not None else default_name
+        typed_p = _coerce_to_typed_pass(ir_pass, pass_name)
+        self.typed_passes.append(typed_p)
+        if callable(ir_pass) and not isinstance(ir_pass, (TypedCompilerPass, Endo, AcyclicGraphPass)):
+            self.passes.append(ir_pass)
+        else:
+            self.passes.append(_typed_pass_to_graph_callable(typed_p))
         self.pass_names.append(pass_name)
 
     @staticmethod
@@ -287,13 +354,11 @@ class PassManager:
         """Resolve the configuration YAML path for pass loading.
 
         Args:
-            config_path (str | None): Explicit configuration path or None for default lookup.
+            config_path (str | None): Explicit configuration path or ``None`` for default lookup.
 
         Returns:
             str: Resolved filesystem path to the YAML configuration file.
         """
-        import os
-
         if config_path is not None:
             return config_path
         default_pipeline = os.path.join(os.path.dirname(__file__), "passes", "pass_pipeline.yaml")
@@ -361,7 +426,7 @@ class PassManager:
         return []
 
     def load_from_config(self, config_path: str | None = None, opt_level: str | None = None) -> None:
-        """Load passes based on pass pipeline configuration or pass_config.yaml.
+        """Load ``TypedCompilerPass`` pipeline from ``pass_pipeline.yaml`` or ``pass_config.yaml``.
 
         Args:
             config_path (str | None): Path to YAML configuration file.
@@ -370,83 +435,28 @@ class PassManager:
         Raises:
             CompilationError: If prerequisite passes are missing.
         """
-        import os
-
-        import yaml
-
-        import ml_switcheroo_compiler.transforms.passes as passes_module
+        from ml_switcheroo_compiler.transforms.passes import REGISTERED_TYPED_PASSES
 
         yaml_path = self._resolve_config_path(config_path)
         if not os.path.exists(yaml_path):
             return
 
-        with open(yaml_path) as f:
-            res = yaml.safe_load(f)
+        with open(yaml_path, encoding="utf-8") as fh:
+            res = yaml.safe_load(fh)
 
+        self.typed_passes = []
         self.passes = []
         self.pass_names = []
+        self.convergence_criteria = None
+
         execution_order = self._extract_execution_order(res, opt_level)
-
-        pass_map: dict[str, Callable[[IRGraph], IRGraph | bool]] = {
-            "axis_translation": passes_module.axis_translation_pass,
-            "axis_translation_pass": passes_module.axis_translation_pass,
-            "batch_norm_folding": passes_module.batch_norm_folding_pass,
-            "batch_norm_folding_pass": passes_module.batch_norm_folding_pass,
-            "broadcast_explicitizer": passes_module.broadcast_explicitizer_pass,
-            "broadcast_explicitizer_pass": passes_module.broadcast_explicitizer_pass,
-            "buffer_allocation": passes_module.buffer_allocation_pass,
-            "buffer_allocation_pass": passes_module.buffer_allocation_pass,
-            "common_subexpression_elimination": passes_module.common_subexpression_elimination_pass,
-            "common_subexpression_elimination_pass": passes_module.common_subexpression_elimination_pass,
-            "constant_folding": passes_module.constant_folding_pass,
-            "constant_folding_pass": passes_module.constant_folding_pass,
-            "control_flow_optimization": passes_module.control_flow_optimization_pass,
-            "control_flow_optimization_pass": passes_module.control_flow_optimization_pass,
-            "dead_code_elimination": passes_module.dead_code_elimination_pass,
-            "dead_code_elimination_pass": passes_module.dead_code_elimination_pass,
-            "dtype_inference": passes_module.dtype_inference_pass,
-            "dtype_inference_pass": passes_module.dtype_inference_pass,
-            "graph_scheduling": passes_module.graph_scheduling_pass,
-            "graph_scheduling_pass": passes_module.graph_scheduling_pass,
-            "inject_spmd_communication": passes_module.inject_spmd_communication_pass,
-            "inject_spmd_communication_pass": passes_module.inject_spmd_communication_pass,
-            "lift_state": passes_module.lift_state_pass,
-            "lift_state_pass": passes_module.lift_state_pass,
-            "loop_tiling": passes_module.loop_tiling_pass,
-            "loop_tiling_pass": passes_module.loop_tiling_pass,
-            "loop_unrolling": passes_module.loop_unrolling_pass,
-            "loop_unrolling_pass": passes_module.loop_unrolling_pass,
-            "mixed_precision": passes_module.mixed_precision_pass,
-            "mixed_precision_pass": passes_module.mixed_precision_pass,
-            "operator_fusion": passes_module.operator_fusion_pass,
-            "operator_fusion_pass": passes_module.operator_fusion_pass,
-            "parallel_scan": passes_module.parallel_scan_pass,
-            "parallel_scan_pass": passes_module.parallel_scan_pass,
-            "polyfill_lowering": passes_module.polyfill_lowering_pass,
-            "polyfill_lowering_pass": passes_module.polyfill_lowering_pass,
-            "rematerialization": passes_module.rematerialization_pass,
-            "rematerialization_pass": passes_module.rematerialization_pass,
-            "shape_inference": passes_module.shape_inference_pass,
-            "shape_inference_pass": passes_module.shape_inference_pass,
-            "spmd_partitioning": passes_module.spmd_partitioning_pass,
-            "spmd_partitioning_pass": passes_module.spmd_partitioning_pass,
-            "state_lowering": passes_module.state_lowering_pass,
-            "state_lowering_pass": passes_module.state_lowering_pass,
-            "strip_offline_diagnostic_nodes": passes_module.strip_offline_diagnostic_nodes_pass,
-            "strip_offline_diagnostic_nodes_pass": passes_module.strip_offline_diagnostic_nodes_pass,
-            "type_promotion_explicitizer": passes_module.type_promotion_explicitizer_pass,
-            "type_promotion_explicitizer_pass": passes_module.type_promotion_explicitizer_pass,
-            "vectorization": passes_module.vectorization_pass,
-            "vectorization_pass": passes_module.vectorization_pass,
-        }
-
         for pass_name in execution_order:
-            pass_func = pass_map.get(pass_name)
-            if pass_func is not None:
-                self.add_pass(pass_func, name=pass_name)
+            typed_pass = REGISTERED_TYPED_PASSES.get(pass_name)
+            if typed_pass is not None:
+                self.add_pass(typed_pass, name=pass_name)
 
     def validate(self, graph: IRGraph) -> None:
-        """Run all validators on the graph.
+        """Run all registered validators on ``graph``.
 
         Args:
             graph (IRGraph): The intermediate representation graph.
@@ -454,8 +464,119 @@ class PassManager:
         for validator in self.validators:
             validator(graph)
 
+    def _validate_proven_step(
+        self,
+        proven: ProvenGraph[AcyclicSortedPhase],
+        step_name: str,
+    ) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+        """Run ``self.validators`` against a thawed copy of ``proven`` as a Kleisli ``Result``.
+
+        Args:
+            proven (ProvenGraph[AcyclicSortedPhase]): Proven acyclic graph candidate.
+            step_name (str): Pass step name for fault attribution.
+
+        Returns:
+            Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+                ``Ok(proven)`` when valid, else ``Err(CompilerDomainError)``.
+        """
+        thawed = unstash_attribute_subgraphs(proven.thaw())
+        try:
+            self.validate(thawed)
+        except CompilerError as exc:
+            return Err(exc.domain_error)
+        except (CyclicGraphError, ValueError, TypeError, RuntimeError) as exc:
+            return Err(PassExecutionFault(pass_name=step_name, node_id=None, op_type=None, reason=str(exc)))
+        return Ok(proven)
+
+    def _make_validation_typed_pass(
+        self,
+        step_name: str,
+    ) -> TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]:
+        """Build a named Kleisli validation step for ``step_name``.
+
+        Args:
+            step_name (str): Pass step identifier.
+
+        Returns:
+            TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]: Validation Kleisli pass.
+        """
+        return TypedCompilerPass(
+            name=f"validate[{step_name}]",
+            run_pass=lambda p: self._validate_proven_step(p, step_name),
+        )
+
+    def _make_validation_endo(self, step_name: str) -> Endo[ProvenGraph[AcyclicSortedPhase]]:
+        """Build a named ``Endo[ProvenGraph[AcyclicSortedPhase]]`` validation step.
+
+        Args:
+            step_name (str): Pass step identifier.
+
+        Returns:
+            Endo[ProvenGraph[AcyclicSortedPhase]]: Validation endomorphism.
+        """
+        return Endo(app=lambda p: raise_compiler_boundary(self._validate_proven_step(p, step_name)))
+
+    def to_typed_pass(self) -> TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]:
+        """Compose all registered passes and validators into a single Kleisli ``TypedCompilerPass``.
+
+        Returns:
+            TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]: Composed non-mutating Kleisli pass.
+        """
+        composed = self._make_validation_typed_pass("validate_entry")
+        for tp in self.typed_passes:
+            validated_step = compose_typed_passes(tp, self._make_validation_typed_pass(tp.name))
+            composed = compose_typed_passes(composed, validated_step)
+        return composed
+
+    def to_proven_endo(self) -> Endo[ProvenGraph[AcyclicSortedPhase]]:
+        """Compose all registered ``TypedCompilerPass`` stages into an ``Endo[ProvenGraph[AcyclicSortedPhase]]``.
+
+        Returns:
+            Endo[ProvenGraph[AcyclicSortedPhase]]: Monoidally composed endomorphism over ``ProvenGraph``.
+        """
+        monoid: Monoid[Endo[ProvenGraph[AcyclicSortedPhase]]] = endo_monoid()
+        acc: Endo[ProvenGraph[AcyclicSortedPhase]] = monoid.semigroup.combine(
+            monoid.empty(),
+            self._make_validation_endo("validate_entry"),
+        )
+        for tp in self.typed_passes:
+            step_endo = typed_pass_to_proven_endo(tp)
+            val_endo = self._make_validation_endo(tp.name)
+            acc = monoid.semigroup.combine(acc, monoid.semigroup.combine(step_endo, val_endo))
+        return acc
+
+    def run_proven(
+        self,
+        graph: IRGraph | ProvenGraph[AcyclicSortedPhase],
+    ) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+        """Execute the ``TypedCompilerPass`` pipeline purely without mutating ``graph`` in-place.
+
+        Args:
+            graph (IRGraph | ProvenGraph[AcyclicSortedPhase]): Raw ``IRGraph`` or proven acyclic graph.
+
+        Returns:
+            Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+                ``Ok`` proven acyclic transformed graph or ``Err(CompilerDomainError)``.
+        """
+        if isinstance(graph, ProvenGraph):
+            proven_in: ProvenGraph[AcyclicSortedPhase] = graph
+        else:
+            stashed = stash_attribute_subgraphs(graph)
+            acyc = prove_acyclic_sorted(stashed)
+            if isinstance(acyc, Err):
+                return Err(
+                    IrUpstreamFault(
+                        GraphCycleDiagnosticError(
+                            cycle_nodes=tuple(NodeId(nid) for nid in stashed.nodes),
+                            message=str(acyc.error),
+                        )
+                    )
+                )
+            proven_in = acyc.value
+        return self.to_typed_pass().run_pass(proven_in)
+
     def run(self, graph: IRGraph) -> IRGraph:
-        """Run all passes sequentially on the graph.
+        """Run all registered passes via the ``TypedCompilerPass`` spine and synchronize ``graph`` at boundary.
 
         Args:
             graph (IRGraph): The intermediate representation graph.
@@ -464,61 +585,18 @@ class PassManager:
             IRGraph: The transformed graph.
         """
         self.validate(graph)
-        for ir_pass in self.passes:
-            ir_pass(graph)
-            self.validate(graph)
+        proven_out = raise_compiler_boundary(self.run_proven(graph))
+        out_graph = unstash_attribute_subgraphs(proven_out.thaw())
+        sync_logical_graph_inplace(graph, out_graph)
         return graph
 
     def to_endo(self) -> Endo[IRGraph]:
-        """Compose registered passes into a single algebraic ``Endo[IRGraph]`` pipeline via ``endo_monoid``.
+        """Project ``self.to_typed_pass()`` into a pure non-mutating ``Endo[IRGraph]``.
 
         Returns:
-            Endo[IRGraph]: Monoidally composed endomorphism executing each pass and validation step.
+            Endo[IRGraph]: Pure endomorphism executing ``run_proven`` over fresh ``ProvenGraph`` witnesses.
         """
-        monoid: Monoid[Endo[IRGraph]] = endo_monoid()
-
-        def _validate_only(g: IRGraph) -> IRGraph:
-            """Validate ``g`` without mutating its structure.
-
-            Args:
-                g (IRGraph): Input IR graph.
-
-            Returns:
-                IRGraph: Validated IR graph.
-            """
-            self.validate(g)
-            return g
-
-        def _make_step(ir_pass: Callable[[IRGraph], bool | IRGraph | None]) -> Endo[IRGraph]:
-            """Lift a single compiler pass into a validated ``Endo[IRGraph]`` step.
-
-            Args:
-                ir_pass (Callable[[IRGraph], bool | IRGraph | None]): Registered graph pass callable.
-
-            Returns:
-                Endo[IRGraph]: Endomorphism wrapping ``ir_pass`` and post-pass validation.
-            """
-
-            def _apply(g: IRGraph) -> IRGraph:
-                """Execute ``ir_pass`` and validate ``g``.
-
-                Args:
-                    g (IRGraph): Input IR graph.
-
-                Returns:
-                    IRGraph: Validated post-pass IR graph.
-                """
-                ir_pass(g)
-                self.validate(g)
-                return g
-
-            return Endo(app=_apply)
-
-        initial: Endo[IRGraph] = Endo(app=_validate_only)
-        composed: Endo[IRGraph] = initial
-        for ir_pass in self.passes:
-            composed = monoid.semigroup.combine(composed, _make_step(ir_pass))
-        return composed
+        return Endo(app=lambda g: unstash_attribute_subgraphs(raise_compiler_boundary(self.run_proven(g)).thaw()))
 
     def to_fixpoint_endo(self, max_iterations: int = 16) -> Endo[IRGraph]:
         """Lift ``self.to_endo()`` into a bounded fixed-point ``Endo[IRGraph]`` via ``LOGICAL_GRAPH_EQ``.
@@ -535,88 +613,86 @@ class PassManager:
     def prove_grounded_pipeline(
         graph: IRGraph,
         snapshots_path: GroundingManifestArg = None,
-    ) -> Result[str, ProvenGraph[GroundedPhase]]:
-        """Run the 4-phase Kleisli proof pipeline ``AcyclicSorted -> SchemaValid -> ShardingValid -> Grounded``.
+    ) -> Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]:
+        """Run the cumulative 4-phase Kleisli proof pipeline up to ``FullyVerifiedPhase``.
 
         Args:
             graph (IRGraph): Candidate IR graph to validate and ground.
             snapshots_path (GroundingManifestArg): Optional snapshot manifest path or mapping.
 
         Returns:
-            Result[str, ProvenGraph[GroundedPhase]]: ``Ok`` grounded proven graph or ``Err(str)``.
+            Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]:
+                ``Ok`` fully verified graph or ``Err(CompilerDomainError)``.
         """
         return prove_full_graph_pipeline(graph, snapshots_path=snapshots_path)
 
     def run_checked(
         self,
         graph: IRGraph | ProvenGraph[AcyclicSortedPhase],
-    ) -> Result[CompilationError, ProvenGraph[AcyclicSortedPhase]]:
-        """Execute all passes and return an explicit ``Result`` carrying ``ProvenGraph[AcyclicSortedPhase]``.
+    ) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+        """Execute all passes purely and return ``Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]``.
 
         Args:
             graph (IRGraph | ProvenGraph[AcyclicSortedPhase]): Raw ``IRGraph`` or proven acyclic graph.
 
         Returns:
-            Result[CompilationError, ProvenGraph[AcyclicSortedPhase]]:
-                ``Ok`` proven acyclic transformed graph or ``Err(CompilationError)`` on validation failure.
+            Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+                ``Ok`` proven acyclic transformed graph or ``Err(CompilerDomainError)``.
         """
-        raw_graph: IRGraph = graph.graph.clone() if isinstance(graph, ProvenGraph) else graph
-        try:
-            transformed = self.to_endo().app(raw_graph)
-        except (CompilationError, CyclicGraphError, ValueError) as exc:
-            err = exc if isinstance(exc, CompilationError) else CompilationError(str(exc))
-            return Err(err)
-        return IRValidator.prove_acyclic(transformed)
+        return self.run_proven(graph)
 
     def run_until_converged(self, graph: IRGraph, max_iterations: int = 10) -> IRGraph:
-        """Run passes until the graph stops changing or max_iterations reached.
-
-        Includes cyclic oscillation detection and rollback to the initial state
-        of the cycle.
+        """Iterate ``TypedCompilerPass`` stages over ``ProvenGraph`` snapshots until convergence or oscillation.
 
         Args:
             graph (IRGraph): The intermediate representation graph.
-            max_iterations (int): The maximum number of iterations.
+            max_iterations (int): Maximum iteration count.
 
         Returns:
-            IRGraph: The transformed graph.
-        """
-        self.validate(graph)
+            IRGraph: Converged (or oscillation-rolled-back) ``IRGraph``.
 
+        Raises:
+            CompilationError: If ``graph`` contains a cycle or fails structural validation.
+        """
+        from ml_switcheroo_compiler.transforms.passes import REGISTERED_TYPED_PASSES
+
+        self.validate(graph)
         if self.convergence_criteria is not None:
             max_iterations = self.convergence_criteria.max_iterations
 
-        history_hashes: list[str] = [_graph_hash(graph)]
-        history_snapshots: list[dict[str, dict[str, IRNode] | list[str]]] = [_snapshot_graph(graph)]
+        stashed_init = stash_attribute_subgraphs(graph)
+        init_res = prove_acyclic_sorted(stashed_init)
+        if isinstance(init_res, Err):
+            raise CompilationError(str(init_res.error))
+        cur_proven: ProvenGraph[AcyclicSortedPhase] = init_res.value
+
+        history_hashes: list[str] = [_graph_hash(unstash_attribute_subgraphs(cur_proven.thaw()))]
+        history_proven: list[ProvenGraph[AcyclicSortedPhase]] = [cur_proven]
+
+        shape_tp = REGISTERED_TYPED_PASSES["shape_inference"]
+        dtype_tp = REGISTERED_TYPED_PASSES["dtype_inference"]
 
         for _ in range(max_iterations):
-            for ir_pass in self.passes:
-                if ir_pass(graph):
-                    from ml_switcheroo_compiler.transforms.passes.dtype_inference import (
-                        dtype_inference_pass,
-                    )
-                    from ml_switcheroo_compiler.transforms.passes.shape_inference import (
-                        shape_inference_pass,
-                    )
+            for tp in self.typed_passes:
+                next_proven = raise_compiler_boundary(tp.run_pass(cur_proven))
+                if not FROZEN_LOGICAL_GRAPH_EQ.eq(cur_proven.frozen_graph, next_proven.frozen_graph):
+                    next_proven = raise_compiler_boundary(shape_tp.run_pass(next_proven))
+                    next_proven = raise_compiler_boundary(dtype_tp.run_pass(next_proven))
+                cur_proven = raise_compiler_boundary(self._validate_proven_step(next_proven, tp.name))
 
-                    shape_inference_pass(graph)
-                    dtype_inference_pass(graph)
-                self.validate(graph)
-
-            new_hash = _graph_hash(graph)
-
+            cur_thawed = unstash_attribute_subgraphs(cur_proven.thaw())
+            new_hash = _graph_hash(cur_thawed)
             if new_hash == history_hashes[-1]:
                 break
-
             if new_hash in history_hashes:
                 earlier_index = history_hashes.index(new_hash)
-                _restore_graph(graph, history_snapshots[earlier_index])
-                self.validate(graph)
+                cur_proven = history_proven[earlier_index]
+                cur_proven = raise_compiler_boundary(self._validate_proven_step(cur_proven, "rollback"))
                 break
-
             history_hashes.append(new_hash)
-            history_snapshots.append(_snapshot_graph(graph))
+            history_proven.append(cur_proven)
 
+        sync_logical_graph_inplace(graph, unstash_attribute_subgraphs(cur_proven.thaw()))
         return graph
 
 

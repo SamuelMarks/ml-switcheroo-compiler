@@ -8,8 +8,17 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 
-from ml_switcheroo_ir import Eq, Invalid, IRGraph, IRNode, Validation
+from ml_switcheroo_ir import Eq, Invalid, IRGraph, IRNode, Valid, Validation
 
+from ml_switcheroo_compiler.backends.algebra_linalg_nn import (
+    MinimalNNPrimitives,
+    derive_nn_kernel_dictionary,
+)
+from ml_switcheroo_compiler.backends.algebra_math import (
+    MinimalExtendedMathPrimitives,
+    derive_extended_math_dictionary,
+)
+from ml_switcheroo_compiler.backends.algebra_shape import ShapeAndIndexingDictionary
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.backends.typeclass_verifier import verify_all_typeclasses
 from ml_switcheroo_compiler.backends.typeclasses import (
@@ -17,12 +26,19 @@ from ml_switcheroo_compiler.backends.typeclasses import (
     derive_core_eager_dictionary,
     verify_core_eager_algebraic_laws,
 )
+from ml_switcheroo_compiler.contracts.backend_algebra import (
+    BackendAlgebraBundle,
+    verify_backend_algebra_bundle,
+)
+from ml_switcheroo_compiler.contracts.frontend_dialect import SpatialLayout
+from ml_switcheroo_compiler.contracts.iso import codec_to_checked_iso, verify_checked_iso_laws
 from ml_switcheroo_compiler.core.dtype import (
     COMPILER_DTYPE_EQ,
     COMPILER_DTYPE_ORD,
     COMPILER_DTYPE_STR_CODEC,
     DType,
 )
+from ml_switcheroo_compiler.core.errors import format_compiler_domain_error
 from ml_switcheroo_compiler.core.type_promotion import (
     COMPILER_DTYPE_PROMOTION_LATTICE,
     COMPILER_DTYPE_PROMOTION_MONOID,
@@ -173,7 +189,80 @@ def _verify_reference_core_eager_laws() -> Validation[tuple[str, ...], None]:
             and all(math.isclose(u, v, abs_tol=1e-9, rel_tol=1e-9) for u, v in zip(a[1], b[1]))
         )
     )
-    return verify_core_eager_algebraic_laws(derived_dict, approx_eq, label="CORE_EAGER_MCD_DICT")
+    res = verify_core_eager_algebraic_laws(derived_dict, approx_eq, label="CORE_EAGER_MCD_DICT")
+    if isinstance(res, Invalid):
+        return Invalid(tuple(format_compiler_domain_error(err) for err in res.errors))
+
+    ext_math = derive_extended_math_dictionary(
+        MinimalExtendedMathPrimitives[_RefTensor](
+            core=derived_dict,
+            power_fn=lambda a, b: _ref_broadcast_bin(math.pow, a, b),
+            atan2_fn=lambda a, b: _ref_broadcast_bin(math.atan2, a, b),
+            floor_fn=lambda x: (x[0], tuple(float(math.floor(v)) for v in x[1])),
+            ceil_fn=lambda x: (x[0], tuple(float(math.ceil(v)) for v in x[1])),
+            sign_fn=lambda x: (x[0], tuple(1.0 if v > 0.0 else (-1.0 if v < 0.0 else 0.0) for v in x[1])),
+            erf_fn=lambda x: (x[0], tuple(math.erf(v) for v in x[1])),
+            where_fn=lambda c_t, x_t, y_t: (
+                x_t[0],
+                tuple(
+                    x_t[1][0 if len(x_t[1]) == 1 else i]
+                    if c_t[1][0 if len(c_t[1]) == 1 else i] != 0.0
+                    else y_t[1][0 if len(y_t[1]) == 1 else i]
+                    for i in range(max(len(x_t[1]), len(y_t[1])))
+                ),
+            ),
+            less_fn=lambda a, b: _ref_broadcast_bin(lambda u, v: 1.0 if u < v else 0.0, a, b),
+        )
+    )
+    shape_dict = ShapeAndIndexingDictionary[_RefTensor](
+        concat_fn=lambda seq, _ax: ((sum(t[0][0] for t in seq), *seq[0][0][1:]), tuple(v for t in seq for v in t[1])),
+        stack_fn=lambda seq, _ax: ((len(seq), *seq[0][0]), tuple(v for t in seq for v in t[1])),
+        split_fn=lambda x, n_sec, _ax: tuple(
+            ((1, x[0][1]), x[1][r * x[0][1] : (r + 1) * x[0][1]])
+            for r in range(n_sec if isinstance(n_sec, int) else len(n_sec))
+        ),
+        squeeze_fn=lambda x, _ax: (tuple(d for idx, d in enumerate(x[0]) if idx != 0 or d != 1), x[1]),
+        expand_dims_fn=lambda x, _ax: ((1, *x[0]), x[1]),
+        broadcast_to_fn=lambda x, shp: (shp, x[1]),
+        pad_fn=lambda x, _pw, _val: x,
+        gather_fn=lambda x, _idx, _ax: x,
+        scatter_update_fn=lambda x, _idx, _upd: x,
+        scatter_add_fn=lambda x, _idx, _upd: x,
+        argsort_fn=lambda x, _ax, _desc: x,
+        flip_fn=lambda x, _ax: (
+            x[0],
+            tuple(v for r in reversed(range(x[0][0])) for v in x[1][r * x[0][1] : (r + 1) * x[0][1]]),
+        ),
+    )
+    nn_dict = derive_nn_kernel_dictionary(
+        MinimalNNPrimitives[_RefTensor](
+            core=derived_dict,
+            ext_math=ext_math,
+            max_reduce_fn=lambda x, _ax, _kd: ((1,), (max(x[1]),)),
+        )
+    )
+    algebra_bundle = BackendAlgebraBundle[_RefTensor, DType, str](
+        backend_name="ref_mcd",
+        spatial_layout=SpatialLayout.NHWC,
+        core=derived_dict,
+        math_ext=ext_math,
+        shape_idx=shape_dict,
+        nn=nn_dict,
+    )
+    bundle_res = verify_backend_algebra_bundle(algebra_bundle, approx_eq)
+    if isinstance(bundle_res, Invalid):
+        return Invalid(tuple(format_compiler_domain_error(err) for err in bundle_res.errors))
+    iso_res = verify_checked_iso_laws(
+        codec_to_checked_iso(COMPILER_DTYPE_STR_CODEC),
+        COMPILER_DTYPE_EQ,
+        Eq(eq=lambda a, b: a == b),
+        (DType.Float32, DType.Int64),
+        ("float32", "int64"),
+        label="DTYPE_CHECKED_ISO",
+    )
+    if isinstance(iso_res, Invalid):
+        return Invalid(tuple(format_compiler_domain_error(err) for err in iso_res.errors))
+    return Valid(None)
 
 
 def verify_compiler_algebraic_laws() -> list[str]:

@@ -20,6 +20,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core.tensor import Tensor
@@ -221,8 +222,10 @@ def _pa_to_ndarray(raw_data: BackendArg, dtype: str | None = None) -> BackendArg
     pa_type = pa.from_numpy_dtype(dtype) if dtype is not None else None
     cand_dunder: BackendArg | _DunderArrayProtocol = raw_data
     if isinstance(cand_dunder, _DunderArrayProtocol):
-        arr_fn = cand_dunder.__array__
-        return arr_fn(dtype) if dtype is not None else arr_fn()
+        from ml_switcheroo_compiler.backends.registry import get_active_backend
+
+        be = get_active_backend()
+        return be.array(raw_data, dtype=dtype) if dtype is not None else be.asarray(raw_data)
     if isinstance(raw_data, (list, tuple)):
         if not raw_data:
             fill_type = pa_type if pa_type is not None else pa.float32()
@@ -879,7 +882,7 @@ def from_arrow(
 
     # pyarrow.Tensor
     if (
-        type(data).__name__ == "Tensor"
+        describe_type_name(data) == "Tensor"
         and adapt_backend_module(data).has_symbol("to_numpy")
         and not adapt_backend_module(data).has_symbol("config")
     ):
@@ -962,8 +965,9 @@ def is_arrow_object(obj: BackendArg) -> bool:
     Returns:
         bool: True if obj is an Arrow array, table, batch, tensor, scalar, or chunked array.
     """
-    mod_name = str(type(obj).__module__)
-    return mod_name.startswith("pyarrow")
+    from ml_switcheroo_compiler.core.errors import describe_module_name
+
+    return describe_module_name(obj).startswith("pyarrow")
 
 
 def shares_buffer(obj1: BackendArg, obj2: BackendArg) -> bool:
@@ -991,25 +995,24 @@ def shares_buffer(obj1: BackendArg, obj2: BackendArg) -> bool:
         addr2: int = int(coerce_int(adapt_backend_module(buf2).get_symbol("address", 0)))
         return bool(addr1 == addr2 and addr1 != 0)
 
-    probe1: BackendArg | _ArrowArrayInterfaceProto = (
+    probe1: BackendArg = (
         adapt_backend_module(data1).require_op("to_numpy")()
         if adapt_backend_module(data1).has_symbol("to_numpy")
         else data1
     )
-    probe2: BackendArg | _ArrowArrayInterfaceProto = (
+    probe2: BackendArg = (
         adapt_backend_module(data2).require_op("to_numpy")()
         if adapt_backend_module(data2).has_symbol("to_numpy")
         else data2
     )
-    iface1 = probe1.__array_interface__ if isinstance(probe1, _ArrowArrayInterfaceProto) else None
-    iface2 = probe2.__array_interface__ if isinstance(probe2, _ArrowArrayInterfaceProto) else None
-    if isinstance(iface1, dict) and isinstance(iface2, dict):
-        data_tup1 = iface1.get("data", (0,))
-        data_tup2 = iface2.get("data", (0,))
-        addr1 = int(coerce_int(data_tup1[0])) if isinstance(data_tup1, tuple) and data_tup1 else 0
-        addr2 = int(coerce_int(data_tup2[0])) if isinstance(data_tup2, tuple) and data_tup2 else 0
-        return bool(addr1 == addr2 and addr1 != 0)
-    return False
+    import pyarrow as pa
+
+    try:
+        pb1 = pa.py_buffer(probe1)
+        pb2 = pa.py_buffer(probe2)
+        return bool(pb1.address == pb2.address and pb1.address != 0)
+    except (TypeError, ValueError, RuntimeError, OSError):
+        return False
 
 
 def check_parity(

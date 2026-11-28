@@ -5,11 +5,84 @@ from __future__ import annotations
 import dataclasses
 import enum
 import math
+import typing
 import uuid
 from collections.abc import Callable, Sequence
 
 from ml_switcheroo_ir import LogicalGraph, LogicalNode
 from ml_switcheroo_ir.typeclasses import Eq, Invalid, Monoid, Semigroup, Valid, Validation
+
+if typing.TYPE_CHECKING:
+    from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
+
+
+@typing.runtime_checkable
+class GraphJvpRuleProtocol(typing.Protocol):
+    """Protocol for IR-graph or symbolic-expression forward-mode JVP rules."""
+
+    def __call__(
+        self,
+        *args: LogicalGraph | LogicalNode | Sequence[str] | str,
+    ) -> str | tuple[str, ...] | UnconnectedGradients | None:
+        """Evaluate forward-mode JVP tangent node(s) or symbolic expression.
+
+        Args:
+            *args (LogicalGraph | LogicalNode | Sequence[str] | str): Graph/node/tangent rule operands.
+
+        Returns:
+            str | tuple[str, ...] | UnconnectedGradients | None: Emitted output tangent representation.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class GraphVjpRuleProtocol(typing.Protocol):
+    """Protocol for IR-graph reverse-mode VJP pullback rules."""
+
+    def __call__(
+        self,
+        graph: LogicalGraph,
+        node: LogicalNode,
+        cotangent: str,
+        /,
+    ) -> Sequence[str | UnconnectedGradients | None] | str:
+        """Evaluate reverse-mode VJP input adjoints for ``node``.
+
+        Args:
+            graph (LogicalGraph): Target reverse-mode ``LogicalGraph``.
+            node (LogicalNode): Primal node being differentiated.
+            cotangent (str): Output cotangent node identifier.
+
+        Returns:
+            Sequence[str | UnconnectedGradients | None] | str: Adjoint node IDs per primal input.
+        """
+        ...
+
+
+def _identity_vec(values: Sequence[float]) -> tuple[float, ...]:
+    """Return tuple copy of scalar primal coordinates for graph-only witnesses.
+
+    Args:
+        values (Sequence[float]): Input coordinate vector.
+
+    Returns:
+        tuple[float, ...]: Tuple of ``float`` coordinates.
+    """
+    return tuple(float(v) for v in values)
+
+
+def _zero_bilinear_vec(primals: Sequence[float], vec: Sequence[float]) -> tuple[float, ...]:
+    """Return zero tangent/cotangent vector matching ``vec`` length for graph-only witnesses.
+
+    Args:
+        primals (Sequence[float]): Primal coordinates (unused).
+        vec (Sequence[float]): Tangent or cotangent vector.
+
+    Returns:
+        tuple[float, ...]: Zero vector matching ``len(vec)``.
+    """
+    _ = primals
+    return tuple(0.0 for _ in vec)
 
 
 class TangentKind(str, enum.Enum):
@@ -233,6 +306,58 @@ class DifferentiableOpDictionary:
     primal_fn: Callable[[Sequence[float]], tuple[float, ...]]
     jvp_fn: Callable[[Sequence[float], Sequence[float]], tuple[float, ...]]
     vjp_fn: Callable[[Sequence[float], Sequence[float]], tuple[float, ...]]
+    jvp_rule: GraphJvpRuleProtocol | None = None
+    vjp_rule: GraphVjpRuleProtocol | None = None
+
+    @staticmethod
+    def from_graph_rules(
+        op_name: str,
+        *,
+        jvp_rule: GraphJvpRuleProtocol | None = None,
+        vjp_rule: GraphVjpRuleProtocol | None = None,
+    ) -> DifferentiableOpDictionary:
+        """Construct a frozen ``DifferentiableOpDictionary`` witness carrying IR-graph JVP/VJP rules.
+
+        Args:
+            op_name (str): Canonical IR operation name.
+            jvp_rule (GraphJvpRuleProtocol | None): Optional forward-mode IR JVP rule.
+            vjp_rule (GraphVjpRuleProtocol | None): Optional reverse-mode IR VJP rule.
+
+        Returns:
+            DifferentiableOpDictionary: Frozen operator witness dictionary.
+        """
+        return DifferentiableOpDictionary(
+            op_name=op_name,
+            primal_fn=_identity_vec,
+            jvp_fn=_zero_bilinear_vec,
+            vjp_fn=_zero_bilinear_vec,
+            jvp_rule=jvp_rule,
+            vjp_rule=vjp_rule,
+        )
+
+    def with_graph_rules(
+        self,
+        *,
+        jvp_rule: GraphJvpRuleProtocol | None = None,
+        vjp_rule: GraphVjpRuleProtocol | None = None,
+    ) -> DifferentiableOpDictionary:
+        """Return a new frozen ``DifferentiableOpDictionary`` updating non-``None`` IR-graph rules.
+
+        Args:
+            jvp_rule (GraphJvpRuleProtocol | None): Replacement or supplemental JVP rule.
+            vjp_rule (GraphVjpRuleProtocol | None): Replacement or supplemental VJP rule.
+
+        Returns:
+            DifferentiableOpDictionary: Updated frozen witness dictionary.
+        """
+        return DifferentiableOpDictionary(
+            op_name=self.op_name,
+            primal_fn=self.primal_fn,
+            jvp_fn=self.jvp_fn,
+            vjp_fn=self.vjp_fn,
+            jvp_rule=jvp_rule if jvp_rule is not None else self.jvp_rule,
+            vjp_rule=vjp_rule if vjp_rule is not None else self.vjp_rule,
+        )
 
     @staticmethod
     def from_jvp_and_vjp(
@@ -402,6 +527,8 @@ def verify_jvp_vjp_adjoint_law(
 __all__ = [
     "DifferentiableOpDictionary",
     "GraphCotangentElem",
+    "GraphJvpRuleProtocol",
+    "GraphVjpRuleProtocol",
     "SCALAR_TANGENT_EQ",
     "SCALAR_TANGENT_MONOID",
     "ScalarTangentElem",

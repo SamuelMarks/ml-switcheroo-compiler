@@ -1,15 +1,26 @@
-"""Core reverse-mode graph cloning, rematerialization, and adjoint accumulation."""
+"""Core reverse-mode graph cloning, rematerialization, and monoidal cotangent accumulation."""
 
 from __future__ import annotations
 
+import os
 import uuid
-from collections.abc import Callable, Mapping, Sequence  # noqa: F401
+from collections.abc import Mapping
 
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+import yaml
+from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode, Ok
 
 import ml_switcheroo_compiler.transforms.autodiff as _ad_mod
-from ml_switcheroo_compiler.core.errors import MissingJVPRuleError
+from ml_switcheroo_compiler.core.errors import AutodiffFault, MissingJVPRuleError, _opt_node_id, _opt_op_name
+from ml_switcheroo_compiler.grad.typeclasses import (
+    GraphCotangentElem,
+    GraphVjpRuleProtocol,
+    TangentKind,
+    build_graph_cotangent_monoid,
+    is_symbolic_zero_node,
+)
 from ml_switcheroo_compiler.ir.core import clone_logical_node
+from ml_switcheroo_compiler.transforms.autodiff_rules import vjp_registry as _vjp_reg
+from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import VJPRuleCallable, get_vjp_dictionary
 
 
 def _is_zero_node(graph: LogicalGraph, node_id: str) -> bool:
@@ -22,34 +33,24 @@ def _is_zero_node(graph: LogicalGraph, node_id: str) -> bool:
     Returns:
         bool: True if node represents zero.
     """
-    from ml_switcheroo_compiler.grad.typeclasses import is_symbolic_zero_node
-
     return is_symbolic_zero_node(graph, node_id)
 
 
 def _add_nodes(graph: LogicalGraph, n1_id: str, n2_id: str) -> str:
-    """Emit an Add node for gradient accumulation via the graph cotangent monoid, avoiding redundant Add chains.
+    """Accumulate two cotangent nodes via ``build_graph_cotangent_monoid``, eliding zero identities.
 
     Args:
-        graph (LogicalGraph): The graph parameter for the operation.
-        n1_id (str): The n1_id parameter for the operation.
-        n2_id (str): The n2_id parameter for the operation.
+        graph (LogicalGraph): Target reverse-mode graph.
+        n1_id (str): Existing accumulated cotangent node ID.
+        n2_id (str): Incoming cotangent contribution node ID.
 
     Returns:
-        str: The computed result.
+        str: Combined cotangent node ID.
     """
-    from ml_switcheroo_compiler.grad.typeclasses import GraphCotangentElem, build_graph_cotangent_monoid
-
-    if _is_zero_node(graph, n1_id):
-        return n2_id
-    if _is_zero_node(graph, n2_id):
-        return n1_id
-
     monoid = build_graph_cotangent_monoid(graph)
-    combined = monoid.semigroup.combine(
-        GraphCotangentElem.from_node(graph, n1_id),
-        GraphCotangentElem.from_node(graph, n2_id),
-    )
+    lhs = GraphCotangentElem.zero() if _is_zero_node(graph, n1_id) else GraphCotangentElem.from_node(graph, n1_id)
+    rhs = GraphCotangentElem.zero() if _is_zero_node(graph, n2_id) else GraphCotangentElem.from_node(graph, n2_id)
+    combined = monoid.semigroup.combine(lhs, rhs)
     return combined.node_id if combined.node_id is not None else n2_id
 
 
@@ -60,7 +61,7 @@ def _copy_graph(graph: LogicalGraph) -> LogicalGraph:
         graph (LogicalGraph): The original graph.
 
     Returns:
-        LogicalGraph: The new graph.
+        LogicalGraph: Cloned graph.
     """
     new_graph = LogicalGraph(name=f"{graph.name}_grad")
     for nid, node in graph.nodes.items():
@@ -69,14 +70,14 @@ def _copy_graph(graph: LogicalGraph) -> LogicalGraph:
 
 
 def _get_reachable_from_output(sorted_nodes: list[LogicalNode], output_id: str) -> set[str]:
-    """Find all nodes reachable from the output.
+    """Find all nodes reachable from ``output_id``.
 
     Args:
-        sorted_nodes (list[LogicalNode]): The sorted nodes.
-        output_id (str): The output id.
+        sorted_nodes (list[LogicalNode]): Topologically sorted nodes.
+        output_id (str): Target output node ID.
 
     Returns:
-        set[str]: The reachable nodes.
+        set[str]: Set of ancestor node IDs contributing to ``output_id``.
     """
     reachable_from_output: set[str] = {output_id}
     for node in reversed(sorted_nodes):
@@ -92,14 +93,10 @@ def _load_rematerialization_rules() -> dict[str, AttributeValue]:
     Returns:
         dict[str, AttributeValue]: Loaded rematerialization rules configuration.
     """
-    import os
-
-    import yaml
-
     yaml_path = os.path.join(os.path.dirname(__file__), "passes", "rematerialization_rules.yaml")
     if os.path.exists(yaml_path):
         try:
-            with open(yaml_path) as f:
+            with open(yaml_path, encoding="utf-8") as f:
                 data = yaml.safe_load(f)
                 return data if isinstance(data, dict) else {}
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, yaml.YAMLError):
@@ -144,18 +141,14 @@ def _recompute_subgraph(new_graph: LogicalGraph, node: LogicalNode) -> LogicalNo
     Returns:
         LogicalNode: The cloned recomputed node.
     """
-    from ml_switcheroo_compiler.ir.core import clone_logical_node
-
     recompute_node = clone_logical_node(node)
     recompute_node.id = f"{node.id}_recompute_{uuid.uuid4().hex[:6]}"
 
-    # Recursively recompute inputs if they are also tagged for rematerialization
-    new_inputs = []
+    new_inputs: list[str] = []
     for inp_id in node.inputs:
         if inp_id in new_graph.nodes:
             inp_node = new_graph.nodes[inp_id]
             if _should_rematerialize(inp_node):
-                # Need to recompute the input as well
                 recomputed_inp = _recompute_subgraph(new_graph, inp_node)
                 new_inputs.append(recomputed_inp.id)
             else:
@@ -168,52 +161,86 @@ def _recompute_subgraph(new_graph: LogicalGraph, node: LogicalNode) -> LogicalNo
     return recompute_node
 
 
+def _resolve_vjp_rule_witness(node: LogicalNode) -> VJPRuleCallable | GraphVjpRuleProtocol:
+    """Resolve the VJP rule witness for ``node`` via ``DifferentiableOpDictionary`` or patched ``get_vjp``.
+
+    Args:
+        node (LogicalNode): Primal node being differentiated.
+
+    Returns:
+        VJPRuleCallable | GraphVjpRuleProtocol: VJP rule witness callable.
+
+    Raises:
+        MissingJVPRuleError: If no VJP rule is registered for ``node.op_type``.
+    """
+    if _ad_mod.get_vjp is not _vjp_reg.get_vjp:
+        try:
+            return _ad_mod.get_vjp(node.op_type)
+        except ValueError:
+            fault = AutodiffFault(
+                mode="vjp",
+                op_type=_opt_op_name(node.op_type),
+                node_id=_opt_node_id(node.id),
+                reason=f"Missing VJP rule for operation: {node.op_type}",
+            )
+            raise MissingJVPRuleError(fault.reason, domain_error=fault) from None
+
+    dict_res = get_vjp_dictionary(node.op_type)
+    if isinstance(dict_res, Ok) and dict_res.value.vjp_rule is not None:
+        return dict_res.value.vjp_rule
+    fault = AutodiffFault(
+        mode="vjp",
+        op_type=_opt_op_name(node.op_type),
+        node_id=_opt_node_id(node.id),
+        reason=f"Missing VJP rule for operation: {node.op_type}",
+    )
+    raise MissingJVPRuleError(fault.reason, domain_error=fault)
+
+
 def _accumulate_gradients(
     new_graph: LogicalGraph,
     node: LogicalNode,
     adj_id: str,
     adjoints: dict[str, str],
 ) -> None:
-    """Accumulate gradients for a given node.
+    """Accumulate gradients for ``node`` using ``DifferentiableOpDictionary`` and ``build_graph_cotangent_monoid``.
 
     Args:
-        new_graph (LogicalGraph): The new graph.
-        node (LogicalNode): The node to process.
-        adj_id (str): The adjoint ID for the node.
-        adjoints (dict[str, str]): The mapping of adjoints.
+        new_graph (LogicalGraph): Target reverse-mode graph.
+        node (LogicalNode): Primal node to differentiate.
+        adj_id (str): Incoming output cotangent node ID.
+        adjoints (dict[str, str]): Mutable node-ID to cotangent-ID map.
 
     Raises:
-        MissingJVPRuleError: If VJP rule is missing or returns incorrect number of adjoints.
+        MissingJVPRuleError: If VJP rule is missing.
+        ValueError: If VJP rule returns an adjoint sequence with mismatched arity.
     """
-    if _should_rematerialize(node):
-        eval_node = _recompute_subgraph(new_graph, node)
-    else:
-        eval_node = node
-
-    try:
-        vjp_func = _ad_mod.get_vjp(node.op_type)
-    except ValueError:
-        msg = f"Missing VJP rule for operation: {node.op_type}"
-        raise MissingJVPRuleError(msg) from None
-
+    eval_node = _recompute_subgraph(new_graph, node) if _should_rematerialize(node) else node
+    vjp_func = _resolve_vjp_rule_witness(node)
     input_adjs = vjp_func(new_graph, eval_node, adj_id)
 
     if len(input_adjs) != len(node.inputs):
         msg = f"VJP for {node.op_type} returned {len(input_adjs)} adjoints, expected {len(node.inputs)}."
         raise ValueError(msg)
 
+    monoid = build_graph_cotangent_monoid(new_graph)
     for inp_id, inp_adj_id in zip(node.inputs, input_adjs):
         if (
             inp_adj_id is None
             or inp_adj_id == _ad_mod.UnconnectedGradients.NONE
             or inp_adj_id == _ad_mod.UnconnectedGradients.ZERO
         ):
+            contrib = monoid.empty()
+        else:
+            contrib = GraphCotangentElem.from_node(new_graph, str(inp_adj_id))
+
+        if contrib.kind == TangentKind.ZERO and not isinstance(inp_adj_id, str):
             continue
 
         if inp_id in adjoints:
-            adjoints[inp_id] = _ad_mod._add_nodes(new_graph, adjoints[inp_id], inp_adj_id)
+            adjoints[inp_id] = _ad_mod._add_nodes(new_graph, adjoints[inp_id], str(inp_adj_id))
         else:
-            adjoints[inp_id] = inp_adj_id
+            adjoints[inp_id] = str(inp_adj_id)
 
 
 def _backward_pass(
@@ -222,14 +249,13 @@ def _backward_pass(
     reachable_from_output: set[str],
     adjoints: dict[str, str],
 ) -> None:
-    """Perform the backward pass to compute gradients.
+    """Perform the reverse-mode backward pass across topologically sorted nodes.
 
     Args:
-        new_graph (LogicalGraph): The new graph.
-        sorted_nodes (list[LogicalNode]): The sorted nodes.
-        reachable_from_output (set[str]): The reachable nodes.
-        adjoints (dict[str, str]): The adjoints map.
-
+        new_graph (LogicalGraph): Target reverse-mode graph.
+        sorted_nodes (list[LogicalNode]): Topologically sorted primal nodes.
+        reachable_from_output (set[str]): Ancestor node IDs contributing to outputs.
+        adjoints (dict[str, str]): Node-ID to cotangent-ID mapping.
     """
     for node in reversed(sorted_nodes):
         nid = node.id

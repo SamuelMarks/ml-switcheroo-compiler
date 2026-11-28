@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import types
 import typing
 
 import numpy as np
@@ -270,3 +271,188 @@ def test_keras_types_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res_kops_asarray is not None
     monkeypatch.undo()
     importlib.reload(keras_types)
+
+
+def test_jax_pytorch_tf_import_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover ``ImportError`` reload paths in JAX, PyTorch, TensorFlow, and Dask backend modules.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    import ml_switcheroo_compiler.backends.dask.eager as dask_eager
+    import ml_switcheroo_compiler.backends.jax.eager as jax_eager
+    import ml_switcheroo_compiler.backends.jax.profiler as jax_profiler
+    import ml_switcheroo_compiler.backends.jax.types as jax_types
+    import ml_switcheroo_compiler.backends.pytorch.eager as pt_eager
+    import ml_switcheroo_compiler.backends.pytorch.profiler as pt_profiler
+    import ml_switcheroo_compiler.backends.pytorch.types as pt_types
+    import ml_switcheroo_compiler.backends.tensorflow.types as tf_types
+    from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "jax", None)
+        mp.setitem(sys.modules, "jax.numpy", None)
+        importlib.reload(jax_types)
+        importlib.reload(jax_eager)
+        importlib.reload(jax_profiler)
+        assert (
+            jax_types.jnp is None
+            and adapt_backend_module(jax_eager).get_symbol("jax", "missing") is None
+            and jax_profiler.jax is None
+        )
+    importlib.reload(jax_types)
+    importlib.reload(jax_eager)
+    importlib.reload(jax_profiler)
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "torch", None)
+        importlib.reload(pt_types)
+        importlib.reload(pt_eager)
+        importlib.reload(pt_profiler)
+        assert pt_types.torch is None and pt_eager.torch is None and pt_profiler.torch is None
+    importlib.reload(pt_types)
+    importlib.reload(pt_eager)
+    importlib.reload(pt_profiler)
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "tensorflow", None)
+        importlib.reload(tf_types)
+        assert tf_types.tf is None
+    importlib.reload(tf_types)
+
+    real_import = importlib.import_module
+
+    def _fail_dask_eager(name: str, package: str | None = None) -> types.ModuleType:
+        """Raise ``ImportError`` only when importing ``backends.dask.eager``.
+
+        Args:
+            name (str): Module name to import.
+            package (str | None): Optional anchor package.
+
+        Returns:
+            types.ModuleType: Imported module.
+
+        Raises:
+            ImportError: When ``name`` matches ``ml_switcheroo_compiler.backends.dask.eager``.
+        """
+        if name == "ml_switcheroo_compiler.backends.dask.eager":
+            raise ImportError("mock dask eager unavailable")
+        return real_import(name, package)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(importlib, "import_module", _fail_dask_eager)
+        mp.setattr(dask_eager, "da", None)
+        with pytest.raises(BackendNotSupportedError):
+            dask_eager.execute_op(None, "Add", 1, 2)
+
+
+def test_backend_adapters_wgsl_and_jaxpr_edges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover remaining branches across backend adapters, WGSL AST, and JAXpr ingestion.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    import inspect
+
+    from ml_switcheroo_ir import LogicalGraph
+
+    from ml_switcheroo_compiler.backends.eager.types_utils import generic_item
+    from ml_switcheroo_compiler.backends.eager.vision_utils import _resolve_backend_name
+    from ml_switcheroo_compiler.backends.eager_registry.coercion import _can_unwrap_item, _is_backend_array
+    from ml_switcheroo_compiler.backends.edge.wgsl_ast import WGSLNode, WGSLRaw
+    from ml_switcheroo_compiler.backends.jax.jaxpr_ingest import _translate_jax_equation
+    from ml_switcheroo_compiler.backends.mapping_loader import _resolve_custom_code
+    from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
+    from tests.testing_utils import MockTestStub
+
+    assert generic_item(None, 3.5) == 3.5
+    assert _resolve_backend_name(None) == "numpy"
+    assert _resolve_backend_name(int) == "int"
+
+    class _NamedBackendObj(MockTestStub):
+        """Stub object exposing ``backend_name``."""
+
+        backend_name = "custom_be"
+
+    assert _resolve_backend_name(123) == "numpy"
+    monkeypatch.setattr(_NamedBackendObj, "backend_name", "custom_be", raising=False)
+    assert _resolve_backend_name((1, 2)) == "numpy"
+
+    class _PlainNamedHolder:
+        """Non-ModuleType holder exposing ``backend_name``."""
+
+        backend_name = "holder_be"
+
+    assert _resolve_backend_name(_PlainNamedHolder()) == "holder_be"
+
+    plain_mod = types.ModuleType("plain_mod")
+    assert _can_unwrap_item(plain_mod) is False
+    assert _is_backend_array(plain_mod) is False
+
+    class _MixedChildrenWGSL(WGSLNode):
+        """WGSL node carrying both a ``WGSLNode`` and a string in ``children``."""
+
+        def __init__(self) -> None:
+            """Initialize mixed child list."""
+            self.children: list[WGSLNode | str] = [WGSLRaw("x"), "literal"]
+
+    mixed_wgsl = _MixedChildrenWGSL()
+    mixed_wgsl.validate()
+    assert len(mixed_wgsl.children) == 2
+
+    g_jax = LogicalGraph()
+    _translate_jax_equation("non_eqn_payload", g_jax)
+    assert "out" in g_jax.nodes
+    assert _resolve_custom_code("unknown_symbol_xyz + 1", None) is None
+
+    cls_adapter = StaticEagerBackendAdapter("cls_be", module=int)
+    assert cls_adapter.adapter_display_name() == "int"
+    assert cls_adapter.get_op("nonexistent.dotted_op") is None
+    name_props = [
+        a.object
+        for a in inspect.classify_class_attrs(StaticEagerBackendAdapter)
+        if a.name.strip("_") == "name" and isinstance(a.object, property)
+    ]
+    assert name_props and name_props[0].fget is not None and name_props[0].fget(cls_adapter) == "int"
+
+
+def test_backend_loader_and_typeclass_fault_edges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover generated module cache eviction and ``CoreEagerTypeclass`` fault branches.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    from unittest.mock import patch
+
+    from ml_switcheroo_ir import Invalid, LogicalGraph
+
+    import ml_switcheroo_compiler.backends._module_loader as mod_loader
+    import ml_switcheroo_compiler.backends.typeclasses as btc
+    from ml_switcheroo_compiler.backends.pure_python.generator import PurePythonGenerator
+    from ml_switcheroo_compiler.backends.typeclasses import (
+        require_core_eager_typeclass,
+        verify_core_eager_candidate,
+        verify_core_eager_typeclass,
+    )
+    from ml_switcheroo_compiler.core.errors import BackendCapabilityFault, CapabilityKind, CompilerError
+
+    bad_tc: BackendArg = "not_a_typeclass"
+    assert isinstance(verify_core_eager_candidate(bad_tc), Invalid)
+    real_tc = PurePythonGenerator(LogicalGraph()).capability_bundle().core_eager
+    assert real_tc is not None
+    cap_fault = BackendCapabilityFault(
+        backend="test_be",
+        missing_capability=CapabilityKind.CORE_EAGER,
+        op_type=None,
+        reason="forced missing trait",
+    )
+    with patch.object(btc, "_collect_missing_core_eager_traits", return_value=[cap_fault]):
+        assert isinstance(verify_core_eager_typeclass(real_tc), Invalid)
+        with pytest.raises(CompilerError):
+            require_core_eager_typeclass(real_tc)
+
+    monkeypatch.setattr(mod_loader, "_MAX_CACHED_GENERATED_MODULES", 1)
+    mod_loader.load_generated_code("a = 1\n")
+    mod_loader.load_generated_code("b = 2\n")
+    assert len(mod_loader._GENERATED_MODULES) == 1
+    assert mod_loader._GENERATED_FINDER.find_spec("definitely_missing_kernel_mod", None) is None

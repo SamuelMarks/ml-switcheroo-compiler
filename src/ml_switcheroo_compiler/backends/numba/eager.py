@@ -14,7 +14,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.numba import kernels
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
 from ml_switcheroo_compiler.core.shape import DataHolderProtocol
 
 
@@ -41,7 +41,7 @@ def _unwrap_arg(arg: BackendArg) -> BackendArg:
         BackendArg: Unwrapped buffer or original value.
     """
     raw_arg: BackendArg = arg
-    if type(arg).__name__ == "Tensor" and isinstance(raw_arg, DataHolderProtocol):
+    if describe_type_name(arg) == "Tensor" and isinstance(raw_arg, DataHolderProtocol):
         return raw_arg.data
     return arg
 

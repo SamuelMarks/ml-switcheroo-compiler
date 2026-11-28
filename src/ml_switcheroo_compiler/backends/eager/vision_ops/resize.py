@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import types
-import typing  # noqa: F401
 
 import pydantic
 
@@ -179,21 +178,25 @@ def _apply_bilinear_interpolation(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    assert cfg.src_y is not None and cfg.src_x is not None and cfg.images is not None
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    src_y = require_not_none(cfg.src_y, "backends.eager.vision_ops", "src_y")
+    src_x = require_not_none(cfg.src_x, "backends.eager.vision_ops", "src_x")
+    _ = require_not_none(cfg.images, "backends.eager.vision_ops", "images")
     y0 = (
         adapt_backend_module(arr_mod)
-        .require_symbol("floor")(cfg.src_y)
+        .require_symbol("floor")(src_y)
         .astype(adapt_backend_module(arr_mod).require_symbol("int32"))
     )
     y1 = adapt_backend_module(arr_mod).require_symbol("clip")(y0 + 1, 0, cfg.H - 1)
     x0 = (
         adapt_backend_module(arr_mod)
-        .require_symbol("floor")(cfg.src_x)
+        .require_symbol("floor")(src_x)
         .astype(adapt_backend_module(arr_mod).require_symbol("int32"))
     )
     x1 = adapt_backend_module(arr_mod).require_symbol("clip")(x0 + 1, 0, cfg.W - 1)
 
-    dy = cfg.src_y - y0
+    dy = src_y - y0
     dx = cfg.src_x - x0
 
     pixels = _compute_bilinear_pixels(arr_mod, cfg.images, BilinearCoords(y0=y0, y1=y1, x0=x0, x1=x1))
@@ -405,11 +408,11 @@ def random_flip_numpy(
     out = arr_mod.copy(x)
 
     if mode in ("horizontal", "horizontal_and_vertical"):
-        mask_h = rng.random(size=(x.shape[0],)) > 0.5
+        mask_h = adapt_backend_module(rng).require_op("random")(size=(x.shape[0],)) > 0.5
         out[mask_h] = out[mask_h, :, ::-1, :]
 
     if mode in ("vertical", "horizontal_and_vertical"):
-        mask_v = rng.random(size=(x.shape[0],)) > 0.5
+        mask_v = adapt_backend_module(rng).require_op("random")(size=(x.shape[0],)) > 0.5
         out[mask_v] = out[mask_v, ::-1, :, :]
 
     if rank == 3:
@@ -567,8 +570,10 @@ def _interpolate_rotation(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    assert cfg.img is not None
-    raw_h, raw_w, _ = adapt_backend_module(cfg.img).require_symbol("shape")
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    img = require_not_none(cfg.img, "backends.eager.vision_ops", "img")
+    raw_h, raw_w, _ = adapt_backend_module(img).require_symbol("shape")
     H, W = coerce_int(raw_h), coerce_int(raw_w)
     src_x_clip = adapt_backend_module(arr_mod).require_symbol("clip")(cfg.src_x, 0, W - 1)
     src_y_clip = adapt_backend_module(arr_mod).require_symbol("clip")(cfg.src_y, 0, H - 1)
@@ -577,7 +582,7 @@ def _interpolate_rotation(
     dx = _ensure_arr(src_x_clip - coords[0])
     dy = _ensure_arr(src_y_clip - coords[2])
 
-    pixels = _gather_rotation_pixels(cfg.img, coords)
+    pixels = _gather_rotation_pixels(img, coords)
     weights = _compute_rotation_weights(dx, dy)
 
     interp = (

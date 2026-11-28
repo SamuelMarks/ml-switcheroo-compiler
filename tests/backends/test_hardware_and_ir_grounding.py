@@ -14,6 +14,8 @@ from ml_ecosystem_snapshots.grounding import (
     validate_wgsl_op,
 )
 
+from tests.testing_utils import get_module_file
+
 
 def test_validate_sass_instruction() -> None:
     """Verify NVIDIA SASS instruction grounding across valid and invalid architectures."""
@@ -47,7 +49,9 @@ def test_validate_ptx_instruction() -> None:
     import ml_ecosystem_snapshots
     from ml_ecosystem_snapshots.grounding import GroundingEngine
 
-    eng = GroundingEngine(base_dirs=[os.path.join(os.path.dirname(ml_ecosystem_snapshots.__file__), "snapshots")])
+    eng = GroundingEngine(
+        base_dirs=[os.path.join(os.path.dirname(get_module_file(ml_ecosystem_snapshots)), "snapshots")]
+    )
     valid_report = validate_ptx_instruction("add", sm_arch="sm_80", types=["f32"], engine=eng)
     assert valid_report.is_grounded is True
     assert not valid_report.diagnostics

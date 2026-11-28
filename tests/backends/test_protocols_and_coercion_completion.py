@@ -56,9 +56,11 @@ from ml_switcheroo_compiler.backends.protocols import (
     EagerBackendAdapter,
     EagerCallableProtocol,
     StaticEagerBackendAdapter,
+    _BoundSubmoduleValue,
     _MissingBackendAttrSentinel,
     adapt_backend_module,
 )
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.shape import CallableObjectProtocol, VariadicCallableProtocol
 from ml_switcheroo_compiler.ir.shape_system import SymInt
 
@@ -125,19 +127,19 @@ class _DelegatingInternalAdapter:
         """
         return self._inner.bound_operations()
 
-    def bound_dtypes(self) -> Mapping[str, BackendArg]:
+    def bound_dtypes(self) -> Mapping[str, BackendOperand]:
         """Return explicitly bound dtypes.
 
         Returns:
-            Mapping[str, BackendArg]: Bound dtype mapping.
+            Mapping[str, BackendOperand]: Bound dtype mapping.
         """
         return self._inner.bound_dtypes()
 
-    def bound_submodules(self) -> Mapping[str, BackendModuleProtocol | types.ModuleType]:
+    def bound_submodules(self) -> Mapping[str, _BoundSubmoduleValue]:
         """Return explicitly bound submodules.
 
         Returns:
-            Mapping[str, BackendModuleProtocol | types.ModuleType]: Bound submodule mapping.
+            Mapping[str, _BoundSubmoduleValue]: Bound submodule mapping.
         """
         return self._inner.bound_submodules()
 
@@ -174,15 +176,15 @@ class _DelegatingInternalAdapter:
         """
         return self._inner.has_op(name)
 
-    def get_dtype(self, name: str, default: BackendArg = None) -> BackendArg:
+    def get_dtype(self, name: str, default: BackendOperand = None) -> BackendOperand:
         """Look up bound dtype `name`.
 
         Args:
             name (str): Dtype identifier.
-            default (BackendArg): Fallback value when absent.
+            default (BackendOperand): Fallback value when absent.
 
         Returns:
-            BackendArg: Bound dtype or `default`.
+            BackendOperand: Bound dtype or `default`.
         """
         return self._inner.get_dtype(name, default=default)
 
@@ -197,14 +199,14 @@ class _DelegatingInternalAdapter:
         """
         return self._inner.has_dtype(name)
 
-    def get_submodule(self, name: str) -> BackendModuleProtocol | types.ModuleType | None:
+    def get_submodule(self, name: str) -> _BoundSubmoduleValue | None:
         """Look up bound submodule `name`.
 
         Args:
             name (str): Submodule identifier.
 
         Returns:
-            BackendModuleProtocol | types.ModuleType | None: Bound submodule or `None`.
+            _BoundSubmoduleValue | None: Bound submodule or `None`.
         """
         return self._inner.get_submodule(name)
 
@@ -420,10 +422,10 @@ def test_static_eager_backend_adapter_metadata_and_tables() -> None:
         module=None,
     )
     assert adapter.backend_name == "custom_bk"
-    assert adapter.__name__ == "custom_bk"
+    assert describe_callable_name(adapter) == "custom_bk"
 
     mod_adapter = StaticEagerBackendAdapter(backend_name="np_bk", module=np)
-    assert mod_adapter.__name__ == "numpy"
+    assert describe_callable_name(mod_adapter) == "numpy"
 
     ops_copy = adapter.bound_operations()
     assert "ones" in ops_copy
@@ -493,6 +495,9 @@ def test_static_eager_backend_adapter_symbol_resolution_and_requirements() -> No
     assert id(resolved_svd) == id(np.linalg.svd)
 
     assert adapter._require_single_live_symbol("tensor_ns") is proto_sub_tensor
+    assert adapter.require_symbol("plain_mod", allow_module=True) is plain_mod
+    assert adapter.require_symbol("ones") is not None
+    assert adapter.require_symbol("fp16") == "float16_token"
     with pytest.raises(AttributeError, match="plain_mod"):
         adapter._require_single_live_symbol("plain_mod")
     with pytest.raises(AttributeError, match="absent_key"):
@@ -520,7 +525,7 @@ def test_static_eager_backend_adapter_symbol_resolution_and_requirements() -> No
 def test_adapt_backend_module_passthrough_and_wrapping() -> None:
     """Verify `adapt_backend_module` pass-through for internal adapters and wrapping for external ones."""
     adapter = StaticEagerBackendAdapter(backend_name="numpy", module=np)
-    assert adapt_backend_module(adapter) is adapter
+    assert id(adapt_backend_module(adapter)) == id(adapter)
 
     internal_proto: EagerBackendAdapter = _DelegatingInternalAdapter(adapter)
     assert isinstance(internal_proto, EagerBackendAdapter)
@@ -635,6 +640,58 @@ def test_base_generator_support_and_module_loader_branches() -> None:
     assert _extract_stmt_names(ann_stmt) == ["count"]
     assert _extract_stmt_names(expr_stmt) == []
     assert _extract_stmt_names(attr_ann_stmt) == []
+
+    from unittest.mock import MagicMock
+
+    from ml_switcheroo_compiler.backends._base_generator_support import _resolve_visitor_method
+    from ml_switcheroo_compiler.backends._safe_expr_eval import evaluate_safe_expression
+    from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
+    from ml_switcheroo_compiler.backends.mapping_loader import _extract_op_dispatch_meta, _resolve_by_import
+    from ml_switcheroo_compiler.backends.mlx.eager import _extract_scatter_coords
+
+    vis_mk = MagicMock()
+    assert _resolve_visitor_method(vis_mk, "visit_Missing") is None
+    vis_mk._mock_children["visit_Hit"] = lambda *a: "ok"
+    assert _resolve_visitor_method(vis_mk, "visit_Hit") is not None
+    vis_mk._mock_children["visit_NonCall"] = 123
+    assert _resolve_visitor_method(vis_mk, "visit_NonCall") is None
+
+    class _DataVisitor:
+        """Visitor stub with callable and non-callable class data attributes."""
+
+        visit_Custom = len
+        visit_NonCallData = 42
+
+        def visit(self, node: BackendArg) -> BackendArg:
+            """Visit `node`.
+
+            Args:
+                node (BackendArg): Candidate node.
+
+            Returns:
+                BackendArg: Unchanged node.
+            """
+            return node
+
+    assert _resolve_visitor_method(_DataVisitor(), "visit_Custom") is len
+    assert _resolve_visitor_method(_DataVisitor(), "visit_NonCallData") is None
+    assert _resolve_by_import("math.pi.imag") is None
+    with pytest.raises(AttributeError):
+        evaluate_safe_expression("x.nonexistent_attr_xyz", {"x": 123})
+    assert len(_extract_scatter_coords(np, [[0, 1]])) == 2
+    assert _extract_op_dispatch_meta({"target_api": "custom_op", "custom_code": "x", "is_method": True}) == (
+        "custom_op",
+        "x",
+        True,
+    )
+    assert _extract_op_dispatch_meta({"target_api": "", "custom_code": None, "is_method": False}) == (
+        "",
+        None,
+        False,
+    )
+
+    custom_arr_mod = MagicMock(spec=["asarray", "zeros"])
+    assert _resolve_eager_mod(custom_arr_mod) is custom_arr_mod
 
 
 def test_generator_mixins_get_eager_adapter_variants() -> None:

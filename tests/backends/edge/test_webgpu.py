@@ -1381,32 +1381,7 @@ def test_webgpu_custom_strides_and_non_contiguous() -> None:
 
 def test_wgsl_shader_compliance() -> None:
     """Verify emitted WGSL compute shaders against ml-ecosystem-snapshots WGSL compliance checker."""
-    import importlib.util
-    import os
-
-    try:
-        from ml_ecosystem_snapshots.compliance import check_wgsl_shader_compliance
-    except SyntaxError:
-        comp_path = os.path.abspath(
-            os.path.join(
-                os.path.dirname(__file__),
-                "..",
-                "..",
-                "..",
-                "..",
-                "ml-ecosystem-snapshots",
-                "src",
-                "ml_ecosystem_snapshots",
-                "compliance.py",
-            )
-        )
-        spec = importlib.util.spec_from_file_location("_mes_compliance", comp_path)
-        assert spec is not None and spec.loader is not None
-        comp_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(comp_mod)
-        from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-
-        check_wgsl_shader_compliance = adapt_backend_module(comp_mod).require_op("check_wgsl_shader_compliance")
+    from ml_ecosystem_snapshots.compliance import check_wgsl_shader_compliance
 
     # Standard WGSL compute shader
     wgsl_source = """
@@ -1420,4 +1395,4 @@ def test_wgsl_shader_compliance() -> None:
     }
     """
     res = check_wgsl_shader_compliance(wgsl_source)
-    assert bool(res["is_compliant"] if isinstance(res, dict) else res.is_compliant) is True
+    assert res.is_compliant is True

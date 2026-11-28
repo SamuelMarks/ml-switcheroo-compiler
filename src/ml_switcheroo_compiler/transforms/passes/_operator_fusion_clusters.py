@@ -178,9 +178,8 @@ def _try_fuse_cluster_step(graph: IRGraph, consumer_counts: dict[str, int]) -> b
             continue
         for i, inp_id in enumerate(list(node.inputs)):
             producer = graph.nodes.get(inp_id)
-            if not _is_fusable_elementwise_node(producer) or consumer_counts.get(inp_id, 0) != 1:
+            if producer is None or not _is_fusable_elementwise_node(producer) or consumer_counts.get(inp_id, 0) != 1:
                 continue
-            assert producer is not None
             p_shape = producer.shape_metadata
             n_shape = node.shape_metadata
             if p_shape and n_shape and p_shape != n_shape:

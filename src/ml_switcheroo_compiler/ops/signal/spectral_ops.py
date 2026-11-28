@@ -12,6 +12,7 @@ from ml_switcheroo_compiler.backends.registry import (
     unpack_pair,
 )
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
@@ -290,7 +291,9 @@ def stft(x: Tensor, nfft: int, noverlap: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Stft", (x.data if type(x).__name__ == "Tensor" else x), nfft=nfft, noverlap=noverlap)
+        data = backend.execute_op(
+            "Stft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
+        )
         out_shape = extract_shape(data, coerce_shape(Stft().infer_shape(x, nfft=nfft, noverlap=noverlap)))
         return Tensor(data, TensorConfig(out_shape, x.dtype, x.device))
     out_shape = coerce_shape(Stft().infer_shape(x, nfft=nfft, noverlap=noverlap))
@@ -317,7 +320,7 @@ def istft(x: Tensor, nfft: int, noverlap: int = 0) -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         data = backend.execute_op(
-            "Istft", (x.data if type(x).__name__ == "Tensor" else x), nfft=nfft, noverlap=noverlap
+            "Istft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
         )
         out_shape = extract_shape(data, coerce_shape(Istft().infer_shape(x, nfft=nfft, noverlap=noverlap)))
         return Tensor(data, TensorConfig(out_shape, x.dtype, x.device))

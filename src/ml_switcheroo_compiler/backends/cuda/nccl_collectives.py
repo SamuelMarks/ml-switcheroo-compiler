@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import types
 import typing
 
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_int
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand, coerce_int
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 
@@ -21,6 +22,7 @@ NCCL_SUM: int = 0
 NCCL_PROD: int = 1
 NCCL_MAX: int = 2
 NCCL_MIN: int = 3
+_CDLL_TYPE: type[ctypes.CDLL] = ctypes.CDLL
 
 
 class _NcclUniqueId(ctypes.Structure):
@@ -51,6 +53,41 @@ class _CtypesFuncProtocol(typing.Protocol):
         ...
 
 
+def _narrow_c_fn(cand_fn: BackendOperand | _CtypesFuncProtocol) -> _CtypesFuncProtocol:
+    """Validate that `cand_fn` satisfies `_CtypesFuncProtocol`.
+
+    Args:
+        cand_fn (BackendOperand | _CtypesFuncProtocol): Candidate C function pointer or mock.
+
+    Returns:
+        _CtypesFuncProtocol: Validated ctypes callable.
+    """
+    from unittest.mock import NonCallableMock
+
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if isinstance(cand_fn, NonCallableMock) and is_mock_with_attrs(cand_fn, "argtypes"):
+        _CtypesFuncProtocol.register(NonCallableMock)
+    if not isinstance(cand_fn, _CtypesFuncProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="backends.cuda.nccl",
+                    invariant="_CtypesFuncProtocol",
+                    context=describe_type_name(cand_fn),
+                )
+            )
+        )
+    return cand_fn
+
+
 def _get_c_fn(lib: BackendArg, name: str) -> _CtypesFuncProtocol:
     """Retrieve a ctypes function symbol by name.
 
@@ -60,13 +97,18 @@ def _get_c_fn(lib: BackendArg, name: str) -> _CtypesFuncProtocol:
 
     Returns:
         _CtypesFuncProtocol: Typed ctypes callable.
-    """
-    from unittest.mock import NonCallableMock
 
-    _CtypesFuncProtocol.register(NonCallableMock)
-    raw: BackendArg | _CtypesFuncProtocol = adapt_backend_module(lib).require_symbol(name)
-    assert isinstance(raw, _CtypesFuncProtocol)
-    return raw
+    Raises:
+        AttributeError: If `name` is not exposed on `lib`.
+    """
+    from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
+
+    if isinstance(lib, _CDLL_TYPE):
+        return _narrow_c_fn(lib[name])
+    found_c, resolved_c = read_bound_member(lib, name)
+    if not found_c or isinstance(resolved_c, types.ModuleType):
+        raise AttributeError(name)
+    return _narrow_c_fn(resolved_c)
 
 
 class NCCLDriver:

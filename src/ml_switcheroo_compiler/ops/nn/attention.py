@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
@@ -26,10 +27,10 @@ def scaled_dot_product_attention(q: Tensor, k: Tensor, v: Tensor, scale_factor: 
         backend = get_active_backend()
         data = backend.execute_op(
             "ScaledDotProductAttention",
-            (q.data if type(q).__name__ == "Tensor" else q),
-            (k.data if type(k).__name__ == "Tensor" else k),
-            (v.data if type(v).__name__ == "Tensor" else v),
-            (scale_factor.data if type(scale_factor).__name__ == "Tensor" else scale_factor),
+            (q.data if describe_type_name(q) == "Tensor" else q),
+            (k.data if describe_type_name(k) == "Tensor" else k),
+            (v.data if describe_type_name(v) == "Tensor" else v),
+            (scale_factor.data if describe_type_name(scale_factor) == "Tensor" else scale_factor),
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(q)), q.dtype, q.device))
     return _emit_shape_node("ScaledDotProductAttention", [q, k, v, scale_factor], {}, q.shape, q.dtype)

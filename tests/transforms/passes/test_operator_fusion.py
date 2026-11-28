@@ -5,7 +5,7 @@ from __future__ import annotations
 import typing
 
 import pytest
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, IRGraph, LogicalGraph, LogicalNode
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.core.shape import OpValue
@@ -722,7 +722,7 @@ class _TestOperatorFusionAllRemainingBranchesState(typing.TypedDict, total=False
     VerticalFusionPass: type
     fuse_conv_bias_relu: EagerBoundCallable
     fuse_elementwise_activation: EagerBoundCallable
-    g_conv_out: EagerTensorProtocol
+    g_conv_out: IRGraph
     min_g: EagerTensorProtocol | OpValue
     operator_fusion_pass: EagerBoundCallable
     patch: EagerBoundCallable

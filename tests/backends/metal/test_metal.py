@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
 import typing
@@ -88,7 +89,7 @@ def test_metal_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "listdir", lambda p: ["ignore.txt", "invalid.yaml"])
 
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value=["not_a_dict"]):
             gen = MetalCodeGenerator(IRGraph())
             assert gen.config.templates == {}
@@ -97,7 +98,7 @@ def test_metal_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os.path, "isdir", lambda p: False)
     monkeypatch.setattr(os.path, "exists", lambda p: True)
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value={"other_key": 123}):
             gen2 = MetalCodeGenerator(IRGraph())
             assert gen2.config.templates == {}

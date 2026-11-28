@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
@@ -30,7 +29,7 @@ def _pshuffle(
     if adapt_backend_module(backend_module).has_symbol("lax") and adapt_backend_module(
         adapt_backend_module(backend_module).require_symbol("lax")
     ).has_symbol("pshuffle"):
-        return adapt_backend_module(backend_module).require_symbol("lax").pshuffle(*args, **kwargs)
+        return adapt_backend_module(backend_module).require_op("lax.pshuffle")(*args, **kwargs)
     return args[0] if args else None
 
 

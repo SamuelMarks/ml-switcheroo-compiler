@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-import glob  # noqa: F401
-import os  # noqa: F401
-import shutil  # noqa: F401
+import glob as glob
+import os as os
+import shutil as shutil
 import typing
 
 from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
 from ml_switcheroo_compiler.core.config import config as core_config
-from ml_switcheroo_compiler.core.dtype import DType  # noqa: F401
+from ml_switcheroo_compiler.core.dtype import DType as DType
 from ml_switcheroo_compiler.core.shape import OpValue
-from ml_switcheroo_compiler.core.tensor import Tensor  # noqa: F401
-from ml_switcheroo_compiler.ops.base import OpDef, register_op  # noqa: F401
-from ml_switcheroo_compiler.serialization.formats.h5 import H5WeightFormat  # noqa: F401
-from ml_switcheroo_compiler.serialization.formats.safetensors import SafetensorsWeightFormat  # noqa: F401
-from ml_switcheroo_compiler.serialization.utils import load_npz  # noqa: F401
+from ml_switcheroo_compiler.core.tensor import Tensor as Tensor
+from ml_switcheroo_compiler.ops.base import OpDef as OpDef
+from ml_switcheroo_compiler.ops.base import register_op as register_op
+from ml_switcheroo_compiler.serialization.formats.h5 import H5WeightFormat as H5WeightFormat
+from ml_switcheroo_compiler.serialization.formats.safetensors import SafetensorsWeightFormat as SafetensorsWeightFormat
+from ml_switcheroo_compiler.serialization.utils import load_npz as load_npz
 
 
 @typing.runtime_checkable

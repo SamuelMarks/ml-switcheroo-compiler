@@ -26,15 +26,29 @@ def _load_prefix_functions() -> dict[str, TypedVariadicCallable[BackendArg]]:
     Returns:
         Dictionary mapping function names to callable functions.
     """
+    import importlib.util
+    import os
+    import tempfile
+
+    from ml_switcheroo_compiler.backends.eager_registry import require_callable
+    from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+
     gen = KerasCodeGenerator(IRGraph())
     imports = gen._resolve_imports()
     code_str = "\n".join(imports)
-    namespace: dict[str, TypedVariadicCallable[BackendArg]] = {}
-    exec(code_str, namespace)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fpath = os.path.join(tmpdir, "keras_prefix_gen.py")
+        with open(fpath, "w", encoding="utf-8") as fh:
+            fh.write(code_str + "\n")
+        spec = importlib.util.spec_from_file_location("keras_prefix_gen", fpath)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    adapter = adapt_backend_module(mod)
     return {
-        "keras_median_filter": namespace["keras_median_filter"],
-        "keras_gaussian_blur": namespace["keras_gaussian_blur"],
-        "keras_elastic_transform": namespace["keras_elastic_transform"],
+        "keras_median_filter": require_callable(adapter.require_symbol("keras_median_filter")),
+        "keras_gaussian_blur": require_callable(adapter.require_symbol("keras_gaussian_blur")),
+        "keras_elastic_transform": require_callable(adapter.require_symbol("keras_elastic_transform")),
     }
 
 

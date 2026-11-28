@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -16,6 +14,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.edge.wgsl_ast import WGSLEmitter
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
 
 
@@ -54,20 +53,36 @@ def _as_wgsl_visit_result(val: BackendArg) -> tuple[list[str], str, str, str]:
     Returns:
         tuple[list[str], str, str, str]: Typed WGSL lines and dispatch dimensions.
     """
-    assert isinstance(val, tuple) and len(val) == 4
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, tuple) or len(val) != 4 or not isinstance(val[0], list):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="backends.edge.webgpu",
+                    invariant="wgsl_visit_result_tuple4",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     raw_lines = val[0]
-    assert isinstance(raw_lines, list)
     return [str(x) for x in raw_lines], str(val[1]), str(val[2]), str(val[3])
 
 
 class _WebGPUGenBase(BaseGenerator):
     """Base WebGPU WGSL generator layer managing bindings, strides, and offset math."""
 
-    def __init__(self, graph: IRGraph, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
+    def __init__(self, graph: GraphInputType, delegates: list[CodeGeneratorVisitor] | None = None) -> None:
         """Initialize WebGPUCodeGenerator.
 
         Args:
-            graph (IRGraph): The IR graph to process.
+            graph (GraphInputType): The IR graph or ProvenGraph to process.
             delegates (list[CodeGeneratorVisitor] | None): Visitor delegates.
         """
         super().__init__(graph, delegates)

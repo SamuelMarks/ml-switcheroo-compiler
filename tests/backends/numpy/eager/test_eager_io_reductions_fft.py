@@ -4,12 +4,17 @@
 from __future__ import annotations
 
 import importlib
+import types
 
 import numpy as np
 import pytest
 
 import ml_switcheroo_compiler.backends.eager.reference_math.reductions as red
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, numpy_eager_registry
+from ml_switcheroo_compiler.backends.eager_registry import (
+    BackendArg,
+    EagerTensorProtocol,
+    numpy_eager_registry,
+)
 from ml_switcheroo_compiler.ops.configs import WindowConfig
 from tests.testing_utils import MockTestStub, adapt_backend_module, require_callable
 
@@ -322,7 +327,7 @@ def test_math_misc_np_ops() -> None:
             """
             pass
 
-    b: BackendArg = None
+    b: types.ModuleType | None = None
     orig_rmm = ops.RawMatMul
     orig_sdmm = ops.SparseDenseMatMul
     try:
@@ -336,11 +341,12 @@ def test_math_misc_np_ops() -> None:
         pytest.MonkeyPatch().setattr(ops, "WriteFile", FakeThrowingClass, raising=False)
         pytest.MonkeyPatch().setattr(ops, "ConfusionMatrix", FakeThrowingClass, raising=False)
         pytest.MonkeyPatch().setattr(ops, "DecodeCsv", FakeThrowingClass, raising=False)
-        b = (
+        raw_b: EagerTensorProtocol | types.ModuleType | None = (
             adapt_backend_module(math_misc).require_symbol("DummyBackend")()
             if adapt_backend_module(math_misc).has_symbol("DummyBackend")
             else None
         )
+        b = raw_b if isinstance(raw_b, types.ModuleType) else None
         math_misc._np_rawmatmul(b, np.ones((2, 2)), np.ones((2, 2)))
         math_misc._np_sparsedensematmul(b, np.ones((2, 2)), np.ones((2, 2)))
         with pytest.raises(RuntimeError):

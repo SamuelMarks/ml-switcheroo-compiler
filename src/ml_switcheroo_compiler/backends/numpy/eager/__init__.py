@@ -1,14 +1,12 @@
-# ruff: noqa: E402
 """Numpy eager backend initialization."""
 
 from __future__ import annotations
 
+import importlib
 import re
 import typing
 
 import numpy as np
-
-_np_module = np
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -16,6 +14,8 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     numpy_eager_registry,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+
+_np_module = np
 
 
 @typing.runtime_checkable
@@ -48,16 +48,16 @@ def ensure_ndarray(
     return unwrapped if isinstance(unwrapped, np.ndarray) else np.asarray(unwrapped)
 
 
-import ml_switcheroo_compiler.backends.eager  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager._indexing_parsing_utils  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.advanced_indexing  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.distributed  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.indexing  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.io_ops  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.scipy_bessel_poly_kernels  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.scipy_linalg_kernels  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.scipy_ndimage_kernels  # noqa: E402, F401
-import ml_switcheroo_compiler.backends.numpy.eager.scipy_special_kernels  # noqa: E402, F401
+importlib.import_module("ml_switcheroo_compiler.backends.eager")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager._indexing_parsing_utils")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.advanced_indexing")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.distributed")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.indexing")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.io_ops")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.scipy_bessel_poly_kernels")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.scipy_linalg_kernels")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.scipy_ndimage_kernels")
+importlib.import_module("ml_switcheroo_compiler.backends.numpy.eager.scipy_special_kernels")
 
 
 def execute_op(

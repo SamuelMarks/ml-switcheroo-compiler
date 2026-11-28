@@ -1,9 +1,10 @@
-# ruff: noqa: E402
 """Operations and utilities for `ml_switcheroo_compiler.backends.mlx.generator`."""
 
 from __future__ import annotations
 
 from types import ModuleType
+
+from ml_switcheroo_ir import IRGraph
 
 from ml_switcheroo_compiler.backends.base_generator import ClassBasedGenerator
 from ml_switcheroo_compiler.backends.common.generator_mixins import get_shared_ast_visitors
@@ -89,8 +90,6 @@ _MLX_MFCC_TMPL = """def mlx_mfcc(spectrogram, config):
     dct_mat[0, :] = dct_mat[0, :] * 0.7071067811865476
     return mx.matmul(log_mel, dct_mat.T)
 """
-
-from ml_switcheroo_ir import IRGraph
 
 _MLX_POWER_ITERATION_TMPL = """def mlx_power_iteration(w, num_iters, u=None):
     import mlx.core as mx
@@ -481,7 +480,7 @@ class MLXCodeGenerator(ClassBasedGenerator):
         """
         import mlx.core as mx
 
-        from ml_switcheroo_compiler.backends.adapter_bindings import read_static_attr
+        from ._runtime_protocol import extract_mlx_dtypes
 
         return StaticEagerBackendAdapter(
             backend_name="mlx",
@@ -507,19 +506,7 @@ class MLXCodeGenerator(ClassBasedGenerator):
                 "zeros": mx.zeros,
                 "ones": mx.ones,
             },
-            dtypes={
-                "float16": read_static_attr(mx, "float16")[1],
-                "float32": read_static_attr(mx, "float32")[1],
-                "bfloat16": read_static_attr(mx, "bfloat16")[1],
-                "int8": read_static_attr(mx, "int8")[1],
-                "int16": read_static_attr(mx, "int16")[1],
-                "int32": read_static_attr(mx, "int32")[1],
-                "int64": read_static_attr(mx, "int64")[1],
-                "uint8": read_static_attr(mx, "uint8")[1],
-                "bool": read_static_attr(mx, "bool_")[1],
-                "bool_": read_static_attr(mx, "bool_")[1],
-                "complex64": read_static_attr(mx, "complex64")[1],
-            },
+            dtypes=extract_mlx_dtypes(mx),
             submodules={
                 "linalg": mx.linalg,
                 "fft": mx.fft,

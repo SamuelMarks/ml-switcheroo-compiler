@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
 from ml_switcheroo_compiler.backends.registry import coerce_operand_list, get_active_backend
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType

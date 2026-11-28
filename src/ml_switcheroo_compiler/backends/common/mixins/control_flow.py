@@ -6,7 +6,7 @@ import typing
 
 from ml_switcheroo_ir import IRNode
 
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, require_callable
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 from .common import CommonASTVisitor
 
@@ -25,13 +25,16 @@ class ControlFlowASTVisitor(CommonASTVisitor):
             sub_graph (BackendArg): Subgraph to emit.
             input_prefix (str): Optional input argument prefix.
         """
+        from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
+        from ml_switcheroo_compiler.backends.generator_mixins import GeneratorLifecycleMixin
         from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
         from ml_switcheroo_compiler.ir.core import ensure_graph
 
         sub_gen = type(self.generator)(ensure_graph(sub_graph))
         sub_gen.indent_level = self.generator.indent_level
-        visitor = require_callable(CodeGeneratorVisitor)(sub_gen)
-        visitor.generate_body(input_prefix)
+        if isinstance(sub_gen, (BaseGenerator, GeneratorLifecycleMixin)):
+            visitor = CodeGeneratorVisitor(sub_gen)
+            visitor.generate_body(input_prefix)
         for line in sub_gen.code[1:]:
             self.generator.add_line(line)
 

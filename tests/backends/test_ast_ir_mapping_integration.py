@@ -9,10 +9,10 @@ from unittest.mock import MagicMock
 
 import libcst as cst
 import pytest
-from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode
 
 from ml_switcheroo_compiler.backends.ast_to_ir import parse_ast_to_ir
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand
 from ml_switcheroo_compiler.backends.ir_to_ast import (
     _build_attribute_chain,
     _emit_call_args,
@@ -32,7 +32,20 @@ from ml_switcheroo_compiler.backends.mapping_loader import (
 )
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 from ml_switcheroo_compiler.ir.core import ensure_attrs
-from tests.testing_utils import EagerTensorProtocol, MockTestStub, adapt_backend_module, coerce_numeric
+from tests.testing_utils import MockTestStub, adapt_backend_module, coerce_numeric
+
+
+def _require_subgraph(val: AttributeValue) -> LogicalGraph:
+    """Validate and narrow a node attribute value to `LogicalGraph`.
+
+    Args:
+        val (AttributeValue): Node attribute candidate holding a subgraph.
+
+    Returns:
+        LogicalGraph: Verified subgraph instance.
+    """
+    assert isinstance(val, LogicalGraph)
+    return val
 
 
 class _TestMappingLoaderResolutionAndDispatchState(typing.TypedDict, total=False):
@@ -41,7 +54,7 @@ class _TestMappingLoaderResolutionAndDispatchState(typing.TypedDict, total=False
     f1: str
     f2: str
     f3: str
-    mock_mod: EagerTensorProtocol
+    mock_mod: MagicMock
 
 
 def _test_mapping_loader_resolution_and_dispatch_part_1(_state: _TestMappingLoaderResolutionAndDispatchState) -> None:
@@ -141,15 +154,15 @@ def _test_mapping_loader_resolution_and_dispatch_part_3(_state: _TestMappingLoad
     """
     f1, f2, f3 = _state["f1"], _state["f2"], _state["f3"]
     try:
-        t1: dict[str, BackendArg] = {}
+        t1: dict[str, BackendOperand] = {}
         _read_and_merge(f1, t1)
         assert "not_dict" in t1
 
-        t2: dict[str, BackendArg] = {}
+        t2: dict[str, BackendOperand] = {}
         _read_and_merge(f2, t2)
         assert "OpA" in t2
 
-        t3: dict[str, BackendArg] = {}
+        t3: dict[str, BackendOperand] = {}
         _read_and_merge(f3, t3)
         assert t3 == {}
     finally:
@@ -161,7 +174,7 @@ def _test_mapping_loader_resolution_and_dispatch_part_3(_state: _TestMappingLoad
             f.write("ignored")
         with open(os.path.join(tmpdir, "valid.yaml"), "w") as f:
             f.write("OpB: {target_api: b.c}\n")
-        target_dict: dict[str, BackendArg] = {}
+        target_dict: dict[str, BackendOperand] = {}
         _load_yaml_dir(tmpdir, target_dict)
         assert "OpB" in target_dict
 
@@ -388,11 +401,7 @@ def _test_ast_to_ir_lowering_and_scoping_part_2(_state: _TestAstToIrLoweringAndS
         _state: Shared test state dictionary.
     """
     nodes = _state["nodes"]
-    assert any(
-        adapt_backend_module(n).require_symbol("attributes").get("param_name") == "name"
-        and adapt_backend_module(n).require_symbol("attributes").get("value") is None
-        for n in nodes
-    )
+    assert any(n.attributes.get("param_name") == "name" and n.attributes.get("value") is None for n in nodes)
 
     # 2. Binary operations (+, -, *, /, **, %, and unknown operator)
     src_binops = """
@@ -558,14 +567,8 @@ def test_ast_to_ir_control_flow_subgraphs() -> None:
     cond_node = next(n for n in g_cond.nodes.values() if n.op_type == "Cond")
     assert "true_branch" in cond_node.attributes
     assert "false_branch" in cond_node.attributes
-    assert any(
-        n.op_type == "Add"
-        for n in adapt_backend_module(cond_node.attributes["true_branch"]).require_symbol("nodes").values()
-    )
-    assert any(
-        n.op_type == "Sub"
-        for n in adapt_backend_module(cond_node.attributes["false_branch"]).require_symbol("nodes").values()
-    )
+    assert any(n.op_type == "Add" for n in _require_subgraph(cond_node.attributes["true_branch"]).nodes.values())
+    assert any(n.op_type == "Sub" for n in _require_subgraph(cond_node.attributes["false_branch"]).nodes.values())
 
     src_while = """def loop_fn(cond, x):
     while cond:
@@ -575,10 +578,7 @@ def test_ast_to_ir_control_flow_subgraphs() -> None:
     g_while = parse_ast_to_ir(src_while)
     while_node = next(n for n in g_while.nodes.values() if n.op_type == "WhileLoop")
     assert "body_subgraph" in while_node.attributes
-    assert any(
-        n.op_type == "Add"
-        for n in adapt_backend_module(while_node.attributes["body_subgraph"]).require_symbol("nodes").values()
-    )
+    assert any(n.op_type == "Add" for n in _require_subgraph(while_node.attributes["body_subgraph"]).nodes.values())
 
     src_for = """def scan_fn(items, accum):
     for item in items:
@@ -589,10 +589,7 @@ def test_ast_to_ir_control_flow_subgraphs() -> None:
     scan_node = next(n for n in g_for.nodes.values() if n.op_type == "Scan")
     assert "body_subgraph" in scan_node.attributes
     assert scan_node.attributes["target_var"] == "item"
-    assert any(
-        n.op_type == "Add"
-        for n in adapt_backend_module(scan_node.attributes["body_subgraph"]).require_symbol("nodes").values()
-    )
+    assert any(n.op_type == "Add" for n in _require_subgraph(scan_node.attributes["body_subgraph"]).nodes.values())
 
     # Compound test expression in If
     src_cond_expr = """def branch_expr(x, y):
@@ -671,10 +668,8 @@ def test_ast_to_ir_exception_handling_and_roundtrip_control_flow() -> None:
     try_node = next(n for n in g.nodes.values() if n.op_type == "TryExcept")
     assert "try_subgraph" in try_node.attributes
     assert "fallback_subgraph" in try_node.attributes
-    assert any(
-        n.op_type == "Assert"
-        for n in adapt_backend_module(try_node.attributes["fallback_subgraph"]).require_symbol("nodes").values()
-    )
+    fallback_nodes = _require_subgraph(try_node.attributes["fallback_subgraph"]).nodes.values()
+    assert any(n.op_type == "Assert" for n in fallback_nodes)
 
 
 class _TestAstToIrScopedVisitorResolutionState(typing.TypedDict, total=False):

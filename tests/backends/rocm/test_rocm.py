@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import typing
 from unittest.mock import MagicMock, patch
@@ -19,7 +20,7 @@ from ml_switcheroo_compiler.backends.rocm.rocm import (
     _extract_kernel_name,
 )
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
-from tests.testing_utils import EagerTensorProtocol, MockTestStub, adapt_backend_module, require_callable
+from tests.testing_utils import MockTestStub, adapt_backend_module, require_callable
 
 
 def test_rocm_generator() -> None:
@@ -86,14 +87,14 @@ def test_rocm_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os.path, "isdir", lambda p: True)
     monkeypatch.setattr(os, "listdir", lambda p: ["ignore.txt", "invalid.yaml"])
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value=["not_a_dict"]):
             gen = RocmCodeGenerator(IRGraph())
             assert gen.config.templates == {}
     monkeypatch.setattr(os.path, "isdir", lambda p: False)
     monkeypatch.setattr(os.path, "exists", lambda p: True)
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value={"other_key": 123}):
             gen2 = RocmCodeGenerator(IRGraph())
             assert gen2.config.templates == {}
@@ -272,8 +273,8 @@ def test_rocm_expanded_templates() -> None:
 class _TestRocmAdditionalCoverageState(typing.TypedDict, total=False):
     """Typed shared state for `_test_rocm_additional_coverage` split helpers."""
 
-    mock_cupy: EagerTensorProtocol
-    mock_hiprtc: EagerTensorProtocol
+    mock_cupy: MagicMock
+    mock_hiprtc: MagicMock
     runner: ROCmRunner
     runner_avail: ROCmRunner
     runner_compile: ROCmRunner

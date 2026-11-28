@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from unittest.mock import MagicMock, patch
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import build_test_node
 
 
@@ -32,10 +33,10 @@ def test_mlx_eager_distributed_ops() -> None:
         t = mock_mx.array([1.0, 2.0, 3.0])
 
         # Should safely fallback or execute
-        assert type(_mlx_all_reduce(mock_mx, t)).__name__ == "MagicMock"
-        assert type(_mlx_all_gather(mock_mx, t)).__name__ == "MagicMock"
-        assert type(_mlx_all_to_all(mock_mx, t)).__name__ == "MagicMock"
-        assert type(_mlx_reduce_scatter(mock_mx, t)).__name__ == "MagicMock"
+        assert describe_type_name(_mlx_all_reduce(mock_mx, t)) == "MagicMock"
+        assert describe_type_name(_mlx_all_gather(mock_mx, t)) == "MagicMock"
+        assert describe_type_name(_mlx_all_to_all(mock_mx, t)) == "MagicMock"
+        assert describe_type_name(_mlx_reduce_scatter(mock_mx, t)) == "MagicMock"
 
 
 def test_mlx_generator_distributed_ops() -> None:

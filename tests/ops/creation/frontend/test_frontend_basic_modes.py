@@ -93,12 +93,26 @@ def test_frontend_basic_try_create_array_and_backend_array() -> None:
 
     be_val_err = MagicMock()
     be_val_err.array.side_effect = _side_effect_value_error
-    assert _try_create_array(be_val_err, [1, 2], None) == [[1, 2], "Any"]
+    assert _try_create_array(be_val_err, [1, 2], None) == [[1, 2], "object"]
+
+    import pytest
+
+    from ml_switcheroo_compiler.core.errors import CompilerError
+    from ml_switcheroo_compiler.ops.creation.api_basic import convert_to_numpy
 
     with ConfigContext(backend="numpy", eager_mode=True):
         created = _create_backend_array([1.0, 2.0], DType.Float32)
         assert isinstance(created, ShapeProtocol)
         assert tuple(created.shape) == (2,)
+        x_np = Tensor(created, TensorConfig((2,), DType.Float32, Device("cpu")))
+        with pytest.MonkeyPatch.context() as mp:
+            import ml_switcheroo_compiler.backends.registry as be_reg
+            import ml_switcheroo_compiler.ops.creation.api_basic as api_basic_mod
+
+            mp.setattr(be_reg, "get_active_backend", lambda: 123)
+            mp.setattr(api_basic_mod, "_is_numpy_method_obj", lambda _v: False)
+            with pytest.raises(CompilerError):
+                convert_to_numpy(x_np)
 
 
 def test_frontend_basic_like_ops_and_symbolic_array_emit_ir_nodes() -> None:

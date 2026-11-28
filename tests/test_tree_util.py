@@ -10,6 +10,7 @@ from ml_switcheroo_ir import LogicalGraph
 
 import ml_switcheroo_compiler.tree_util as tree_util_mod
 from ml_switcheroo_compiler.core.config import ConfigContext
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, emit_ir_node, get_op
 from ml_switcheroo_compiler.tracing.tracer import TracerTape
 from tests.testing_utils import coerce_numeric
@@ -102,7 +103,7 @@ def test_tree_mixed_keys_namedtuple_and_transpose() -> None:
     assert nt_leaves == [3, 7]
     nt_out = tree_util_mod.tree_unflatten(nt_def, [30, 70])
     assert nt_out == Pair(30, 70)
-    assert type(nt_out).__name__ == "Pair"
+    assert describe_type_name(nt_out) == "Pair"
 
     summed = tree_util_mod.tree_map(
         lambda a, b: a + b,

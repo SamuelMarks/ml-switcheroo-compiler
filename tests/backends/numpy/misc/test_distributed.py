@@ -190,10 +190,38 @@ def test_ipc_worker_retry_then_success() -> None:
 
     with patch("ml_switcheroo_compiler.backends.numpy.distributed.ipc.Client", new=MockClient):
         with patch("ml_switcheroo_compiler.backends.numpy.distributed.ipc.Listener") as MockListener:
-            mock_listener = MagicMock()
-            mock_listener.__enter__.return_value = mock_listener
-            mock_listener.accept.return_value.__enter__.return_value.recv.return_value = [np.array([1]), np.array([2])]
-            MockListener.return_value = mock_listener
+            import contextlib
+
+            class _MockListenerStub:
+                """Context-manager IPC listener stub."""
+
+                def __enter__(self) -> _MockListenerStub:
+                    """Enter listener context.
+
+                    Returns:
+                        _MockListenerStub: Active listener stub.
+                    """
+                    return self
+
+                def __exit__(self, *exc: BackendArg) -> None:
+                    """Exit listener context.
+
+                    Args:
+                        *exc (BackendArg): Exception info tuple.
+                    """
+                    del exc
+
+                def accept(self) -> contextlib.AbstractContextManager[MagicMock]:
+                    """Return a nullcontext wrapping a mock connection returning 2 numpy arrays.
+
+                    Returns:
+                        contextlib.AbstractContextManager[MagicMock]: Connection context manager.
+                    """
+                    conn = MagicMock()
+                    conn.recv.return_value = [np.array([1]), np.array([2])]
+                    return contextlib.nullcontext(conn)
+
+            MockListener.return_value = _MockListenerStub()
             _exchange_ipc_data_worker(1, 2, np.array([1]), 1.0, 0.001)
 
 

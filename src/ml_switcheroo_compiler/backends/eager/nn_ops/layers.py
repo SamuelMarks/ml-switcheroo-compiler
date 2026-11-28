@@ -801,7 +801,7 @@ def _np_alpha_dropout(
     rng = arr_mod.random.default_rng(int(coerce_int(seed_val)) if seed_val is not None else None)
     noise_shape_val = kwargs.get("noise_shape", None)
     noise_shape = noise_shape_val if isinstance(noise_shape_val, tuple) else x_arr.shape
-    mask = rng.binomial(1, 1.0 - rate, size=noise_shape)
+    mask = adapt_backend_module(rng).require_op("binomial")(1, 1.0 - rate, size=noise_shape)
     a = 1.0 / arr_mod.sqrt(1.0 - rate + rate * rate * alpha_p * alpha_p)
     b = -a * alpha_p * rate
     return _ensure_arr(a * (arr_mod.multiply(x_arr, mask) + alpha_p * (1.0 - mask)) + b)
@@ -857,7 +857,7 @@ def _np_dropout(
     rng = arr_mod.random.default_rng(int(coerce_int(seed_val)) if seed_val is not None else None)
     noise_shape_val = kwargs.get("noise_shape", None)
     noise_shape = noise_shape_val if isinstance(noise_shape_val, tuple) else x_arr.shape
-    mask = rng.binomial(1, 1.0 - rate_f, size=noise_shape)
+    mask = adapt_backend_module(rng).require_op("binomial")(1, 1.0 - rate_f, size=noise_shape)
     return _ensure_arr(arr_mod.divide(arr_mod.multiply(x_arr, mask), 1.0 - rate_f))
 
 
@@ -971,7 +971,7 @@ def _np_rrelu(
             adapt_backend_module(backend_module).require_symbol("where")(x_data >= 0, x_data, x_data * alpha)
         )
 
-    alpha_arr = adapt_backend_module(backend_module).require_symbol("random").uniform(lower, upper, size=x_data.shape)
+    alpha_arr = adapt_backend_module(backend_module).require_op("random.uniform")(lower, upper, size=x_data.shape)
     return _ensure_arr(
         adapt_backend_module(backend_module).require_symbol("where")(x_data >= 0, x_data, x_data * alpha_arr)
     )

@@ -7,6 +7,7 @@ import typing
 
 import yaml
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.transforms.passes.config_models import (
     ConvergenceCriteria,
     CostModelConfig,
@@ -17,6 +18,7 @@ from ml_switcheroo_compiler.transforms.passes.config_models import (
     PipelineStageModel,
     load_shape_learning_protocol,
 )
+from tests.testing_utils import get_module_file
 
 if typing.TYPE_CHECKING:
     pass
@@ -124,14 +126,14 @@ def test_load_bundled_pass_pipeline_yaml() -> None:
 def test_load_shape_learning_protocol() -> None:
     """Test load_shape_learning_protocol loader function."""
     cfg = load_shape_learning_protocol()
-    assert type(cfg).__name__ == "ShapeLearningProtocolConfig"
+    assert describe_type_name(cfg) == "ShapeLearningProtocolConfig"
 
     yaml_path = os.path.join(
         os.path.dirname(__file__),
         "../../../src/ml_switcheroo_compiler/transforms/passes/shape_learning_protocol.yaml",
     )
     cfg_custom = load_shape_learning_protocol(path=yaml_path)
-    assert type(cfg_custom).__name__ == "ShapeLearningProtocolConfig"
+    assert describe_type_name(cfg_custom) == "ShapeLearningProtocolConfig"
 
 
 def test_device_mesh_partitioning_config_custom_path() -> None:
@@ -139,6 +141,6 @@ def test_device_mesh_partitioning_config_custom_path() -> None:
     import ml_switcheroo_compiler.transforms.passes.config_models as cm
     from ml_switcheroo_compiler.transforms.passes.config_models import load_mesh_partitioning
 
-    real_path = os.path.join(os.path.dirname(cm.__file__), "spmd_mappings", "mesh_partitioning.yaml")
+    real_path = os.path.join(os.path.dirname(get_module_file(cm)), "spmd_mappings", "mesh_partitioning.yaml")
     cfg = load_mesh_partitioning(path=real_path)
-    assert type(cfg).__name__ == "DeviceMeshPartitioningConfig"
+    assert describe_type_name(cfg) == "DeviceMeshPartitioningConfig"

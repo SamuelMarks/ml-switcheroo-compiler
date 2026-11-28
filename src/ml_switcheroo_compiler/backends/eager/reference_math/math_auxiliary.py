@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 @global_eager_registry.register("ConstantOfShape")
@@ -120,7 +121,7 @@ def _np_rand(
             dt = "int8"
     return (
         adapt_backend_module(backend_module)
-        .require_symbol("array")(adapt_backend_module(backend_module).require_symbol("random").rand(*args))
+        .require_symbol("array")(adapt_backend_module(backend_module).require_op("random.rand")(*args))
         .astype(dt)
     )
 
@@ -271,7 +272,7 @@ def _logspace(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    if args and type(args[0]).__name__ == "SpaceConfig":
+    if args and describe_type_name(args[0]) == "SpaceConfig":
         c = args[0]
         return adapt_backend_module(arr_mod).require_symbol("logspace")(
             start,

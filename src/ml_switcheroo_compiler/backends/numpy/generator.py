@@ -12,6 +12,7 @@ from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_sh
 from ml_switcheroo_compiler.backends.mapping_loader import load_backend_mappings
 from ml_switcheroo_compiler.backends.protocols import EagerBackendAdapter, adapt_backend_module
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 from ml_switcheroo_compiler.interpreter.evaluator import TensorLike
 
 from .numpy_mixins import NumpyScatterVisitor
@@ -112,11 +113,11 @@ class NumpyGenerator(
 ):
     """Generate NumPy python code from IR."""
 
-    def __init__(self, graph: IRGraph) -> None:
-        """Initialize the NumPy generator with an IR graph.
+    def __init__(self, graph: GraphInputType) -> None:
+        """Initialize the NumPy generator with an IR graph or ProvenGraph.
 
         Args:
-            graph (IRGraph): The IR graph to generate code from.
+            graph (GraphInputType): The IR graph or ProvenGraph to generate code from.
         """
         super().__init__(graph)
         from ml_switcheroo_compiler.backends.mapping_loader import load_backend_mappings
@@ -153,12 +154,9 @@ class NumpyGenerator(
         Returns:
             ModuleType: The numpy module.
         """
-        import sys
-
         import numpy as np
 
-        _ = np
-        return sys.modules["numpy"]
+        return np
 
     @classmethod
     def get_scipy_module(cls, submodule: str = "special") -> ModuleType:
@@ -382,11 +380,11 @@ class NumpyGenerator(
             ElementwiseUnaryDictionary,
             LinearAlgebraDictionary,
             ReductionDictionary,
-            verify_core_eager_typeclass,
+            require_core_eager_typeclass,
         )
 
         np_adapter = adapt_backend_module(np, backend_name="numpy")
-        tc_dict = verify_core_eager_typeclass(
+        tc_dict = require_core_eager_typeclass(
             CoreEagerDictionary[BackendOperand](
                 creation=CreationDictionary[BackendOperand](
                     zeros_fn=lambda shape, dtype: np_adapter.require_op("zeros")(shape, dtype=dtype),

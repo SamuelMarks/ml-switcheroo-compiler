@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import logging
 import types
-import typing  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,

@@ -53,8 +53,9 @@ def _normalize_k(k: OpValue) -> OpValue:
     """
     raw_k: OpValue | _ArrayCallableProtocol | _ItemCallableProtocol = k
     if not isinstance(raw_k, tuple) and isinstance(raw_k, _ArrayCallableProtocol):
-        arr_fn = raw_k.__array__
-        raw_k = arr_fn()
+        from ml_switcheroo_compiler.ops.creation.api_basic import _create_backend_array
+
+        raw_k = _create_backend_array(k, None)
     if isinstance(raw_k, _ItemCallableProtocol):
         return int(coerce_int(raw_k.item()))
     try:

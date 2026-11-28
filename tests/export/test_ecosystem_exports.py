@@ -70,7 +70,7 @@ def test_export_to_protobuf() -> None:
 
 
 def test_ecosystem_snapshots_v008_proofs_and_identifiers() -> None:
-    """Verify ml-ecosystem-snapshots v0.0.8 ProvenSnapshot, identifier parsers, and Valid/Ok outcomes."""
+    """Verify ml-ecosystem-snapshots v0.0.9 ProvenSnapshot, identifier parsers, and Valid/Ok outcomes."""
     from ml_ecosystem_snapshots import (
         Err,
         Ok,
@@ -81,6 +81,7 @@ def test_ecosystem_snapshots_v008_proofs_and_identifiers() -> None:
         prove_envelope_valid,
         prove_hydrated_refs,
     )
+    from ml_switcheroo_ir.schema.ghost import SnapshotEnvelope
 
     fw_ok = parse_framework_id("torch")
     fw_err = parse_framework_id("")
@@ -90,14 +91,14 @@ def test_ecosystem_snapshots_v008_proofs_and_identifiers() -> None:
     assert isinstance(api_ok, Ok)
 
     ref = _create_sample_ghost_ref("matmul")
-    envelope_payload = {
-        "schema_version": "2.0.0",
-        "framework": "torch",
-        "version": "2.4.0",
-        "categories": {"linalg": [ref.model_dump(mode="json")]},
-    }
+    envelope_payload = SnapshotEnvelope(
+        schema_version="2.0.0",
+        target="torch",
+        version="2.4.0",
+        categories={"linalg": [ref]},
+    )
     env_res = prove_envelope_valid(envelope_payload)
-    assert isinstance(env_res, Ok)
+    assert isinstance(env_res, Valid)
     assert isinstance(env_res.value, ProvenSnapshot)
 
     hydrated_res = prove_hydrated_refs(env_res.value)

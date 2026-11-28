@@ -20,6 +20,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 from ml_switcheroo_compiler.core._shape_protocols import DataHolderProtocol, DTypeHolderProtocol
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ir.shape_system import SymNode
@@ -255,7 +256,9 @@ class _MockJaxArray(np.ndarray[tuple[int, ...], np.dtype[np.float64]]):
 
 
 class MockTestStub(types.ModuleType):
-    """Typed test-double base class satisfying `ModuleType` and `OpValue`."""
+    """Typed test-double base class satisfying `ModuleType`, `OpValue`, and `ExplicitSymbolTableProtocol`."""
+
+    _stub_symbols: dict[str, BackendOperand | types.ModuleType]
 
     def __new__(cls: type[_SelfStubT], *args: BackendOperand, **kwargs: BackendOperand) -> _SelfStubT:
         """Allocate and initialize module namespace so subclasses need not call `super().__init__`.
@@ -269,7 +272,8 @@ class MockTestStub(types.ModuleType):
         """
         del args, kwargs
         inst = super().__new__(cls)
-        types.ModuleType.__init__(inst, cls.__name__)
+        super(MockTestStub, inst).__init__(describe_callable_name(cls))
+        super(MockTestStub, inst).__setattr__("_stub_symbols", {})
         return inst
 
     def __init__(self, name: str | None = None) -> None:
@@ -278,7 +282,47 @@ class MockTestStub(types.ModuleType):
         Args:
             name (str | None): Optional stub module identifier.
         """
-        super().__init__(name if name is not None else type(self).__name__)
+        super().__init__(name if name is not None else describe_type_name(self))
+
+    def __setattr__(self, name: str, value: BackendOperand | types.ModuleType) -> None:
+        """Assign attribute `name` and record public bindings in `_stub_symbols`.
+
+        Args:
+            name (str): Attribute identifier.
+            value (BackendOperand | types.ModuleType): Assigned value.
+        """
+        super().__setattr__(name, value)
+        if name != "_stub_symbols":
+            self._stub_symbols[name] = value
+
+    def resolve_stub_symbol(self, name: str) -> tuple[bool, BackendOperand | types.ModuleType]:
+        """Resolve a single symbol `name` on this stub without evaluating unrelated properties.
+
+        Args:
+            name (str): Requested symbol name.
+
+        Returns:
+            tuple[bool, BackendOperand | types.ModuleType]: `(True, value)` if present, else `(False, None)`.
+        """
+        import gc
+        import inspect
+
+        if name in self._stub_symbols:
+            return True, self._stub_symbols[name]
+        for attr_info in inspect.classify_class_attrs(type(self)):
+            if attr_info.name != name or name.startswith("__") or name in ("resolve_stub_symbol", "_stub_symbols"):
+                continue
+            raw_obj = attr_info.object
+            if attr_info.kind == "method" and callable(raw_obj):
+                return True, types.MethodType(raw_obj, self)
+            if isinstance(raw_obj, property) and raw_obj.fget is not None:
+                return True, raw_obj.fget(self)
+            if isinstance(raw_obj, staticmethod):
+                refs = [r for r in gc.get_referents(raw_obj) if callable(r)]
+                return (True, refs[0]) if refs else (True, raw_obj)
+            if attr_info.kind == "data":
+                return True, raw_obj
+        return False, None
 
     def __dir__(self) -> list[str]:
         """Include both module instance symbols and subclass attributes in `dir(self)`.
@@ -286,11 +330,14 @@ class MockTestStub(types.ModuleType):
         Returns:
             list[str]: Sorted attribute names exposed on the stub instance and its class.
         """
-        return sorted(set(super().__dir__()) | set(dir(type(self))))
+        import inspect
+
+        cls_attrs = {a.name for a in inspect.classify_class_attrs(type(self))}
+        return sorted(set(super().__dir__()) | cls_attrs | set(self._stub_symbols.keys()))
 
 
 def make_mock_module(**attrs: BackendOperand) -> types.ModuleType:
-    """Create a `types.ModuleType` test double populated with `attrs`.
+    """Create a `MockTestStub` (`types.ModuleType` subclass) test double populated with `attrs`.
 
     Args:
         **attrs (BackendOperand): Named attributes to attach to the module.
@@ -298,10 +345,10 @@ def make_mock_module(**attrs: BackendOperand) -> types.ModuleType:
     Returns:
         types.ModuleType: Populated module test double.
     """
-    mod = types.ModuleType("mock_module")
-    mp = pytest.MonkeyPatch()
+    mod = MockTestStub("mock_module")
     for key, val in attrs.items():
-        mp.setattr(mod, key, val, raising=False)
+        mod._stub_symbols[key] = val
+        super(MockTestStub, mod).__setattr__(key, val)
     return mod
 
 
@@ -670,3 +717,136 @@ def extract_test_data(val: BackendOperand | types.ModuleType) -> BackendOperand:
     if type(val) is not types.ModuleType and isinstance(val, DataHolderProtocol):
         return val.data
     return val
+
+
+def make_package_stub(
+    name: str,
+    is_package: bool = True,
+) -> types.ModuleType:
+    """Create a ``types.ModuleType`` stub with ``ModuleSpec`` (and package ``__path__``) initialized cleanly.
+
+    Args:
+        name (str): Dotted module or package name.
+        is_package (bool): Whether to mark the spec as a package with ``submodule_search_locations=[]``.
+
+    Returns:
+        types.ModuleType: Initialized package or module stub.
+    """
+    import importlib.machinery
+    import importlib.util
+
+    spec = importlib.machinery.ModuleSpec(name, loader=None, is_package=is_package)
+    return importlib.util.module_from_spec(spec)
+
+
+def get_module_file(mod: types.ModuleType) -> str:
+    """Resolve the on-disk file path for ``mod`` without dunder attribute access.
+
+    Args:
+        mod (types.ModuleType): Imported Python module.
+
+    Returns:
+        str: Source file path on disk.
+    """
+    import importlib.util
+    import inspect
+
+    from ml_switcheroo_compiler.core.errors import describe_module_name
+
+    mod_name = describe_module_name(mod)
+    if mod_name:
+        spec = importlib.util.find_spec(mod_name)
+        if spec is not None and isinstance(spec.origin, str):
+            return spec.origin
+    src = inspect.getsourcefile(mod)
+    return src if src is not None else ""
+
+
+def get_module_all(mod: types.ModuleType) -> list[str]:
+    """Extract ``__all__`` symbol list in declaration order from ``mod``'s AST without dunder access.
+
+    Args:
+        mod (types.ModuleType): Imported Python module.
+
+    Returns:
+        list[str]: Exported symbol names from ``__all__``.
+    """
+    import ast
+    import os
+
+    fpath = get_module_file(mod)
+    if not fpath or not os.path.isfile(fpath):
+        return []
+    with open(fpath, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), filename=fpath)
+
+    def _eval_all_expr(expr: ast.expr) -> list[str] | None:
+        """Evaluate a literal ``__all__`` AST node into string names or ``None``.
+
+        Args:
+            expr (ast.expr): Candidate AST literal expression.
+
+        Returns:
+            list[str] | None: Evaluated string list or ``None`` if non-literal.
+        """
+        try:
+            lit = ast.literal_eval(expr)
+        except (ValueError, SyntaxError):
+            return None
+        return [str(x) for x in lit] if isinstance(lit, (list, tuple, set)) else None
+
+    items: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in stmt.targets):
+            parsed = _eval_all_expr(stmt.value)
+            if parsed is not None:
+                items = parsed
+        elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "__all__":
+            parsed_aug = _eval_all_expr(stmt.value)
+            if parsed_aug is not None:
+                items.extend(parsed_aug)
+    return items
+
+
+def _collect_stmt_symbols(stmt: BackendOperand) -> set[str]:
+    """Extract non-dunder bound symbol names from a single top-level AST statement.
+
+    Args:
+        stmt (BackendOperand): Top-level ``ast.stmt`` node.
+
+    Returns:
+        set[str]: Bound symbol identifiers.
+    """
+    import ast
+
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {stmt.name}
+    if isinstance(stmt, ast.Assign):
+        return {t.id for t in stmt.targets if isinstance(t, ast.Name) and not t.id.startswith("__")}
+    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and not stmt.target.id.startswith("__"):
+        return {stmt.target.id}
+    if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name.split(".")[0]) for a in stmt.names if (a.asname or a.name.split(".")[0]) != "*"}
+    return set()
+
+
+def get_public_symbols(mod: types.ModuleType) -> set[str]:
+    """Return non-dunder top-level symbols defined or imported in ``mod`` via AST without ``dir()``.
+
+    Args:
+        mod (types.ModuleType): Imported Python module.
+
+    Returns:
+        set[str]: Set of non-dunder symbol names exposed by ``mod``.
+    """
+    import ast
+    import os
+
+    found: set[str] = set()
+    fpath = get_module_file(mod)
+    if fpath and os.path.isfile(fpath):
+        with open(fpath, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), filename=fpath)
+        for stmt in tree.body:
+            found.update(_collect_stmt_symbols(stmt))
+    return found

@@ -112,7 +112,19 @@ from tests.fixtures.backend_stubs import (
     extract_test_shape as extract_test_shape,
 )
 from tests.fixtures.backend_stubs import (
+    get_module_all as get_module_all,
+)
+from tests.fixtures.backend_stubs import (
+    get_module_file as get_module_file,
+)
+from tests.fixtures.backend_stubs import (
+    get_public_symbols as get_public_symbols,
+)
+from tests.fixtures.backend_stubs import (
     make_mock_module as make_mock_module,
+)
+from tests.fixtures.backend_stubs import (
+    make_package_stub as make_package_stub,
 )
 from tests.fixtures.ir_builders import (
     build_test_graph as build_test_graph,
@@ -204,8 +216,12 @@ __all__ = [
     "extract_test_data",
     "extract_test_dtype",
     "extract_test_shape",
+    "get_module_all",
+    "get_module_file",
+    "get_public_symbols",
     "install_profiler_backend_stubs",
     "make_mock_module",
+    "make_package_stub",
     "np",
     "require_callable",
     "unpack_pair",

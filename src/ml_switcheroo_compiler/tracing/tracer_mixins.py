@@ -8,10 +8,10 @@ from collections.abc import Sequence
 
 from ml_switcheroo_ir import AttributeValue
 
-from ml_switcheroo_compiler.backends.eager_registry import ShapeProtocol
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeDim,
+    ShapeProtocol,
     ShapeTuple,
     is_traced_data,
 )

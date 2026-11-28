@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
+    coerce_int,
     coerce_opt_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
@@ -75,22 +76,27 @@ def _get_keras_peak_memory_mb() -> float:
         float: Peak memory allocation in megabytes.
     """
     if keras is not None and adapt_backend_module(keras).resolve_symbol("backend")[0]:
+        from ml_switcheroo_compiler.backends.registry import BackendRegistry
+
         try:
-            torch_mod = sys.modules.get("torch")
+            torch_mod = BackendRegistry.try_load_optional_module("torch")
             if (
                 torch_mod is not None
-                and adapt_backend_module(torch_mod).resolve_symbol("cuda")[0]
-                and torch_mod.cuda.is_available()
+                and adapt_backend_module(torch_mod).has_symbol("cuda.is_available")
+                and bool(adapt_backend_module(torch_mod).require_op("cuda.is_available")())
             ):
-                return float(torch_mod.cuda.max_memory_allocated() / (1024.0 * 1024.0))
+                alloc = adapt_backend_module(torch_mod).require_op("cuda.max_memory_allocated")()
+                return float(coerce_int(alloc) / (1024.0 * 1024.0))
         except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
             logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
         try:
-            tf_mod = sys.modules.get("tensorflow")
-            if tf_mod is not None and adapt_backend_module(tf_mod).resolve_symbol("config")[0]:
-                mem_info = tf_mod.config.experimental.get_memory_info("GPU:0")
-                if "peak" in mem_info and mem_info["peak"] > 0:
-                    return float(mem_info["peak"]) / (1024.0 * 1024.0)
+            tf_mod = BackendRegistry.try_load_optional_module("tensorflow")
+            if tf_mod is not None and adapt_backend_module(tf_mod).has_symbol("config.experimental.get_memory_info"):
+                mem_info: BackendArg = adapt_backend_module(tf_mod).require_op("config.experimental.get_memory_info")(
+                    "GPU:0"
+                )
+                if isinstance(mem_info, Mapping) and "peak" in mem_info and coerce_int(mem_info["peak"]) > 0:
+                    return float(coerce_int(mem_info["peak"])) / (1024.0 * 1024.0)
         except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
             logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
     return _get_process_memory_mb()

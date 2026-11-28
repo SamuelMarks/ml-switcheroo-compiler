@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
+import typing
 from collections.abc import Sequence
 from types import ModuleType
 
@@ -14,9 +14,10 @@ from ml_switcheroo_compiler.core.shape import OpValue as OpValue
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 
 if typing.TYPE_CHECKING:
+    from ml_switcheroo_compiler.contracts.backend_algebra import BackendAlgebraBundle
     from ml_switcheroo_compiler.interpreter.evaluator import TensorLike
 
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRGraph, IRNode, NonEmpty, ProvenGraph, Valid, Validation
 
 from ml_switcheroo_compiler.backends._base_generator_runtime import (
     BaseGeneratorRuntimeMixin as BaseGeneratorRuntimeMixin,
@@ -63,9 +64,21 @@ from ml_switcheroo_compiler.backends._base_generator_support import (
 from ml_switcheroo_compiler.backends._base_generator_templates import (
     BaseGeneratorTemplateMixin as BaseGeneratorTemplateMixin,
 )
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.backends.formatters import CodeFormatter
-from ml_switcheroo_compiler.backends.typeclasses import CapabilityKind
+from ml_switcheroo_compiler.backends.typeclasses import (
+    AOTCompilerDictionary,
+    BackendCapabilityBundle,
+    CapabilityKind,
+    CodeEmitterDictionary,
+    CoreEagerTypeclass,
+    GraphInputType,
+    unwrap_proven_graph,
+    verify_capability_bundle,
+    verify_core_eager_candidate,
+)
 from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor as CodeGeneratorVisitor
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 
 from .generator_mixins import EagerExecutionMixin, GeneratorLifecycleMixin
@@ -158,17 +171,19 @@ class BaseGenerator(
 
     def __init__(
         self,
-        graph: IRGraph,
+        graph: GraphInputType,
         delegates: Sequence[VisitorProtocol] | Sequence[CodeGeneratorVisitor] | BackendArg = None,
     ) -> None:
         """Initialize the object.
 
         Args:
-            graph (IRGraph): The graph to process.
+            graph (GraphInputType): The IRGraph or ProvenGraph to process.
             delegates (Sequence[VisitorProtocol] | Sequence[CodeGeneratorVisitor] | BackendArg): The visitor delegates.
         """
-        self.graph = graph
-        self.sorted_nodes = topological_sort(graph)
+        self.graph = unwrap_proven_graph(graph)
+        self.sorted_nodes = (
+            list(graph.ordered_nodes) if isinstance(graph, ProvenGraph) else topological_sort(self.graph)
+        )
         self.formatter = CodeFormatter()
         delegate_items: list[VisitorProtocol] = (
             [d for d in delegates if isinstance(d, VisitorProtocol)] if isinstance(delegates, (list, tuple)) else []
@@ -182,13 +197,109 @@ class BaseGenerator(
         Returns:
             frozenset[CapabilityKind]: Declared static capabilities (`CORE_EAGER` or `DOMAIN_EAGER` when overridden).
         """
+        from ml_switcheroo_compiler.core.errors import describe_type_name
+
         caps = set(cls.DECLARED_CAPABILITIES)
-        if cls.get_eager_adapter.__qualname__ != EagerExecutionMixin.get_eager_adapter.__qualname__:
-            if cls.__name__ in _DOMAIN_EAGER_CLASS_NAMES:
+        if not repr(cls.get_eager_adapter).startswith("<bound method EagerExecutionMixin.get_eager_adapter "):
+            if describe_type_name(cls) in _DOMAIN_EAGER_CLASS_NAMES:
                 caps.add(CapabilityKind.DOMAIN_EAGER)
             else:
                 caps.add(CapabilityKind.CORE_EAGER)
         return frozenset(caps)
+
+    def capability_bundle(self) -> BackendCapabilityBundle[BackendOperand]:
+        """Construct the explicit ``BackendCapabilityBundle`` bound to ``self``.
+
+        Returns:
+            BackendCapabilityBundle[BackendOperand]: Composed code-emitter, AOT-compiler, and core-eager dictionaries.
+        """
+        from ml_switcheroo_compiler.core.errors import describe_type_name
+
+        cls = type(self)
+        caps = cls.declared_capabilities()
+        name = self.backend_name or describe_type_name(cls)
+        emitter = CodeEmitterDictionary(generate_fn=self.generate) if CapabilityKind.CODE_EMIT in caps else None
+        aot = (
+            AOTCompilerDictionary(compile_aot_fn=lambda: self.compile_aot())
+            if CapabilityKind.AOT_COMPILE in caps
+            else None
+        )
+        eager: CoreEagerTypeclass[BackendOperand] | None = None
+        if CapabilityKind.CORE_EAGER in caps:
+            try:
+                adapter = cls.get_eager_adapter()
+                from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
+
+                if isinstance(adapter, StaticEagerBackendAdapter) and adapter.typeclass_dict is not None:
+                    checked = verify_core_eager_candidate(adapter.typeclass_dict, backend_name=name)
+                    if isinstance(checked, Valid):
+                        eager = checked.value
+            except (ImportError, ModuleNotFoundError, OSError, RuntimeError, ValueError):
+                eager = None
+        return BackendCapabilityBundle(
+            backend_name=name,
+            code_emitter=emitter,
+            aot_compiler=aot,
+            core_eager=eager,
+        )
+
+    @classmethod
+    def build_capability_bundle(
+        cls,
+        graph: GraphInputType | None = None,
+    ) -> BackendCapabilityBundle[BackendOperand]:
+        """Instantiate ``cls`` against ``graph`` and return its ``BackendCapabilityBundle``.
+
+        Args:
+            graph (GraphInputType | None): Optional computation graph or proven graph.
+
+        Returns:
+            BackendCapabilityBundle[BackendOperand]: Composed backend capability bundle.
+        """
+        target_graph: GraphInputType = graph if graph is not None else IRGraph()
+        return cls(target_graph).capability_bundle()
+
+    @classmethod
+    def verify_bundle(
+        cls,
+        graph: GraphInputType | None = None,
+    ) -> Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[BackendOperand]]:
+        """Build and validate ``cls``'s ``BackendCapabilityBundle`` via ``verify_capability_bundle``.
+
+        Args:
+            graph (GraphInputType | None): Optional computation graph or proven graph.
+
+        Returns:
+            Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[BackendOperand]]:
+                ``Valid(bundle)`` or ``Invalid(NonEmpty[CompilerDomainError])``.
+        """
+        required = cls.declared_capabilities() & frozenset({CapabilityKind.CODE_EMIT, CapabilityKind.AOT_COMPILE})
+        return verify_capability_bundle(cls.build_capability_bundle(graph), required_capabilities=required)
+
+    def algebra_bundle(
+        self,
+    ) -> BackendAlgebraBundle[BackendOperand, BackendArg, BackendArg] | None:
+        """Construct a `BackendAlgebraBundle` when `core_eager` is populated on this generator.
+
+        Returns:
+            BackendAlgebraBundle[BackendOperand, BackendArg, BackendArg] | None:
+                Composed backend algebra bundle, or `None` for pure codegen/domain-only backends.
+        """
+        from ml_switcheroo_compiler.contracts.backend_algebra import BackendAlgebraBundle
+        from ml_switcheroo_compiler.contracts.frontend_dialect import SpatialLayout
+
+        cap = self.capability_bundle()
+        if cap.core_eager is None:
+            return None
+        is_nchw = cap.backend_name.lower().startswith(("pytorch", "torch", "cupy"))
+        layout = SpatialLayout.NCHW if is_nchw else SpatialLayout.NHWC
+        return BackendAlgebraBundle(
+            backend_name=cap.backend_name,
+            spatial_layout=layout,
+            core=cap.core_eager,
+            code_emitter=cap.code_emitter,
+            aot_compiler=cap.aot_compiler,
+        )
 
     def get_language(self) -> str:
         """Get the target programming language for code emission.

@@ -6,6 +6,7 @@ import types
 import typing
 from collections.abc import Iterable, Sequence
 
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import CallableLike, VariadicCallableProtocol
 
 from .protocols import (
@@ -103,7 +104,14 @@ def _can_unwrap_item(val: BackendOperand) -> typing.TypeGuard[_ItemMemberProtoco
     if type(val) is types.ModuleType:
         return False
     if isinstance(val, NonCallableMock):
-        return "item" in dir(val)
+        if "item" in val._mock_children:
+            return describe_type_name(val._mock_children["item"]) != "_SentinelObject"
+        was_sealed = bool(val._mock_sealed)
+        val._mock_sealed = True
+        try:
+            return isinstance(val, _ItemMemberProtocol)
+        finally:
+            val._mock_sealed = was_sealed
     return isinstance(val, _ItemMemberProtocol)
 
 
@@ -135,7 +143,7 @@ def coerce_int(val: BackendOperand, default: int = 0, *, _unwrap_item: bool = Tr
     cand: BackendOperand | _SupportsIntProto = val
     if isinstance(cand, _SupportsIntProto):
         return int(cand)
-    raise TypeError(f"Expected int-convertible value, got {type(val).__name__}")
+    raise TypeError(f"Expected int-convertible value, got {describe_type_name(val)}")
 
 
 def coerce_opt_int(val: BackendOperand) -> int | None:
@@ -178,7 +186,7 @@ def coerce_float(val: BackendOperand, default: float = 0.0, *, _unwrap_item: boo
     cand: BackendOperand | _SupportsFloatProto = val
     if isinstance(cand, _SupportsFloatProto):
         return float(cand)
-    raise TypeError(f"Expected float-convertible value, got {type(val).__name__}")
+    raise TypeError(f"Expected float-convertible value, got {describe_type_name(val)}")
 
 
 def coerce_str(val: BackendOperand, default: str = "") -> str:
@@ -250,7 +258,7 @@ def coerce_bytes(val: BackendOperand) -> bytes:
         return cand.tobytes()
     if isinstance(val, (list, tuple)):
         return bytes(coerce_int(b) for b in val)
-    raise TypeError(f"Expected bytes-convertible value, got {type(val).__name__}")
+    raise TypeError(f"Expected bytes-convertible value, got {describe_type_name(val)}")
 
 
 def coerce_shape(val: BackendOperand) -> tuple[int, ...]:
@@ -274,7 +282,7 @@ def coerce_shape(val: BackendOperand) -> tuple[int, ...]:
     cand_iter: BackendOperand | Iterable[BackendOperand] = val
     if isinstance(cand_iter, Iterable) and not isinstance(cand_iter, (str, bytes)):
         return tuple(coerce_int(d) for d in cand_iter)
-    raise TypeError(f"Expected integer or shape sequence, got {type(val).__name__}")
+    raise TypeError(f"Expected integer or shape sequence, got {describe_type_name(val)}")
 
 
 def coerce_int_list(val: BackendOperand) -> list[int]:
@@ -308,7 +316,7 @@ def coerce_float_list(val: BackendOperand) -> list[float]:
     cand_iter: BackendOperand | Iterable[BackendOperand] = val
     if isinstance(cand_iter, Iterable) and not isinstance(cand_iter, (str, bytes)):
         return [coerce_float(x) for x in cand_iter]
-    raise TypeError(f"Expected iterable of floats, got {type(val).__name__}")
+    raise TypeError(f"Expected iterable of floats, got {describe_type_name(val)}")
 
 
 def coerce_opt_int_seq(val: BackendOperand) -> Sequence[int] | None:
@@ -351,26 +359,30 @@ def coerce_operand_list(val: tuple[_ItemT_co, ...]) -> list[_ItemT_co]: ...
 def coerce_operand_list(val: BackendArg) -> list[BackendArg]: ...
 
 
+@typing.overload
+def coerce_operand_list(val: BackendOperand) -> list[BackendOperand]: ...
+
+
 def coerce_operand_list(
-    val: list[_ItemT_co] | tuple[_ItemT_co, ...] | BackendArg,
-) -> list[_ItemT_co] | list[BackendArg]:
+    val: list[_ItemT_co] | tuple[_ItemT_co, ...] | BackendArg | BackendOperand,
+) -> list[_ItemT_co] | list[BackendArg] | list[BackendOperand]:
     """Materialize an iterable operand into a Python `list`.
 
     Args:
-        val (list[_ItemT_co] | tuple[_ItemT_co, ...] | BackendArg): Iterable sequence or array container.
+        val (list[_ItemT_co] | tuple[_ItemT_co, ...] | BackendArg | BackendOperand): Iterable sequence or array.
 
     Returns:
-        list[_ItemT_co] | list[BackendArg]: Materialized Python list.
+        list[_ItemT_co] | list[BackendArg] | list[BackendOperand]: Materialized Python list.
 
     Raises:
         TypeError: If `val` is not iterable.
     """
     if isinstance(val, (list, tuple)):
         return list(val)
-    cand: BackendArg | Iterable[BackendArg] = val
+    cand: BackendOperand | Iterable[BackendOperand] = val
     if isinstance(cand, Iterable):
         return list(cand)
-    raise TypeError(f"Expected iterable operand, got {type(val).__name__}")
+    raise TypeError(f"Expected iterable operand, got {describe_type_name(val)}")
 
 
 @typing.overload
@@ -408,7 +420,7 @@ def unpack_pair(
     """
     cand: BackendArg | IndexableSequenceProtocol[BackendArg] = val
     if not isinstance(cand, IndexableSequenceProtocol):
-        raise TypeError(f"Expected 2-element indexable sequence, got {type(val).__name__}")
+        raise TypeError(f"Expected 2-element indexable sequence, got {describe_type_name(val)}")
     if len(cand) != 2:
         raise ValueError(f"Expected 2 elements, got {len(cand)}")
     return (cand[0], cand[1])
@@ -453,7 +465,7 @@ def unpack_triple(
     """
     cand: BackendArg | IndexableSequenceProtocol[BackendArg] = val
     if not isinstance(cand, IndexableSequenceProtocol):
-        raise TypeError(f"Expected 3-element indexable sequence, got {type(val).__name__}")
+        raise TypeError(f"Expected 3-element indexable sequence, got {describe_type_name(val)}")
     if len(cand) != 3:
         raise ValueError(f"Expected 3 elements, got {len(cand)}")
     return (cand[0], cand[1], cand[2])
@@ -500,7 +512,7 @@ def unpack_quad(
     """
     cand: BackendArg | IndexableSequenceProtocol[BackendArg] = val
     if not isinstance(cand, IndexableSequenceProtocol):
-        raise TypeError(f"Expected 4-element indexable sequence, got {type(val).__name__}")
+        raise TypeError(f"Expected 4-element indexable sequence, got {describe_type_name(val)}")
     if len(cand) != 4:
         raise ValueError(f"Expected 4 elements, got {len(cand)}")
     return (cand[0], cand[1], cand[2], cand[3])
@@ -525,11 +537,11 @@ def coerce_opt_callable(
     cand: BackendOperand | VariadicCallableProtocol = val
     if isinstance(cand, VariadicCallableProtocol):
         return cand
-    raise TypeError(f"Expected callable or None, got {type(val).__name__}")
+    raise TypeError(f"Expected callable or None, got {describe_type_name(val)}")
 
 
-_RequireCallableCandidate = typing.Union[  # noqa: UP007
-    types.ModuleType,
+_RequireCallableCandidate = typing.Union[
+    "types.ModuleType",
     BackendOperand,
     CallableLike[BackendOperand],
     CallableLike[_CallRetT],
@@ -553,11 +565,30 @@ def require_callable(val: _RequireCallableCandidate[_CallRetT]) -> EagerBoundCal
     cand: _RequireCallableCandidate[_CallRetT] = val
     if isinstance(cand, EagerBoundCallable):
         return cand
-    raise TypeError(f"Expected callable object, got {type(val).__name__}")
+    raise TypeError(f"Expected callable object, got {describe_type_name(val)}")
+
+
+@typing.runtime_checkable
+class _ShapedSubscriptableProtocol(typing.Protocol):
+    """Runtime-checkable protocol for minimal subscriptable array objects exposing `shape` and `dtype`."""
+
+    shape: tuple[int, ...]
+    dtype: str
+
+    def __getitem__(self, key: BackendOperand) -> BackendOperand:
+        """Subscript array element or slice.
+
+        Args:
+            key (BackendOperand): Subscript key.
+
+        Returns:
+            BackendOperand: Indexed value.
+        """
+        ...
 
 
 def _is_backend_array(val: BackendOperand) -> typing.TypeGuard[BackendArrayProtocol]:
-    """Check whether `val` satisfies `BackendArrayProtocol` including mock arrays.
+    """Check whether `val` satisfies `BackendArrayProtocol` including minimal shaped array stubs and mocks.
 
     Args:
         val (BackendOperand): Candidate value.
@@ -567,7 +598,9 @@ def _is_backend_array(val: BackendOperand) -> typing.TypeGuard[BackendArrayProto
     """
     from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
 
-    found: bool = isinstance(val, BackendArrayProtocol)
+    if type(val) is types.ModuleType:
+        return False
+    found: bool = isinstance(val, (BackendArrayProtocol, _ShapedSubscriptableProtocol))
     return found or is_mock_with_attrs(val, "shape")
 
 

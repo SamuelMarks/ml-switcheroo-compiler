@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sys
 import types
 import typing
 
@@ -292,27 +291,6 @@ def dask_resize_bilinear(x: BackendArg, size: BackendArg = None, **kwargs: Backe
     return p00 * (1.0 - wy) * (1.0 - wx) + p01 * (1.0 - wy) * wx + p10 * wy * (1.0 - wx) + p11 * wy * wx
 
 
-class _DaskVisionModuleProxy(types.SimpleNamespace):
-    """Explicit delegation wrapper exposing Dask vision kernels alongside ``inner`` module attributes."""
-
-    def __init__(self, inner: BackendArg) -> None:
-        """Initialize proxy around ``inner`` Dask module or container.
-
-        Args:
-            inner (BackendArg): Underlying Dask module or container.
-        """
-        attrs: dict[str, BackendArg] = {
-            name: adapt_backend_module(inner).resolve_symbol(name)[1]
-            for name in dir(inner)
-            if not name.startswith("__") and adapt_backend_module(inner).resolve_symbol(name)[0]
-        }
-        attrs.setdefault("conv2d", dask_conv2d)
-        attrs.setdefault("maxpool2d", dask_maxpool2d)
-        attrs.setdefault("avgpool2d", dask_avgpool2d)
-        attrs.setdefault("resize_bilinear", dask_resize_bilinear)
-        super().__init__(**attrs)
-
-
 def _attach_dask_vision_ops(backend_mod: BackendArg | None) -> BackendArg | None:
     """Wrap Dask container with lazy Dask vision and neural network kernels.
 
@@ -326,7 +304,20 @@ def _attach_dask_vision_ops(backend_mod: BackendArg | None) -> BackendArg | None
         return None
     if adapt_backend_module(backend_mod).resolve_symbol("_mock_name")[0]:
         return backend_mod
-    return _DaskVisionModuleProxy(backend_mod)
+    from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
+
+    base_adapter = adapt_backend_module(backend_mod)
+    fallback_ops = {
+        name: fn
+        for name, fn in (
+            ("conv2d", dask_conv2d),
+            ("maxpool2d", dask_maxpool2d),
+            ("avgpool2d", dask_avgpool2d),
+            ("resize_bilinear", dask_resize_bilinear),
+        )
+        if not base_adapter.has_symbol(name)
+    }
+    return StaticEagerBackendAdapter(backend_name="dask", module=backend_mod, ops=fallback_ops)
 
 
 def execute_op(
@@ -349,7 +340,14 @@ def execute_op(
     Raises:
         BackendNotSupportedError: If Dask is unavailable or op is unmapped.
     """
-    mod_entry: types.ModuleType | BackendArg | None = sys.modules.get("ml_switcheroo_compiler.backends.dask.eager")
+    import importlib
+
+    try:
+        mod_entry: types.ModuleType | BackendArg | None = importlib.import_module(
+            "ml_switcheroo_compiler.backends.dask.eager"
+        )
+    except ImportError:
+        mod_entry = None
     if mod_entry is not None and not isinstance(mod_entry, types.ModuleType):
         raw_mod: BackendArg | None = mod_entry
     else:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
 from collections.abc import Iterable
 
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from ml_switcheroo_compiler.backends.registry import coerce_shape
-from ml_switcheroo_compiler.core.shape import OpValue, extract_dtype, extract_shape, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import extract_dtype, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, get_op, register_op
 
@@ -46,9 +46,12 @@ class TimeDistributed(OpDef):
                     shape: tuple[int, ...] = (batch * time_dim, *feature_shape)
                     dtype: str | None = str(extract_dtype(x))
 
+                from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
                 inner_kwargs = {k: v for k, v in kwargs.items() if k != "wrapped_op_name"}
-                _callable_fn_1: OpValue = inner_op.infer_shape
-                assert is_variadic_callable(_callable_fn_1)
+                _callable_fn_1 = require_variadic_callable(
+                    inner_op.infer_shape, "ops.nn.time_distributed", "infer_shape"
+                )
                 inner_out_shape = coerce_shape(_callable_fn_1(_InnerDummy(), **inner_kwargs))
                 if inner_out_shape and len(inner_out_shape) >= 1:
                     return (batch, time_dim, *inner_out_shape[1:])

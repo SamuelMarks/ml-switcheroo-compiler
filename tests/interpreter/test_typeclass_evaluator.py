@@ -115,6 +115,12 @@ def test_evaluate_graph_with_typeclass_all_supported_ops() -> None:
     x_in = np.array([[3.0, 5.0], [7.0, 9.0]], dtype=np.float64)
     res = evaluate_graph_with_typeclass(graph, {"x": x_in}, tc)
     assert isinstance(res, Ok)
+    from ml_switcheroo_ir import prove_acyclic_sorted
+
+    proven_in = prove_acyclic_sorted(graph)
+    assert isinstance(proven_in, Ok)
+    res_from_proven = evaluate_graph_with_typeclass(proven_in.value, {"x": x_in}, tc)
+    assert isinstance(res_from_proven, Ok)
     expected_mm = np.array([[5.0, 11.0], [11.0, 25.0]], dtype=np.float64)
     np.testing.assert_allclose(res.value["mm"], expected_mm)
     np.testing.assert_allclose(res.value["reduced_sum"], np.sum(expected_mm, axis=1, keepdims=True))

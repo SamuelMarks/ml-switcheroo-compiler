@@ -568,3 +568,171 @@ def sound_callable_subscript_target(x: int | str) -> typing.TypeGuard[(MyFactory
     assert any(f"prohibited disguised cast call '{eet_tok}()'" in v for v in vs)
     assert any(f"prohibited disguised cast call '{ec_tok}()'" in v for v in vs)
     assert any(f"prohibited disguised cast call '{em_tok}()'" in v for v in vs)
+
+
+def test_lint_typing_ir_parity_rules(tmp_path: Path) -> None:
+    """Verify full parity rules in `scripts.lint_typing` (`assert`, `# noqa`, `object`, `Any`, `FunctionType`, etc.).
+
+    Args:
+        tmp_path (Path): Temporary directory fixture.
+    """
+    src_dir = tmp_path / "src" / "pkg"
+    src_dir.mkdir(parents=True)
+    test_dir = tmp_path / "tests"
+    test_dir.mkdir(parents=True)
+
+    any_tok = "A" + "ny"
+    obj_tok = "ob" + "ject"
+    fn_type = "Function" + "Type"
+    ti_comment = "# type: " + "ignore"
+    noqa_comment = "# " + "noqa: F401"
+    eq_d = "__" + "eq__"
+    ne_d = "__" + "ne__"
+    pjs_d = "__" + "get_pydantic_json_schema__"
+    any_s = "any_" + "schema"
+
+    src_sample = src_dir / "mod.py"
+    src_sample.write_text(
+        f'''"""Sample."""
+
+import builtins
+import sys
+import types
+import typing
+from typing import {any_tok}
+from types import {fn_type}
+from ml_switcheroo_compiler.ops.unary import cast
+
+assert 1 == 1  {noqa_comment}
+x: {any_tok} = 1  {ti_comment}
+y: typing.{any_tok} = 2
+z: {obj_tok} = 3
+ft = types.{fn_type}
+{fn_type}()
+builtins.eval("1")
+core.{any_s}()
+_ = sys.modules
+
+
+class Box:
+    """Box."""
+
+    def {eq_d}(self, other: {obj_tok}) -> bool:
+        """Eq."""
+        return True
+
+    def {ne_d}(self, other: int) -> bool:
+        """Ne with non-object annotation."""
+        return False
+
+    def {eq_d}_single(self) -> bool:
+        """Single arg helper."""
+        return True
+
+    def {pjs_d}(self) -> dict[str, str]:
+        """Bad empty schema."""
+        return {{}}
+
+
+class GoodSchema:
+    """Good schema."""
+
+    def {eq_d}(self) -> bool:
+        """Single-arg eq edge branch."""
+        return True
+
+    def {ne_d}(self, other) -> bool:
+        """Unannotated second arg edge branch."""
+        return False
+
+    def {pjs_d}(self) -> dict[str, str]:
+        """Non-empty schema."""
+        return {{"type": "string"}}
+''',
+        encoding="utf-8",
+    )
+
+    src_vs = lt.scan_file(str(src_sample))
+    assert any("prohibited bare 'assert' in production source" in v for v in src_vs)
+    assert any("prohibited '# noqa' suppression comment in production source" in v for v in src_vs)
+    assert any("prohibited '# type: ignore' suppression comment" in v for v in src_vs)
+    assert any(f"prohibited import '{any_tok}'" in v for v in src_vs)
+    assert any(f"prohibited import '{fn_type}'" in v for v in src_vs)
+    assert not any("prohibited import 'cast'" in v for v in src_vs)
+    assert any(f"prohibited bare '{any_tok}' reference" in v for v in src_vs)
+    assert any(f"prohibited 'typing.{any_tok}'" in v for v in src_vs)
+    assert sum(f"prohibited '{obj_tok}' type/value" in v for v in src_vs) == 1
+    assert any(f"prohibited dynamic type reference 'types.{fn_type}'" in v for v in src_vs)
+    assert any(f"prohibited dynamic type reference '{fn_type}'" in v for v in src_vs)
+    assert any("prohibited reflection/cast call 'builtins.eval()'" in v for v in src_vs)
+    assert any(f"prohibited unconstrained Pydantic '{any_s}'" in v for v in src_vs)
+    assert any("prohibited cross-module 'sys.modules' lookup in production source" in v for v in src_vs)
+    assert sum("prohibited empty '{}' JSON schema shim" in v for v in src_vs) == 1
+
+    test_sample = test_dir / "test_ok.py"
+    test_sample.write_text(
+        f'''"""Test file allowing assert, sys.modules, and # noqa."""
+
+import sys
+
+assert sys.modules is not None  {noqa_comment}
+# ordinary comment with type:int hint
+''',
+        encoding="utf-8",
+    )
+    assert lt.scan_file(str(test_sample)) == []
+
+
+def test_lint_typing_pyi_stubs_god_protocols_and_abc_register(tmp_path: Path) -> None:
+    """Verify `.pyi` stub scanning, `> 25` member God-Protocol rejection, and `.register(ModuleType)` ban.
+
+    Args:
+        tmp_path (Path): Temporary directory fixture.
+    """
+    stubs_dir = tmp_path / "stubs"
+    stubs_dir.mkdir()
+    obj_tok = "ob" + "ject"
+    bad_stub = stubs_dir / "bad.pyi"
+    attrs_block = "\n".join(f"    m{i}: int" for i in range(25))
+    bad_stub.write_text(
+        f'''"""Stub fixture."""
+
+import types
+import typing
+from types import ModuleType
+
+
+class GodProto(typing.Protocol):
+    """Protocol exceeding 25 distinct members."""
+
+{attrs_block}
+
+    def extra_m(self) -> {obj_tok}: ...
+
+
+class OverloadedCompactProto(typing.Protocol):
+    """Protocol with overloads staying well under 25 distinct members."""
+
+    @typing.overload
+    def fn(self, x: int) -> int: ...
+    @typing.overload
+    def fn(self, x: str) -> str: ...
+
+
+def as_tensor(x: int) -> int: ...
+
+
+MyAbc.register(ModuleType)
+MyAbc.register(types.ModuleType)
+MyAbc.register(int)
+''',
+        encoding="utf-8",
+    )
+
+    file_vs = lt.scan_directory(str(bad_stub))
+    dir_vs = lt.scan_directory(str(stubs_dir))
+    assert file_vs == dir_vs
+    assert any("prohibited God-Protocol 'GodProto' with 26 > 25 members" in v for v in dir_vs)
+    assert not any("OverloadedCompactProto" in v for v in dir_vs)
+    assert any(f"prohibited '{obj_tok}' type/value" in v for v in dir_vs)
+    assert sum("prohibited ABC '.register(ModuleType)' reflection laundering" in v for v in dir_vs) == 2

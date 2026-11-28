@@ -1,10 +1,45 @@
-"""Dynamic broadcasting and matrix multiplication validation rules for Shape Layer 2."""
+"""Thin eager-runtime shape broadcasting and matmul adapters over ``ml_switcheroo_ir.shapes``."""
 
 from __future__ import annotations
 
 import typing
 
+from ml_switcheroo_ir import DimensionType, Ok, is_non_bool_int
+from ml_switcheroo_ir.shapes import broadcast_dimension_result, broadcast_shapes_result, matmul_shape_result
+
 from ml_switcheroo_compiler.core._shape_protocols import ShapeDim
+
+_DYNAMIC_SENTINELS = ("?", -1, None)
+
+
+def _to_shape_dim(dim: DimensionType) -> ShapeDim:
+    """Narrow a Tier-1 ``DimensionType`` into a Layer-2 ``ShapeDim`` value.
+
+    Args:
+        dim (DimensionType): Concrete or symbolic Tier-1 dimension.
+
+    Returns:
+        ShapeDim: ``int``, ``str``, ``SymNode``, or ``SymInt``.
+    """
+    if is_non_bool_int(dim):
+        return int(dim)
+    from ml_switcheroo_compiler.ir.shape_system import SymInt, SymNode
+
+    if isinstance(dim, (SymNode, SymInt)):
+        return dim
+    return str(dim)
+
+
+def _is_concrete_positive_tuple(shape: tuple[ShapeDim, ...]) -> typing.TypeGuard[tuple[int, ...]]:
+    """Return ``True`` when every entry in ``shape`` is a positive non-bool integer.
+
+    Args:
+        shape (tuple[ShapeDim, ...]): Candidate runtime shape tuple.
+
+    Returns:
+        bool: ``True`` if all dimensions are ``>= 1`` integers.
+    """
+    return all(is_non_bool_int(d) and d >= 1 for d in shape)
 
 
 @typing.overload
@@ -31,7 +66,7 @@ def _broadcast_dim(
     shape1: tuple[ShapeDim, ...],
     shape2: tuple[ShapeDim, ...],
 ) -> ShapeDim:
-    """Broadcast a single dimension supporting static and dynamic/symbolic dimensions.
+    """Broadcast a single dimension delegating concrete/symbolic algebra to ``ml_switcheroo_ir.shapes``.
 
     Args:
         d1 (ShapeDim): Dimension size from first shape.
@@ -45,11 +80,15 @@ def _broadcast_dim(
     Raises:
         ShapeMismatchError: If the two dimensions cannot broadcast together.
     """
+    if d1 is not None and d2 is not None and d1 not in ("?", -1) and d2 not in ("?", -1):
+        tier1_res = broadcast_dimension_result(d1, d2)
+        if isinstance(tier1_res, Ok):
+            return _to_shape_dim(tier1_res.value)
     if d1 == d2:
         return d1
-    if d1 in (1, "?", -1, None):
+    if d1 in (1, *_DYNAMIC_SENTINELS):
         return d2
-    if d2 in (1, "?", -1, None):
+    if d2 in (1, *_DYNAMIC_SENTINELS):
         return d1
     from ml_switcheroo_compiler.core.errors import ShapeMismatchError
 
@@ -74,7 +113,7 @@ def broadcast_shapes(
     shape1: tuple[ShapeDim, ...],
     shape2: tuple[ShapeDim, ...],
 ) -> tuple[ShapeDim, ...]:
-    """Calculate the broadcasted shape of two tuples with symbolic and dynamic dimension support.
+    """Calculate the broadcasted shape of two tuples via ``ml_switcheroo_ir.shapes`` with dynamic wildcards.
 
     Args:
         shape1 (tuple[ShapeDim, ...]): First operand shape tuple.
@@ -83,14 +122,14 @@ def broadcast_shapes(
     Returns:
         tuple[ShapeDim, ...]: Unified broadcasted shape tuple.
     """
+    if _is_concrete_positive_tuple(shape1) and _is_concrete_positive_tuple(shape2):
+        tier1 = broadcast_shapes_result(shape1, shape2)
+        if isinstance(tier1, Ok):
+            return tuple(_to_shape_dim(d) for d in tier1.value)
     ndim: int = max(len(shape1), len(shape2))
     shape1_pad: tuple[ShapeDim, ...] = (1,) * (ndim - len(shape1)) + tuple(shape1)
     shape2_pad: tuple[ShapeDim, ...] = (1,) * (ndim - len(shape2)) + tuple(shape2)
-
-    result: list[ShapeDim] = []
-    for d1, d2 in zip(shape1_pad, shape2_pad):
-        result.append(_broadcast_dim(d1, d2, shape1, shape2))
-    return tuple(result)
+    return tuple(_broadcast_dim(d1, d2, shape1, shape2) for d1, d2 in zip(shape1_pad, shape2_pad))
 
 
 @typing.overload
@@ -111,7 +150,7 @@ def _validate_strict_2d_matmul(
     shape_a: tuple[ShapeDim, ...],
     shape_b: tuple[ShapeDim, ...],
 ) -> tuple[ShapeDim, ...]:
-    """Validate strict 2-D matrix multiplication dimensions.
+    """Validate strict 2-D matrix multiplication dimensions via ``ml_switcheroo_ir.shapes``.
 
     Args:
         shape_a (tuple[ShapeDim, ...]): Left-hand operand shape.
@@ -127,6 +166,10 @@ def _validate_strict_2d_matmul(
 
     if len(shape_a) != 2 or len(shape_b) != 2:
         raise ShapeMismatchError(f"Strict 2-D matrix multiplication requires 2-D tensors, got {shape_a} and {shape_b}.")
+    if _is_concrete_positive_tuple(shape_a) and _is_concrete_positive_tuple(shape_b):
+        tier1 = matmul_shape_result(shape_a, shape_b)
+        if isinstance(tier1, Ok):
+            return tuple(_to_shape_dim(d) for d in tier1.value)
     if shape_a[1] != shape_b[0] and shape_a[1] not in ("?", -1) and shape_b[0] not in ("?", -1):
         raise ShapeMismatchError(f"Incompatible contracting dimensions for matrix multiply: {shape_a} and {shape_b}.")
     return (shape_a[0], shape_b[1])
@@ -150,7 +193,7 @@ def _validate_vector_or_batched_matmul(
     shape_a: tuple[ShapeDim, ...],
     shape_b: tuple[ShapeDim, ...],
 ) -> tuple[ShapeDim, ...]:
-    """Validate 1-D vector products and batched matrix multiplication shapes.
+    """Validate 1-D vector products and batched matrix multiplication shapes via ``ml_switcheroo_ir.shapes``.
 
     Args:
         shape_a (tuple[ShapeDim, ...]): Left-hand operand shape.
@@ -163,6 +206,16 @@ def _validate_vector_or_batched_matmul(
         ShapeMismatchError: If contracting dimensions or ranks mismatch.
     """
     from ml_switcheroo_compiler.core.errors import ShapeMismatchError
+
+    if (
+        _is_concrete_positive_tuple(shape_a)
+        and _is_concrete_positive_tuple(shape_b)
+        and len(shape_a) >= 2
+        and len(shape_b) >= 2
+    ):
+        tier1 = matmul_shape_result(shape_a, shape_b)
+        if isinstance(tier1, Ok):
+            return tuple(_to_shape_dim(d) for d in tier1.value)
 
     if len(shape_a) == 1 and len(shape_b) == 1:
         if shape_a[0] != shape_b[0] and shape_a[0] not in ("?", -1) and shape_b[0] not in ("?", -1):
@@ -188,9 +241,7 @@ def _validate_vector_or_batched_matmul(
     if k_a != k_b and k_a not in ("?", -1) and k_b not in ("?", -1):
         raise ShapeMismatchError(f"Incompatible contracting dimensions for batched matrix multiply: {k_a} and {k_b}.")
 
-    batch_a = shape_a[:-2]
-    batch_b = shape_b[:-2]
-    batch_out = broadcast_shapes(batch_a, batch_b)
+    batch_out = broadcast_shapes(shape_a[:-2], shape_b[:-2])
     return batch_out + (shape_a[-2], shape_b[-1])
 
 
@@ -232,8 +283,6 @@ def validate_matrix_multiply_shapes(
 
     if len(shape_a) == 0 or len(shape_b) == 0:
         raise ShapeMismatchError("Matrix multiplication requires at least 1-D tensors.")
-
     if strict_2d:
         return _validate_strict_2d_matmul(shape_a, shape_b)
-
     return _validate_vector_or_batched_matmul(shape_a, shape_b)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import typing  # noqa: F401
 
 import pydantic
 

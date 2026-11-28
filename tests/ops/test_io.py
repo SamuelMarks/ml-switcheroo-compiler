@@ -13,6 +13,7 @@ from pytest_mock import MockerFixture
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.core.config import config as core_config
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.io import (
     BinaryRecordOptions,
@@ -465,7 +466,7 @@ def test_missing_io_ops_classes() -> None:
 
     for op_cls in [Fromfile, Fromstring, Fromiter, Fromfunction]:
         op = op_cls()
-        if type(op).__name__ == "Fromfunction":
+        if describe_type_name(op) == "Fromfunction":
             assert op.dispatch_infer_shape() == ()
             t1 = FakeTensor((2, 3))
             t2 = FakeTensor((1, 3))

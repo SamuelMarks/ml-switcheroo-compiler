@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
-import sys
 import types
 
 from ml_switcheroo_compiler.backends.eager import (
@@ -18,10 +16,10 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol
 
-_has_jax = sys.modules.get("jax") is not None or (
-    "jax" not in sys.modules and importlib.util.find_spec("jax") is not None
-)
-jnp: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("jax.numpy") if _has_jax else None
+try:
+    jnp: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("jax.numpy")
+except ImportError:
+    jnp = None
 
 
 def zeros(cls: type | None, shape: tuple[int, ...]) -> BackendArg:

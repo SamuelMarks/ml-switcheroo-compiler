@@ -12,10 +12,10 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.ops.linalg.decompositions.inv import Pinv
 from ml_switcheroo_compiler.ops.linalg.decompositions.norms import MatrixNorm, Svdvals, VectorNorm
 from ml_switcheroo_compiler.ops.linalg.products import EighTridiagonal, Sqrtm
-from tests.testing_utils import EagerTensorProtocol, MockTensorStub, coerce_int_list
+from tests.testing_utils import MockTensorStub, coerce_int_list
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg, EagerTensorProtocol
+    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 
 class DummyTensor(MockTensorStub):
@@ -34,7 +34,7 @@ class DummyTensor(MockTensorStub):
 
 
 @patch("ml_switcheroo_compiler.ops.linalg.solvers._emit_linalg_node")
-def test_solvers_tracing(mock_emit: EagerTensorProtocol) -> None:
+def test_solvers_tracing(mock_emit: MagicMock) -> None:
     """Verify symbolic graph emission across all consolidated solver functions.
 
     Args:
@@ -76,7 +76,7 @@ def test_solvers_tracing(mock_emit: EagerTensorProtocol) -> None:
 
 
 @patch("ml_switcheroo_compiler.ops.linalg.solvers.get_active_backend")
-def test_solvers_eager(mock_get_backend: EagerTensorProtocol) -> None:
+def test_solvers_eager(mock_get_backend: MagicMock) -> None:
     """Verify eager backend dispatch across consolidated solver functions.
 
     Args:

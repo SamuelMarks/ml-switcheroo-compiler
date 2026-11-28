@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
-
 from .math_arithmetic import (
     _accumulate_n,
     _add_n,

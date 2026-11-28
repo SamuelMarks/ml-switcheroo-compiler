@@ -152,6 +152,37 @@ def validate_binding_limits(group: int, binding: int) -> None:
         raise WGSLValidationError(f"Binding index {binding} exceeds WebGPU standard limit of 64 (allowed: 0..63)")
 
 
+_WGSL_CHILD_FIELDS: tuple[str, ...] = (
+    "access_mode",
+    "address_space",
+    "attrs",
+    "binding",
+    "body",
+    "buffer",
+    "children",
+    "code",
+    "cond",
+    "condition",
+    "expr",
+    "group",
+    "indent",
+    "index",
+    "init",
+    "kind",
+    "left",
+    "name",
+    "op",
+    "params",
+    "right",
+    "single_child",
+    "step",
+    "target",
+    "type_annotation",
+    "type_str",
+    "value",
+)
+
+
 class WGSLNode:
     """Base WGSL AST Node."""
 
@@ -161,10 +192,9 @@ class WGSLNode:
         Raises:
             WGSLValidationError: If node structure violates specifications.
         """
-        for attr_name in dir(self):
-            if attr_name.startswith("_") or attr_name == "validate":
-                continue
-            attr_val: WGSLNode | BackendArg = adapt_backend_module(self).get_symbol(attr_name, None)
+        adapter = adapt_backend_module(self)
+        for attr_name in _WGSL_CHILD_FIELDS:
+            attr_val: WGSLNode | BackendArg = adapter.get_symbol(attr_name, None)
             if isinstance(attr_val, WGSLNode):
                 attr_val.validate()
             elif isinstance(attr_val, (list, tuple)):

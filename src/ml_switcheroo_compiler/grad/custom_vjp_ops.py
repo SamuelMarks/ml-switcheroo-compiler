@@ -5,11 +5,12 @@ from __future__ import annotations
 import typing
 import uuid
 
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, Err, LogicalGraph, LogicalNode, Ok, Result
 
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, CompilerError, raise_compiler_boundary
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ir.callback_registry import register_custom_rule_handle
 from ml_switcheroo_compiler.ops.control_flow_utils import _trace_function
@@ -24,9 +25,10 @@ from .utils import (
     _IdDataProtocol,
     _unwrap_data,
     as_primal_tree,
+    require_variadic_callable,
 )
 
-CustomVJPRule = typing.Union[DifferentiableFn, LogicalGraph, None]  # noqa: UP007
+CustomVJPRule = typing.Union["None", DifferentiableFn, LogicalGraph]
 
 
 @typing.runtime_checkable
@@ -225,6 +227,30 @@ class CustomVJPFunction:
         proxy = ProxyTensor(id=out_id, shape=meta[0], dtype=meta[1])
         return Tensor(proxy, TensorConfig(meta[0], DType(meta[1]), meta[2]))
 
+    def call_result(
+        self, *args: PrimalTree | OpValue, **kwargs: PrimalTree | OpValue
+    ) -> Result[CompilerDomainError, PrimalTree]:
+        """Execute the custom-VJP function returning ``Result[CompilerDomainError, PrimalTree]``.
+
+        Args:
+            *args (PrimalTree | OpValue): Positional arguments.
+            **kwargs (PrimalTree | OpValue): Keyword arguments.
+
+        Returns:
+            Result[CompilerDomainError, PrimalTree]: ``Ok(primal_out)`` or ``Err(CompilerDomainError)``.
+        """
+        try:
+            if config.eager_mode or not global_tracing_state.is_tracing or self._tracing_fwd:
+                callable_fn = require_variadic_callable(self.fun, "grad.custom_vjp", "CustomVJPFunction.__call__")
+                return Ok(as_primal_tree(callable_fn(*args, **kwargs)))
+
+            tensor_args = self._extract_tensor_args(args)
+            fwd_graph = self._trace_fwd_graph(tensor_args)
+            primal_graph = _trace_function(self.fun, tuple(tensor_args), "primal_pass")
+            return Ok(self._emit_vjp_node(tensor_args, fwd_graph, primal_graph))
+        except CompilerError as exc:
+            return Err(exc.domain_error)
+
     def __call__(self, *args: PrimalTree | OpValue, **kwargs: PrimalTree | OpValue) -> PrimalTree:
         """Execute the function, tracing the forward and primal graphs if tracing is active.
 
@@ -234,16 +260,11 @@ class CustomVJPFunction:
 
         Returns:
             PrimalTree: The computed primal output.
-        """
-        if config.eager_mode or not global_tracing_state.is_tracing or self._tracing_fwd:
-            _callable_fn_1: OpValue = self.fun
-            assert is_variadic_callable(_callable_fn_1)
-            return as_primal_tree(_callable_fn_1(*args, **kwargs))
 
-        tensor_args = self._extract_tensor_args(args)
-        fwd_graph = self._trace_fwd_graph(tensor_args)
-        primal_graph = _trace_function(self.fun, tuple(tensor_args), "primal_pass")
-        return self._emit_vjp_node(tensor_args, fwd_graph, primal_graph)
+        Raises:
+            CompilerError: If tracing or custom VJP execution fails.
+        """
+        return raise_compiler_boundary(self.call_result(*args, **kwargs))
 
 
 def custom_vjp(fun: DifferentiableFn) -> CustomVJPFunction:

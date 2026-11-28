@@ -159,9 +159,15 @@ def _load_poly_rules() -> dict[str, dict[str, AttributeValue]]:
     if not os.path.exists(yaml_path):
         return {}
     with open(yaml_path) as f:
+        from ml_switcheroo_compiler.core.errors import require_instance
+
         loaded = yaml.safe_load(f)
-        raw_rules = loaded.get("rules", {}) if isinstance(loaded, dict) else {}
-        assert isinstance(raw_rules, dict)
+        raw_rules = require_instance(
+            loaded.get("rules", {}) if isinstance(loaded, dict) else {},
+            dict,
+            "transforms.poly_lower",
+            "rules",
+        )
         return {
             str(op_k): {str(rk): rv for rk, rv in op_v.items()}
             for op_k, op_v in raw_rules.items()

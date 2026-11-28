@@ -34,7 +34,7 @@ def test_extract_from_constant(mocker: MockerFixture) -> None:
             self.id = id
             self.shape = shape
 
-    Proxy.__name__ = "ProxyTensor"
+    _ = Proxy("1", (2,))
     p = type("ProxyTensor", (), {"id": "1", "shape": (2,)})()
     assert TracingNodeBuilder.extract_from_constant([p]) == (["1"], [(2,)])
     mocker.patch("ml_switcheroo_compiler.tracing.builder.global_tracing_state.is_tracing", True)

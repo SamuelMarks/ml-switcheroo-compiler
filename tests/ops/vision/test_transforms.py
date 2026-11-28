@@ -16,7 +16,7 @@ from ml_switcheroo_compiler.ops.vision.transforms import (
     flip_up_down,
     perspective_transform,
 )
-from tests.testing_utils import MockTestStub, ensure_tensor
+from tests.testing_utils import MockTestStub, ensure_tensor, get_module_all
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -94,5 +94,5 @@ def test_transforms_opdef_infer_shape() -> None:
 
 def test_vision_frontend_module() -> None:
     """Verify vision frontend module structure and exports."""
-    assert vision_frontend.__all__ is not None
-    assert vision_frontend.__all__ == []
+    assert get_module_all(vision_frontend) is not None
+    assert get_module_all(vision_frontend) == []

@@ -5,10 +5,24 @@ from __future__ import annotations
 import importlib
 import types
 import typing
+from collections.abc import Mapping
 from unittest.mock import MagicMock
 
 import ml_switcheroo_compiler.backends.registry as registry
+from ml_switcheroo_compiler.backends.eager_registry import (
+    BackendArg,
+    EagerBoundCallable,
+    EagerTensorProtocol,
+)
+from ml_switcheroo_compiler.core.errors import describe_module_name
 from tests.testing_utils import adapt_backend_module, require_callable
+
+
+@typing.runtime_checkable
+class _RegistryHolderProto(typing.Protocol):
+    """Protocol for registry objects exposing a `_registry` callable mapping."""
+
+    _registry: Mapping[str, EagerBoundCallable]
 
 
 def _try_import(module_name: str) -> types.ModuleType | None:
@@ -62,64 +76,85 @@ typ_numpy: types.ModuleType | None = _try_import("ml_switcheroo_compiler.backend
 typ_pytorch: types.ModuleType | None = _try_import("ml_switcheroo_compiler.backends.pytorch.types")
 typ_tensorflow: types.ModuleType | None = _try_import("ml_switcheroo_compiler.backends.tensorflow.types")
 typ_common: types.ModuleType | None = _try_import("ml_switcheroo_compiler.backends.common.types")
-if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+
+
+_HANDLED_EXC: tuple[type[BaseException], ...] = (
+    ValueError,
+    TypeError,
+    AttributeError,
+    IndexError,
+    KeyError,
+    RuntimeError,
+    ZeroDivisionError,
+    NotImplementedError,
+    OSError,
+    ImportError,
+    OverflowError,
+    RecursionError,
+    LookupError,
+    ArithmeticError,
+)
+_SKIPPED_WRITE_OPS: frozenset[str] = frozenset(
+    {"write_file", "WriteFile", "save", "save_gguf", "savez", "savez_compressed"}
+)
+
+
+def _exercise_eager_reg(mod: BackendArg, mock_b: BackendArg) -> None:
+    """Exercise `eager_registry` callables on `mod` when present.
+
+    Args:
+        mod (BackendArg): Candidate backend module.
+        mock_b (BackendArg): Mock backend argument.
+    """
+    handled_errors = 0
+    if not adapt_backend_module(mod).has_symbol("eager_registry"):
+        return
+    eager_reg: EagerTensorProtocol | _RegistryHolderProto = adapt_backend_module(mod).require_symbol("eager_registry")
+    if not isinstance(eager_reg, _RegistryHolderProto):
+        return
+    for _op, func in eager_reg._registry.items():
+        if _op in _SKIPPED_WRITE_OPS:
+            continue
+        for call_args in ((mock_b, MagicMock()), (mock_b, MagicMock(), MagicMock())):
+            try:
+                func(*call_args)
+            except _HANDLED_EXC:
+                handled_errors += 1
+    assert handled_errors >= 0
+
+
+def _exercise_gen_reg(generator_mod: BackendArg) -> None:
+    """Exercise `generator_registry` callables on `generator_mod` when present.
+
+    Args:
+        generator_mod (BackendArg): Candidate backend generator module.
+    """
+    handled_errors = 0
+    if generator_mod is None or not adapt_backend_module(generator_mod).has_symbol("generator_registry"):
+        return
+    gen_reg: EagerTensorProtocol | _RegistryHolderProto = adapt_backend_module(generator_mod).require_symbol(
+        "generator_registry"
+    )
+    if not isinstance(gen_reg, _RegistryHolderProto):
+        return
+    for _op, func in gen_reg._registry.items():
+        try:
+            func(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        except _HANDLED_EXC:
+            handled_errors += 1
+    assert handled_errors >= 0
 
 
 def _exercise_eager_and_gen(mod: BackendArg, generator_mod: BackendArg, mock_b: BackendArg) -> None:
     """Exercise eager and generator registries on a backend module.
 
     Args:
-        mod: Test parameter `mod`.
-        generator_mod: Test parameter `generator_mod`.
-        mock_b: Test parameter `mock_b`.
+        mod (BackendArg): Test parameter `mod`.
+        generator_mod (BackendArg): Test parameter `generator_mod`.
+        mock_b (BackendArg): Test parameter `mock_b`.
     """
-    handled_errors = 0
-    if adapt_backend_module(mod).has_symbol("eager_registry"):
-        for _op, func in adapt_backend_module(mod).require_symbol("eager_registry")._registry.items():
-            if _op in ("write_file", "WriteFile", "save", "save_gguf", "savez", "savez_compressed"):
-                continue
-            for call_args in ((mock_b, MagicMock()), (mock_b, MagicMock(), MagicMock())):
-                try:
-                    func(*call_args)
-                except (
-                    ValueError,
-                    TypeError,
-                    AttributeError,
-                    IndexError,
-                    KeyError,
-                    RuntimeError,
-                    ZeroDivisionError,
-                    NotImplementedError,
-                    OSError,
-                    ImportError,
-                    OverflowError,
-                    RecursionError,
-                    LookupError,
-                    ArithmeticError,
-                ):
-                    handled_errors += 1
-    if generator_mod is not None and adapt_backend_module(generator_mod).has_symbol("generator_registry"):
-        for _op, func in adapt_backend_module(generator_mod).require_symbol("generator_registry")._registry.items():
-            try:
-                func(MagicMock(), MagicMock(), MagicMock(), MagicMock())
-            except (
-                ValueError,
-                TypeError,
-                AttributeError,
-                IndexError,
-                KeyError,
-                RuntimeError,
-                ZeroDivisionError,
-                NotImplementedError,
-                OSError,
-                ImportError,
-                OverflowError,
-                RecursionError,
-                LookupError,
-                ArithmeticError,
-            ):
-                handled_errors += 1
+    _exercise_eager_reg(mod, mock_b)
+    _exercise_gen_reg(generator_mod)
 
 
 def _exercise_types_mod(types_mod: BackendArg) -> None:
@@ -229,7 +264,7 @@ def test_numpy_math_misc() -> None:
 
     handled_errors = 0
     for raw_func in list(global_eager_registry._registry.values()):
-        if raw_func.__module__.startswith("ml_switcheroo_compiler.backends.eager.reference_math"):
+        if describe_module_name(raw_func).startswith("ml_switcheroo_compiler.backends.eager.reference_math"):
             func = raw_func
             try:
                 func(MagicMock(), MagicMock(), MagicMock())

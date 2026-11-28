@@ -36,6 +36,7 @@ from ml_switcheroo_compiler.core._shape_extractors import (
     is_backend_buffer,
     is_traced_data,
     is_variadic_callable,
+    require_variadic_callable,
 )
 from ml_switcheroo_compiler.core._shape_protocols import (
     BackendBufferProtocol,
@@ -168,5 +169,6 @@ __all__ = [
     "is_backend_buffer",
     "is_traced_data",
     "is_variadic_callable",
+    "require_variadic_callable",
     "validate_matrix_multiply_shapes",
 ]

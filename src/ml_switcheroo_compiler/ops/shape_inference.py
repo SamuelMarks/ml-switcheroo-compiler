@@ -223,7 +223,7 @@ class S(SymVar):
         return self.name
 
 
-DimType = typing.Union[int, S]  # noqa: UP007
+DimType = typing.Union["int", S]
 ShapeType = tuple[DimType, ...]
 
 
@@ -1111,7 +1111,8 @@ def infer_shape(
                 return ()
             if not isinstance(raw_op_cls, _YamlDataOpClassProtocol):
                 instance: OpValue | _InferShapeMethodProtocol = op_cls()
-                assert isinstance(instance, _InferShapeMethodProtocol)
+                if not isinstance(instance, _InferShapeMethodProtocol):
+                    return ()
                 try:
                     raw_res = instance.infer_shape(*shapes, **kwargs)
                 except (

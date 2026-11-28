@@ -8,12 +8,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode
 
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeDim,
     ShapeProtocol,
     TypedVariadicCallable,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
 
@@ -238,7 +238,24 @@ def _lift_block(block: LogicalGraph | _BlockNodesProtocol | AttributeValue) -> b
     Returns:
         bool: True if any stateful operation was lifted.
     """
-    assert isinstance(block, _BlockNodesProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(block, _BlockNodesProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="transforms.state_lifting",
+                    invariant="_BlockNodesProtocol",
+                    context=describe_type_name(block),
+                )
+            )
+        )
     block_mod: bool = False
     for nid, node in _get_node_items(block):
         block_mod = _lift_node_state(node, nid, block) or block_mod
@@ -420,7 +437,7 @@ class StateLiftingPass:
         combined_state.update(params)
         combined_state.update(buffers)
 
-        graph = IRGraph(name=f"functional_{type(container).__name__}")
+        graph = IRGraph(name=f"functional_{describe_type_name(container)}")
         graph.inputs = []
         graph.outputs = []
         for name, tensor in combined_state.items():
@@ -496,8 +513,9 @@ class StateLiftingPass:
             try:
                 if not callable(container):
                     raise TypeError(f"Container {type(container)} is not callable.")
-                _callable_fn_1: OpValue = container
-                assert is_variadic_callable(_callable_fn_1)
+                from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+                _callable_fn_1 = require_variadic_callable(container, "transforms.state_lifting", "container")
                 out: StateEntry = _callable_fn_1(*args, **kwargs)
 
                 new_state: dict[str, StateEntry] = {}

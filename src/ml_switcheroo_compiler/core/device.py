@@ -7,6 +7,7 @@ from enum import Enum
 from types import TracebackType
 
 import pydantic
+from ml_switcheroo_ir import Eq
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core.shape import IRAttrValue, OpValue
@@ -84,10 +85,10 @@ class _MemoryInfoBackendProtocol(typing.Protocol):
 
 
 @typing.runtime_checkable
-class _NamedBackendObjectProtocol(typing.Protocol):
-    """Protocol for backend classes or mocks exposing a `__name__` attribute."""
+class _BackendNameHolderProtocol(typing.Protocol):
+    """Protocol for backend classes or instances exposing a `backend_name` attribute."""
 
-    __name__: str
+    backend_name: str | None
 
 
 def _is_clear_cache_backend(val: OpValue) -> typing.TypeGuard[_ClearCacheBackendProtocol]:
@@ -165,16 +166,16 @@ def _is_memory_info_backend(val: OpValue) -> typing.TypeGuard[_MemoryInfoBackend
     return found or is_mock_with_attrs(val, "get_memory_info")
 
 
-def _is_named_backend_object(val: OpValue) -> typing.TypeGuard[_NamedBackendObjectProtocol]:
-    """Check whether `val` exposes a `__name__` attribute.
+def _is_named_backend_object(val: OpValue) -> typing.TypeGuard[_BackendNameHolderProtocol]:
+    """Check whether `val` exposes a `backend_name` attribute.
 
     Args:
         val (OpValue): Active backend.
 
     Returns:
-        bool: True if `val` satisfies `_NamedBackendObjectProtocol`.
+        bool: True if `val` satisfies `_BackendNameHolderProtocol`.
     """
-    return isinstance(val, _NamedBackendObjectProtocol)
+    return isinstance(val, _BackendNameHolderProtocol)
 
 
 def _backend_name(backend: OpValue) -> str:
@@ -186,10 +187,13 @@ def _backend_name(backend: OpValue) -> str:
     Returns:
         str: Backend name.
     """
-    if _is_named_backend_object(backend) and isinstance(backend.__name__, str):
-        return str(backend.__name__)
-    cls_name = type(backend).__name__
-    return cls_name if isinstance(cls_name, str) else str(cls_name)
+    from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
+
+    if isinstance(backend, type):
+        return describe_type_name(backend)
+    if _is_named_backend_object(backend) and isinstance(backend.backend_name, str) and backend.backend_name:
+        return backend.backend_name
+    return describe_callable_name(backend)
 
 
 class DeviceType(Enum):
@@ -276,6 +280,9 @@ class Device(pydantic.BaseModel):
         if isinstance(self.device_type, str):
             return f"Device({self.device_type}:{self.index})"
         return f"Device({self.device_type.value}:{self.index})"
+
+
+COMPILER_DEVICE_EQ: Eq[Device] = Eq(eq=lambda lhs, rhs: lhs == rhs)
 
 
 class Stream:

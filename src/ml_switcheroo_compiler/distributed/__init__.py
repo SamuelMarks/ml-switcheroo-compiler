@@ -9,7 +9,7 @@ from contextlib import AbstractContextManager as ContextManager
 
 from ml_switcheroo_compiler.core import config
 from ml_switcheroo_compiler.core.device import _backend_name
-from ml_switcheroo_compiler.core.shape import IRAttrValue, OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import IRAttrValue, OpValue, require_variadic_callable
 from ml_switcheroo_compiler.ops import distributed_ops
 
 from .device_mesh import DeviceMesh
@@ -223,8 +223,8 @@ def distribute_tensor(*args: OpValue, **kwargs: IRAttrValue) -> OpValue:
 
     if config.eager_mode:
         return args[0] if args else kwargs.get("tensor")
-    _callable_fn_1: OpValue = distributed_ops.shard_tensor
-    assert is_variadic_callable(_callable_fn_1)
+
+    _callable_fn_1 = require_variadic_callable(distributed_ops.shard_tensor, "distributed", "shard_tensor")
     return _callable_fn_1(*args, **kwargs)
 
 

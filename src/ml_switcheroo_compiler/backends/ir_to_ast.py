@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 
 import libcst as cst
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import Err, IRGraph, IRNode, Ok, OpName, Result
 
 from ml_switcheroo_compiler.backends.transpiler_config_models import load_transpiler_config
+from ml_switcheroo_compiler.backends.typeclasses import CodeEmitterDictionary, GraphInputType, unwrap_proven_graph
+from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError
 
 _CONFIG_PATH: str = os.path.join(os.path.dirname(__file__), "transpilation_rules.yaml")
 _CONFIG = load_transpiler_config(_CONFIG_PATH)
@@ -298,20 +300,21 @@ def _build_var_map(graph: IRGraph) -> dict[str, str]:
     return var_map
 
 
-def emit_ir_to_ast(graph: IRGraph, target_framework: str) -> cst.Module:
-    """Emit an IRGraph to a libcst AST Module with mapped arguments.
+def emit_ir_to_ast(graph: GraphInputType, target_framework: str) -> cst.Module:
+    """Emit an IRGraph or ProvenGraph to a libcst AST Module with mapped arguments.
 
     Args:
-        graph (IRGraph): The IR computation graph.
+        graph (GraphInputType): The IR computation graph or ProvenGraph.
         target_framework (str): The target framework name (e.g., 'jax', 'pytorch').
 
     Returns:
         cst.Module: Resulting libcst AST module.
     """
-    var_map: dict[str, str] = _build_var_map(graph)
+    raw_graph = unwrap_proven_graph(graph)
+    var_map: dict[str, str] = _build_var_map(raw_graph)
     body: list[cst.SimpleStatementLine] = []
 
-    for node_id, node in graph.nodes.items():
+    for node_id, node in raw_graph.nodes.items():
         assigned_name = var_map.get(node_id)
         stmt = _emit_node_statement(node, target_framework, var_map=var_map, assigned_name=assigned_name)
         if stmt is not None:
@@ -404,33 +407,34 @@ def _build_return_statement(
 
 
 def emit_ir_to_class(
-    graph: IRGraph,
+    graph: GraphInputType,
     target_framework: str,
     class_name: str = "Model",
 ) -> cst.ClassDef:
-    """Reconstruct target framework class structures from an IRGraph.
+    """Reconstruct target framework class structures from an IRGraph or ProvenGraph.
 
     Args:
-        graph (IRGraph): The IR computation graph.
+        graph (GraphInputType): The IR computation graph or ProvenGraph.
         target_framework (str): The target framework ('pytorch', 'jax', 'keras', etc.).
         class_name (str): The name for the emitted class definition.
 
     Returns:
         cst.ClassDef: Emitted libcst class definition node.
     """
+    raw_graph = unwrap_proven_graph(graph)
     base_expr = _get_class_base_expr(target_framework)
     method_name = _get_compute_method_name(target_framework)
-    params = _build_class_params(graph)
-    var_map = _build_var_map(graph)
+    params = _build_class_params(raw_graph)
+    var_map = _build_var_map(raw_graph)
 
-    for out_id in graph.outputs:
-        if out_id in graph.nodes and out_id not in var_map:
+    for out_id in raw_graph.outputs:
+        if out_id in raw_graph.nodes and out_id not in var_map:
             var_map[out_id] = out_id
 
     func_body: list[cst.BaseStatement] = []
     last_val_name: str | None = None
 
-    for node_id, node in graph.nodes.items():
+    for node_id, node in raw_graph.nodes.items():
         if node.op_type == "Input":
             continue
         assigned_name = var_map.get(node_id)
@@ -439,7 +443,7 @@ def emit_ir_to_class(
             func_body.append(stmt)
             last_val_name = str(assigned_name or node.attributes.get("var_name", node.id))
 
-    func_body.append(_build_return_statement(graph, var_map, last_val_name))
+    func_body.append(_build_return_statement(raw_graph, var_map, last_val_name))
 
     method_def = cst.FunctionDef(
         name=cst.Name(method_name),
@@ -452,3 +456,65 @@ def emit_ir_to_class(
         bases=[cst.Arg(value=base_expr)],
         body=cst.IndentedBlock(body=[method_def]),
     )
+
+
+def emit_ir_to_source_result(
+    graph: GraphInputType,
+    target_framework: str,
+    class_name: str | None = None,
+) -> Result[CompilerDomainError, str]:
+    """Emit ``graph`` as target framework Python source text wrapped in ``Result``.
+
+    Args:
+        graph (GraphInputType): Source ``IRGraph`` or ``ProvenGraph``.
+        target_framework (str): Target framework identifier (``'jax'``, ``'pytorch'``, ``'keras'``, etc.).
+        class_name (str | None): When supplied, emit a class module instead of flat statements.
+
+    Returns:
+        Result[CompilerDomainError, str]: ``Ok(source_code)`` or ``Err(BackendEmitFault)``.
+    """
+    if not target_framework.strip():
+        return Err(
+            BackendEmitFault(
+                backend=target_framework,
+                node_id=None,
+                op_type=OpName("Module"),
+                reason="target_framework must be a non-empty identifier.",
+            )
+        )
+    if class_name is not None:
+        cls_node = emit_ir_to_class(graph, target_framework=target_framework, class_name=class_name)
+        return Ok(cst.Module(body=[cls_node]).code)
+    return Ok(emit_ir_to_ast(graph, target_framework=target_framework).code)
+
+
+def build_cst_code_emitter(
+    graph: GraphInputType,
+    target_framework: str,
+    class_name: str | None = None,
+) -> CodeEmitterDictionary:
+    """Bind a ``CodeEmitterDictionary`` witness over ``emit_ir_to_ast`` / ``emit_ir_to_class``.
+
+    Args:
+        graph (GraphInputType): Source ``IRGraph`` or ``ProvenGraph``.
+        target_framework (str): Target framework identifier.
+        class_name (str | None): Optional class wrapper identifier.
+
+    Returns:
+        CodeEmitterDictionary: Frozen code-emitter capability dictionary.
+    """
+    return CodeEmitterDictionary(
+        generate_fn=lambda: (
+            cst.Module(body=[emit_ir_to_class(graph, target_framework, class_name)]).code
+            if class_name is not None
+            else emit_ir_to_ast(graph, target_framework).code
+        )
+    )
+
+
+__all__ = [
+    "build_cst_code_emitter",
+    "emit_ir_to_ast",
+    "emit_ir_to_class",
+    "emit_ir_to_source_result",
+]

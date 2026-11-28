@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -333,13 +331,9 @@ def _beta(
     if adapt_backend_module(backend_module).has_symbol("random") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("random")
     ).has_symbol("beta"):
-        return (
-            adapt_backend_module(mod)
-            .require_symbol("random")
-            .beta(
-                adapt_backend_module(args[1]).get_symbol("data", args[1]),
-                adapt_backend_module(args[2]).get_symbol("data", args[2]),
-            )
+        return adapt_backend_module(mod).require_op("random.beta")(
+            adapt_backend_module(args[1]).get_symbol("data", args[1]),
+            adapt_backend_module(args[2]).get_symbol("data", args[2]),
         )
     return _dispatch_special("Beta", "beta", backend_module, *args, **kwargs)
 
@@ -817,7 +811,7 @@ def _outfeed(
     if adapt_backend_module(backend_module).has_symbol("lax") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("lax")
     ).has_symbol("outfeed"):
-        return adapt_backend_module(mod).require_symbol("lax").outfeed(*args, **kwargs)
+        return adapt_backend_module(mod).require_op("lax.outfeed")(*args, **kwargs)
     return args[0] if args else None
 
 
@@ -853,7 +847,7 @@ def _rademacher(
             BackendArg: Computed `BackendArg` output.
     """
     shape = kwargs.get("shape", ())
-    return adapt_backend_module(backend_module).require_symbol("random").choice([-1, 1], size=shape)
+    return adapt_backend_module(backend_module).require_op("random.choice")([-1, 1], size=shape)
 
 
 @global_eager_registry.register("Squareplus")
@@ -969,7 +963,7 @@ def _ppermute(
     if adapt_backend_module(backend_module).has_symbol("lax") and adapt_backend_module(
         adapt_backend_module(mod).require_symbol("lax")
     ).has_symbol("ppermute"):
-        return adapt_backend_module(mod).require_symbol("lax").ppermute(*args, **kwargs)
+        return adapt_backend_module(mod).require_op("lax.ppermute")(*args, **kwargs)
     return args[0] if args else None
 
 

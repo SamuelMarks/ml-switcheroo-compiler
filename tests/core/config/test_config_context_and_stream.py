@@ -52,6 +52,8 @@ def test_config_extras() -> None:
 
         global_tracing_state = MockTracingState()
 
+    import ml_switcheroo_compiler.tracing as tracing_pkg
+
     orig_state = sys.modules.get("ml_switcheroo_compiler.tracing.state")
     sys.modules["ml_switcheroo_compiler.tracing.state"] = MockStateMod()
     config.eager_mode = True  # Even if true, is_tracing forces false
@@ -62,6 +64,7 @@ def test_config_extras() -> None:
 
     if orig_state is not None:
         sys.modules["ml_switcheroo_compiler.tracing.state"] = orig_state
+        pytest.MonkeyPatch().setattr(tracing_pkg, "state", orig_state, raising=False)
     else:
         del sys.modules["ml_switcheroo_compiler.tracing.state"]
 
@@ -155,6 +158,8 @@ def test_config_eager_mode_branch() -> None:
 
         global_tracing_state = FakeTracingState()
 
+    import ml_switcheroo_compiler.tracing as tracing_pkg
+
     old = sys.modules.get("ml_switcheroo_compiler.tracing.state")
     sys.modules["ml_switcheroo_compiler.tracing.state"] = FakeMod()
 
@@ -163,6 +168,7 @@ def test_config_eager_mode_branch() -> None:
 
     if old:
         sys.modules["ml_switcheroo_compiler.tracing.state"] = old
+        pytest.MonkeyPatch().setattr(tracing_pkg, "state", old, raising=False)
     else:
         del sys.modules["ml_switcheroo_compiler.tracing.state"]
 
@@ -171,6 +177,7 @@ def test_config_eager_mode_no_module() -> None:
     """Test function test_config_eager_mode_no_module."""
     import sys
 
+    import ml_switcheroo_compiler.tracing as tracing_pkg
     from ml_switcheroo_compiler.core.config import config
 
     old = sys.modules.get("ml_switcheroo_compiler.tracing.state")
@@ -182,3 +189,4 @@ def test_config_eager_mode_no_module() -> None:
 
     if old:
         sys.modules["ml_switcheroo_compiler.tracing.state"] = old
+        pytest.MonkeyPatch().setattr(tracing_pkg, "state", old, raising=False)

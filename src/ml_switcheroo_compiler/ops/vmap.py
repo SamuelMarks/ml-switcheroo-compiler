@@ -17,6 +17,7 @@ from ml_switcheroo_ir import LogicalNode
 from ml_switcheroo_compiler.backends.registry import coerce_operand_list, get_active_backend, require_callable
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeProtocol,
@@ -203,7 +204,7 @@ def _extract_traced_id(val: OpValue) -> str:
     """
     if isinstance(val, _TracedIdProtocol):
         return str(val.id)
-    raise AttributeError(f"'{type(val).__name__}' object has no attribute 'id'")
+    raise AttributeError(f"'{describe_type_name(val)}' object has no attribute 'id'")
 
 
 def _trace_vmap(

@@ -16,7 +16,6 @@ from pytest import CaptureFixture
 
 import scripts.generate_stubs as gs
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
-from tests.testing_utils import adapt_backend_module
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -126,7 +125,7 @@ def test_generate_stubs_from_live_module_exhaustive(tmp_path: Path) -> None:
     # 1. Unimportable module branch
     count_unimportable = gs._generate_stubs_from_live_module("nonexistent_module_xyz", "dummy", str(out_file))
     assert count_unimportable == 0
-    assert "def __getattr__(name: str) -> Tensor: ..." in out_file.read_text(encoding="utf-8")
+    assert "class Tensor:" in out_file.read_text(encoding="utf-8")
 
     # 2. Fake module with inspectable functions and signature failure
     fake_mod = types.ModuleType("fake_fw")
@@ -180,19 +179,29 @@ def test_generate_stubs_from_live_module_exhaustive(tmp_path: Path) -> None:
             pass
 
     bad_obj = BadSig()
-    pytest.MonkeyPatch().setattr(fake_mod, "f_normal", f_normal, raising=False)
-    pytest.MonkeyPatch().setattr(fake_mod, "f_varargs", f_varargs, raising=False)
-    pytest.MonkeyPatch().setattr(fake_mod, "f_kwonly", f_kwonly, raising=False)
-    pytest.MonkeyPatch().setattr(fake_mod, "f_varpos_kw", f_varpos_kw, raising=False)
-    pytest.MonkeyPatch().setattr(fake_mod, "bad_sig", bad_obj, raising=False)
+    pytest.MonkeyPatch().setattr(
+        fake_mod,
+        "stub_exports",
+        {
+            "_priv": 1,
+            "Tensor": 2,
+            "non_callable": 42,
+            "f_normal": f_normal,
+            "f_varargs": f_varargs,
+            "f_kwonly": f_kwonly,
+            "f_varpos_kw": f_varpos_kw,
+            "bad_sig": bad_obj,
+        },
+        raising=False,
+    )
 
     real_sig = inspect.signature
 
-    def smart_sig(obj: TypedVariadicCallable[BackendArg]) -> inspect.Signature:
+    def smart_sig(obj: TypedVariadicCallable[BackendArg] | BadSig) -> inspect.Signature:
         """Test function smart_sig.
 
         Args:
-            obj: Test parameter `obj`.
+            obj (TypedVariadicCallable[BackendArg] | BadSig): Test parameter `obj`.
 
         Returns:
             inspect.Signature: Computed output value from `smart_sig`.
@@ -200,11 +209,12 @@ def test_generate_stubs_from_live_module_exhaustive(tmp_path: Path) -> None:
         Raises:
             ValueError: When raised during `smart_sig` (Signature failed).
         """
-        if adapt_backend_module(obj).get_symbol("fail_sig", False):
+        if isinstance(obj, BadSig):
             raise ValueError("Signature failed")
         return real_sig(obj)
 
     import importlib
+    import importlib.util
 
     real_import = importlib.import_module
 
@@ -234,6 +244,43 @@ def test_generate_stubs_from_live_module_exhaustive(tmp_path: Path) -> None:
     assert "def f_kwonly(*, k1: Tensor, k2: Tensor = ...) -> Tensor: ..." in content
     assert "def f_varpos_kw(*args: Tensor, k1: Tensor) -> Tensor: ..." in content
     assert "def bad_sig(*args: Tensor, **kwargs: Tensor) -> Tensor: ..." in content
+
+
+def test_generate_stubs_from_disk_module_ast(tmp_path: Path) -> None:
+    """Verify `_generate_stubs_from_live_module` AST extraction on an on-disk Python module.
+
+    Args:
+        tmp_path (Path): Pytest temporary path fixture.
+    """
+    import importlib.util
+
+    disk_py = tmp_path / "disk_fw.py"
+    disk_py.write_text(
+        "CONST_X = 1\n"
+        "def disk_add(a, b=1):\n    return a + b\n"
+        "def disk_kw(*, flag=True):\n    return flag\n"
+        "def disk_var(*xs, **kws):\n    return xs\n"
+        "def _hidden():\n    return 0\n",
+        encoding="utf-8",
+    )
+    spec = importlib.util.spec_from_file_location("disk_fw", str(disk_py))
+    assert spec is not None and spec.loader is not None
+    disk_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(disk_mod)
+    out_disk = tmp_path / "disk_stubs.pyi"
+    with patch("importlib.import_module", return_value=disk_mod):
+        with patch("inspect.getsourcefile", return_value=str(disk_py)):
+            disk_count = gs._generate_stubs_from_live_module(("disk_fw", "disk_fw"), "dummy", str(out_disk))
+            assert disk_count == 3
+    disk_content = out_disk.read_text(encoding="utf-8")
+    assert "def disk_add(a: Tensor, b: Tensor = ...) -> Tensor: ..." in disk_content
+    assert "def disk_kw(*, flag: Tensor = ...) -> Tensor: ..." in disk_content
+    assert "def disk_var(*xs: Tensor, **kws: Tensor) -> Tensor: ..." in disk_content
+    with patch("inspect.getsourcefile", side_effect=TypeError("built-in")):
+        assert gs._collect_live_module_stub_lines(disk_mod, set()) == []
+    with patch("inspect.getsourcefile", return_value=str(tmp_path / "missing_src.py")):
+        assert gs._collect_live_module_stub_lines(disk_mod, set()) == []
+    assert gs._collect_live_module_stub_lines(42, set()) == []
 
 
 def test_generate_stubs_corrupt_json_fallback(tmp_path: Path) -> None:
@@ -470,7 +517,7 @@ def test_generate_fallback_backend_stubs(tmp_path: Path) -> None:
     assert out_file.exists()
     content = out_file.read_text(encoding="utf-8")
     assert "def add(x1: Tensor, x2: Tensor | float | int) -> Tensor: ..." in content
-    assert "def __getattr__(name: str) -> Tensor: ..." in content
+    assert "def zeros(shape: Sequence[int], dtype: str | None = ...) -> Tensor: ..." in content
 
 
 def test_generate_stubs_fallback_generation(tmp_path: Path) -> None:
@@ -532,3 +579,9 @@ def test_sanitize_default_and_format_param_list_coverage() -> None:
     assert gs._clean_type_annotation("Union['int']") == "int"
     assert gs._clean_type_annotation("x[1:]") == "Tensor"
     assert gs._clean_type_annotation("x[") == "Tensor"
+    long_def = gs._format_def_stub("very_long_op", [f"param_{idx}: Tensor = ..." for idx in range(8)])
+    assert "\n    param_0: Tensor = ...," in long_def
+    fake_live = types.ModuleType("fake_kw_mod")
+    pytest.MonkeyPatch().setattr(fake_live, "stub_exports", {"for": len, "valid_fn": len}, raising=False)
+    seen_kw: set[str] = {"valid_fn"}
+    assert gs._collect_live_module_stub_lines(fake_live, seen_kw) == []

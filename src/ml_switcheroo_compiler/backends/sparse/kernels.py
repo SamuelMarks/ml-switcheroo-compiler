@@ -712,12 +712,13 @@ def spmm_grad(
     grad_dense = _SP_BACKEND.matmul(at_dense, grad_out)
 
     b_t = b_dense.T if b_dense.ndim > 1 else b_dense.reshape(1, -1)
-    dense_grad_a = _SP_BACKEND.matmul(grad_out, b_t) if grad_out.ndim > 1 else _SP_BACKEND.outer(grad_out, b_t)
+    grad_2d = grad_out if grad_out.ndim > 1 else grad_out.reshape(-1, 1)
+    dense_grad_a = _SP_BACKEND.matmul(grad_2d, b_t)
 
     nrows, ncols = csr_a.shape
-    indptr = [0]
-    indices = []
-    data = []
+    indptr: list[int] = [0]
+    indices: list[BackendArg] = []
+    data: list[BackendArg] = []
     for r in range(nrows):
         start = int(csr_a.indptr[r])
         end = int(csr_a.indptr[r + 1])

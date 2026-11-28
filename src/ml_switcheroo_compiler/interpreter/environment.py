@@ -6,10 +6,12 @@ import typing
 from collections.abc import Mapping
 
 from ml_switcheroo_compiler.backends.eager_registry import ShapeProtocol
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, Scalar
 
-InterpreterValue = typing.Union[  # noqa: UP007
-    ShapeProtocol,
+InterpreterValue = typing.Union[
+    "ShapeProtocol",
     Scalar,
     str,
     None,
@@ -19,11 +21,11 @@ InterpreterValue = typing.Union[  # noqa: UP007
 ValueType = InterpreterValue
 
 
-def _is_eval_shape_value(val: OpValue | InterpreterValue) -> typing.TypeGuard[ShapeProtocol]:
+def _is_eval_shape_value(val: OpValue | InterpreterValue | BackendOperand) -> typing.TypeGuard[ShapeProtocol]:
     """Check whether `val` satisfies `ShapeProtocol` including mock tensors.
 
     Args:
-        val (OpValue | InterpreterValue): Candidate runtime value.
+        val (OpValue | InterpreterValue | BackendOperand): Candidate runtime value.
 
     Returns:
         typing.TypeGuard[ShapeProtocol]: `True` when `val` exposes `.shape`.
@@ -34,11 +36,11 @@ def _is_eval_shape_value(val: OpValue | InterpreterValue) -> typing.TypeGuard[Sh
     return found or is_mock_with_attrs(val, "shape")
 
 
-def as_eval_value(val: OpValue | InterpreterValue) -> InterpreterValue:
+def as_eval_value(val: OpValue | InterpreterValue | BackendOperand) -> InterpreterValue:
     """Validate and narrow a candidate runtime value to `InterpreterValue`.
 
     Args:
-        val (OpValue | InterpreterValue): Candidate array, scalar, or nested tuple/list value.
+        val (OpValue | InterpreterValue | BackendOperand): Candidate array, scalar, or nested tuple/list value.
 
     Returns:
         InterpreterValue: Validated runtime evaluation value.
@@ -52,7 +54,7 @@ def as_eval_value(val: OpValue | InterpreterValue) -> InterpreterValue:
         return tuple(as_eval_value(item) for item in val)
     if isinstance(val, list):
         return [as_eval_value(item) for item in val]
-    msg = f"Unsupported non-tensor evaluation value of type {type(val).__name__}"
+    msg = f"Unsupported non-tensor evaluation value of type {describe_type_name(val)}"
     raise TypeError(msg)
 
 

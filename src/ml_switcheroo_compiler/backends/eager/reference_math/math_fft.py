@@ -29,7 +29,7 @@ def _np_fft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").fft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fft")(*args, **kwargs)
 
 
 @global_eager_registry.register("Rfft")
@@ -47,7 +47,7 @@ def _np_rfft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").rfft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.rfft")(*args, **kwargs)
 
 
 @global_eager_registry.register("Ifft")
@@ -65,7 +65,7 @@ def _np_ifft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").ifft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ifft")(*args, **kwargs)
 
 
 @global_eager_registry.register("Irfft")
@@ -83,7 +83,7 @@ def _np_irfft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").irfft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.irfft")(*args, **kwargs)
 
 
 def _with_default_fft_axes(
@@ -126,7 +126,7 @@ def _np_fftn(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").fftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Ifftn")
@@ -145,7 +145,7 @@ def _np_ifftn(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").ifftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ifftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Rfftn")
@@ -164,7 +164,7 @@ def _np_rfftn(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").rfftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.rfftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Irfftn")
@@ -183,7 +183,7 @@ def _np_irfftn(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").irfftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.irfftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Fft2")
@@ -201,7 +201,7 @@ def _np_fft2(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").fft2(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fft2")(*args, **kwargs)
 
 
 @global_eager_registry.register("Ifft2")
@@ -219,7 +219,7 @@ def _np_ifft2(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").ifft2(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ifft2")(*args, **kwargs)
 
 
 @global_eager_registry.register("Rfft2")
@@ -237,7 +237,7 @@ def _np_rfft2(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").rfft2(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.rfft2")(*args, **kwargs)
 
 
 @global_eager_registry.register("Irfft2")
@@ -255,7 +255,7 @@ def _np_irfft2(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").irfft2(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.irfft2")(*args, **kwargs)
 
 
 @global_eager_registry.register("Fftnd")
@@ -274,7 +274,7 @@ def _np_fftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").fftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Ifftnd")
@@ -293,7 +293,7 @@ def _np_ifftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").ifftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ifftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Rfftnd")
@@ -312,7 +312,7 @@ def _np_rfftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").rfftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.rfftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Irfftnd")
@@ -331,7 +331,7 @@ def _np_irfftnd(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     norm_args, norm_kwargs = _with_default_fft_axes(args, kwargs)
-    return adapt_backend_module(backend_module).require_symbol("fft").irfftn(*norm_args, **norm_kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.irfftn")(*norm_args, **norm_kwargs)
 
 
 @global_eager_registry.register("Fftshift")
@@ -349,7 +349,7 @@ def _np_fftshift(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").fftshift(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fftshift")(*args, **kwargs)
 
 
 @global_eager_registry.register("Ifftshift")
@@ -367,7 +367,7 @@ def _np_ifftshift(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").ifftshift(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ifftshift")(*args, **kwargs)
 
 
 @global_eager_registry.register("Fftfreq")
@@ -385,7 +385,7 @@ def _np_fftfreq(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").fftfreq(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.fftfreq")(*args, **kwargs)
 
 
 @global_eager_registry.register("Hfft")
@@ -403,7 +403,7 @@ def _np_hfft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").hfft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.hfft")(*args, **kwargs)
 
 
 @global_eager_registry.register("Ihfft")
@@ -421,7 +421,7 @@ def _np_ihfft(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").ihfft(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.ihfft")(*args, **kwargs)
 
 
 @global_eager_registry.register("Rfftfreq")
@@ -439,4 +439,4 @@ def _np_rfftfreq(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    return adapt_backend_module(backend_module).require_symbol("fft").rfftfreq(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("fft.rfftfreq")(*args, **kwargs)

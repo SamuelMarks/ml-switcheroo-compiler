@@ -7,6 +7,7 @@ import typing
 import numpy as np
 
 import tests.backends.numpy.eager._math_advanced_test_ns as mod
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import MockTestStub
 
 if typing.TYPE_CHECKING:
@@ -51,4 +52,4 @@ def test_custom_coverage() -> None:
 
     mod._np_descriptive(DummyBk(), np.array([1.0]))
     _out = mod._np_distributions(DummyBk(), np.array([1.0]))
-    assert type(_out).__name__ == "dict"
+    assert describe_type_name(_out) == "dict"

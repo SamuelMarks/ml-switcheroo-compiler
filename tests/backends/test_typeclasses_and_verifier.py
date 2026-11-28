@@ -169,10 +169,6 @@ def test_typeclass_verifier_ast_and_yaml_branches(tmp_path: pathlib.Path) -> Non
     assert len(verify_backend_ast_capabilities(missing_dir)) == 1
     assert len(verify_curated_yaml_mappings(missing_dir)) == 1
 
-    ab_dir = tmp_path / "adapter_bindings"
-    ab_dir.mkdir()
-    (ab_dir / "shard_00.py").write_text("x = 1" + os.linesep, encoding="utf-8")
-
     b_dir = tmp_path / "dummy_backend"
     b_dir.mkdir()
     (b_dir / "notes.txt").write_text("ignore" + os.linesep, encoding="utf-8")

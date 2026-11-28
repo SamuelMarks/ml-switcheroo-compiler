@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import typing
-from collections.abc import Mapping
 
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.serialization.formats.base import WeightLoader, WeightSaver
@@ -122,9 +121,11 @@ class NpzWeightFormat(WeightLoader, WeightSaver):
             return
         import zipfile
 
-        assert isinstance(weights_np, Mapping)
+        from ml_switcheroo_compiler.serialization.utils import _require_weights_mapping
+
+        weights_map = _require_weights_mapping(weights_np)
         with zipfile.ZipFile(filepath, "w", compression=zipfile.ZIP_STORED) as zf:
-            for k, v in weights_np.items():
+            for k, v in weights_map.items():
                 k_str = str(k)
                 entry_name = k_str if k_str.endswith(".npy") else f"{k_str}.npy"
                 zf.writestr(entry_name, _tensor_to_npy_bytes(v))

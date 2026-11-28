@@ -7,10 +7,21 @@ import uuid
 from collections.abc import Sequence
 
 import libcst as cst
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import (
+    AcyclicSortedPhase,
+    Err,
+    GraphCycleDiagnosticError,
+    IRGraph,
+    IRNode,
+    NodeId,
+    ProvenGraph,
+    Result,
+    prove_acyclic_sorted,
+)
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.transpiler_config_models import load_transpiler_config
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, FrontendLiftFault, IrUpstreamFault
 from ml_switcheroo_compiler.ir.core import ensure_attr_val, ensure_attrs
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "transpilation_rules.yaml")
@@ -698,3 +709,37 @@ def parse_ast_to_ir(source_code: str) -> IRGraph:
     if not visitor.graph.outputs and visitor.last_node_id:
         visitor.graph.outputs.append(visitor.last_node_id)
     return visitor.graph
+
+
+def parse_ast_to_proven_ir(source_code: str) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+    """Parse Python CST ``source_code`` into a proven ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        source_code (str): Python source text to lower into the Unified IR.
+
+    Returns:
+        Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+            ``Ok(ProvenGraph[AcyclicSortedPhase])`` or ``Err(CompilerDomainError)``.
+    """
+    try:
+        raw_graph = parse_ast_to_ir(source_code)
+    except (cst.ParserSyntaxError, ValueError, TypeError) as exc:
+        return Err(FrontendLiftFault(source_span=None, node_type="Module", reason=str(exc)))
+    proven_res = prove_acyclic_sorted(raw_graph)
+    if isinstance(proven_res, Err):
+        return Err(
+            IrUpstreamFault(
+                GraphCycleDiagnosticError(
+                    cycle_nodes=tuple(NodeId(nid) for nid in raw_graph.nodes),
+                    message=str(proven_res.error),
+                )
+            )
+        )
+    return proven_res
+
+
+__all__ = [
+    "ASTToIRVisitor",
+    "parse_ast_to_ir",
+    "parse_ast_to_proven_ir",
+]

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import functools  # noqa: F401
 import typing
 from collections.abc import Callable, Mapping, Sequence
 from types import TracebackType
 
 from ml_switcheroo_ir import LogicalGraph
 
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 
 F = typing.TypeVar("F", bound=OpValue)
@@ -26,7 +25,15 @@ class DoNotConvertWrapper(typing.Generic[F]):
         """
         self._fn: F = fn
         self._autograph_do_not_convert: bool = True
-        self.__wrapped__: DoNotConvertWrapper[F] = self
+
+    @property
+    def wrapped_fn(self) -> F:
+        """Return the underlying callable wrapped by ``DoNotConvertWrapper``.
+
+        Returns:
+            F: Underlying callable.
+        """
+        return self._fn
 
     def __call__(self, *args: OpValue, **kwargs: OpValue) -> OpValue:
         """Invoke wrapped callable unchanged.
@@ -38,8 +45,9 @@ class DoNotConvertWrapper(typing.Generic[F]):
         Returns:
             OpValue: Output from wrapped callable.
         """
-        _callable_fn_1: OpValue = self._fn
-        assert is_variadic_callable(_callable_fn_1)
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+        _callable_fn_1 = require_variadic_callable(self._fn, "tracing.autograph", "DoNotConvertWrapper")
         return _callable_fn_1(*args, **kwargs)
 
 

@@ -15,13 +15,13 @@ from ml_switcheroo_compiler.backends.eager.vision_ops.filtering import (
 from ml_switcheroo_compiler.backends.eager_registry import numpy_eager_registry
 from ml_switcheroo_compiler.backends.numpy.eager.scipy_ndimage_kernels import _np_extract_volume_patches
 from ml_switcheroo_compiler.ops.configs import BlurConfig
-from tests.testing_utils import require_callable
+from tests.testing_utils import get_module_all, get_public_symbols, require_callable
 
 
 def test_vision_filtering_exports_and_identity_ops() -> None:
     """Verify module `__all__` exports alongside `_np_degeneration` and `_np_sharpen`."""
-    exported = dir(vision_filtering_module)
-    for symbol in vision_filtering_module.__all__:
+    exported = get_public_symbols(vision_filtering_module)
+    for symbol in get_module_all(vision_filtering_module):
         assert symbol in exported
 
     mod = np

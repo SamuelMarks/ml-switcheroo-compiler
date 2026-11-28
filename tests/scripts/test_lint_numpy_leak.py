@@ -170,11 +170,10 @@ def test_check_for_third_party_leaks() -> None:
 
 def test_check_for_third_party_leaks_import_fallback() -> None:
     """Test fallback import path when scripts.lint_dependencies raises ImportError on initial import."""
-    import builtins
     import sys
     import types
 
-    orig_import = builtins.__import__
+    orig_import = __import__
     first_call = True
 
     def mock_import(

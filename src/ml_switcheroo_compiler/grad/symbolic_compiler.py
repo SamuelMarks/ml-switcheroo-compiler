@@ -11,8 +11,9 @@ import uuid
 from collections.abc import Sequence
 
 import yaml
-from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode, Result
 
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_compiler.grad.config_models import (
     AutodiffRuleModel,
     AutodiffRulesManifestModel,
@@ -361,6 +362,74 @@ class SymbolicExpressionCompiler:
             adj: str = self.compile_expression(graph, vjp_spec, node, cotangent=cotangent)
             return (adj,)
         return None
+
+    def compile_vjp_result(
+        self,
+        graph: IRGraph | LogicalGraph,
+        opcode: str,
+        node: LogicalNode | IRNode,
+        cotangent: str,
+    ) -> Result[CompilerDomainError, tuple[str, ...]]:
+        """Compile reverse-mode VJP expressions returning ``Result[CompilerDomainError, tuple[str, ...]]``.
+
+        Args:
+            graph (IRGraph | LogicalGraph): Target computation graph.
+            opcode (str): Canonical IR operation name.
+            node (LogicalNode | IRNode): Primal node being differentiated.
+            cotangent (str): Upstream cotangent node identifier.
+
+        Returns:
+            Result[CompilerDomainError, tuple[str, ...]]: ``Ok(adjoints)`` or ``Err(AutodiffFault)``.
+        """
+        from ml_switcheroo_ir import Err, Ok
+
+        from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_node_id, _opt_op_name
+
+        adjs = self.compile_vjp(graph, opcode, node, cotangent)
+        if adjs is None:
+            return Err(
+                AutodiffFault(
+                    mode="vjp",
+                    op_type=_opt_op_name(opcode),
+                    node_id=_opt_node_id(node.id),
+                    reason=f"No declarative VJP rule in manifest for opcode '{opcode}'",
+                )
+            )
+        return Ok(adjs)
+
+    def compile_jvp_result(
+        self,
+        graph: IRGraph | LogicalGraph,
+        opcode: str,
+        node: LogicalNode | IRNode,
+        tangents: Sequence[str],
+    ) -> Result[CompilerDomainError, str]:
+        """Compile forward-mode JVP expression returning ``Result[CompilerDomainError, str]``.
+
+        Args:
+            graph (IRGraph | LogicalGraph): Target computation graph.
+            opcode (str): Canonical IR operation name.
+            node (LogicalNode | IRNode): Primal node being differentiated.
+            tangents (Sequence[str]): Input tangent node identifiers.
+
+        Returns:
+            Result[CompilerDomainError, str]: ``Ok(tangent_id)`` or ``Err(AutodiffFault)``.
+        """
+        from ml_switcheroo_ir import Err, Ok
+
+        from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_node_id, _opt_op_name
+
+        tan = self.compile_jvp(graph, opcode, node, tangents)
+        if tan is None:
+            return Err(
+                AutodiffFault(
+                    mode="jvp",
+                    op_type=_opt_op_name(opcode),
+                    node_id=_opt_node_id(node.id),
+                    reason=f"No declarative JVP rule in manifest for opcode '{opcode}'",
+                )
+            )
+        return Ok(tan)
 
     def compile_jvp(
         self,

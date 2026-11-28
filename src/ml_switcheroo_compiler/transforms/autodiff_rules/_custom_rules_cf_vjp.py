@@ -61,7 +61,26 @@ def checkpoint_vjp(graph: IRGraph, node: IRNode, cotangent: str) -> tuple[str, .
         )
     else:
         raw_sub = node.attributes["subgraph"]
-        assert _is_subgraph_with_nodes(raw_sub)
+        if not _is_subgraph_with_nodes(raw_sub):
+            from ml_switcheroo_ir import Err
+
+            from ml_switcheroo_compiler.core.errors import (
+                AutodiffFault,
+                _opt_node_id,
+                _opt_op_name,
+                raise_compiler_boundary,
+            )
+
+            raise_compiler_boundary(
+                Err(
+                    AutodiffFault(
+                        mode="vjp",
+                        op_type=_opt_op_name(node.op_type),
+                        node_id=_opt_node_id(node.id),
+                        reason="Checkpoint VJP requires a valid 'subgraph' attribute with nodes",
+                    )
+                )
+            )
         subgraph = raw_sub
 
     nodes_list: list[IRNode] = _extract_graph_nodes(subgraph.nodes)

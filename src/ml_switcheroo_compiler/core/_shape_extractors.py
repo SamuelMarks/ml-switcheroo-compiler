@@ -264,3 +264,42 @@ def is_variadic_callable(val: OpValue) -> typing.TypeGuard[VariadicCallableProto
         bool: True if `val` implements `VariadicCallableProtocol` and is not a plain `ModuleType`.
     """
     return isinstance(val, VariadicCallableProtocol) and type(val) is not ModuleType
+
+
+def require_variadic_callable(
+    val: OpValue,
+    subsystem: str = "core",
+    context: str = "expected variadic callable",
+) -> VariadicCallableProtocol:
+    """Narrow ``val`` to ``VariadicCallableProtocol`` or raise ``CompilerError`` (``InvariantViolationFault``).
+
+    Args:
+        val (OpValue): Candidate callable object.
+        subsystem (str): Originating compiler subsystem identifier.
+        context (str): Diagnostic context string.
+
+    Returns:
+        VariadicCallableProtocol: Verified variadic callable.
+
+    Raises:
+        CompilerError: When ``val`` does not satisfy ``is_variadic_callable``.
+    """
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not is_variadic_callable(val):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem=subsystem,
+                    invariant="variadic_callable_required",
+                    context=f"{context} (got {describe_type_name(val)})",
+                )
+            )
+        )
+    return val

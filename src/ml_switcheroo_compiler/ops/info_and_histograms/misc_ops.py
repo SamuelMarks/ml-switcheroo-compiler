@@ -19,10 +19,10 @@ class HasShape(typing.Protocol):
     shape: tuple[int, ...]
 
 
-MiscArg = typing.Union[  # noqa: UP007
-    Tensor,
+MiscArg = typing.Union[
+    "Tensor",
     HasShape,
-    TypedVariadicCallable[typing.Union[Tensor, Scalar, str, None]],  # noqa: UP007
+    TypedVariadicCallable[typing.Union["Tensor", Scalar, str, None]],
     Scalar,
     str,
     Sequence[int],

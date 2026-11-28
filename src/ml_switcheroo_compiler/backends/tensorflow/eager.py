@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.mapping_loader import dispatch_eager_op, load_backend_mappings
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
@@ -30,12 +28,12 @@ def execute_op(
     Raises:
         BackendNotSupportedError: If TensorFlow is unavailable or op is unmapped.
     """
-    tf = sys.modules.get("tensorflow")
-    if tf is None:
-        try:
-            tf = __import__("tensorflow")
-        except ImportError:
-            tf = None
+    try:
+        import tensorflow as _tf
+
+        tf: BackendArg = _tf
+    except ImportError:
+        tf = None
 
     if tf is None:
         raise BackendNotSupportedError("TensorFlow is not installed or available in this environment.")

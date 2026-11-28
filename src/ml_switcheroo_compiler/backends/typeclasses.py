@@ -8,11 +8,21 @@ untyped runtime reflection.
 from __future__ import annotations
 
 import dataclasses
-import enum
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
-from ml_switcheroo_ir import Eq, Invalid, Valid, Validation
+from ml_switcheroo_ir import (
+    AcyclicSortedPhase,
+    Eq,
+    Err,
+    Invalid,
+    IRGraph,
+    NonEmpty,
+    OpName,
+    ProvenGraph,
+    Valid,
+    Validation,
+)
 
 from ml_switcheroo_compiler.backends.eager_registry.coercion import (
     coerce_opt_int_seq,
@@ -22,21 +32,30 @@ from ml_switcheroo_compiler.backends.eager_registry.coercion import (
 )
 from ml_switcheroo_compiler.backends.eager_registry.protocols import EagerBoundCallable
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
+from ml_switcheroo_compiler.core.errors import (
+    BackendCapabilityFault,
+    CapabilityKind,
+    CompilerDomainError,
+    InvariantViolationFault,
+    raise_compiler_boundary,
+)
 from ml_switcheroo_compiler.core.shape import VariadicCallableProtocol
 
 TensorT = typing.TypeVar("TensorT")
 TensorT_co = typing.TypeVar("TensorT_co", covariant=True)
+GraphInputType = typing.Union["IRGraph", ProvenGraph[AcyclicSortedPhase]]
 
 
-class CapabilityKind(str, enum.Enum):
-    """Static capability traits declared by registered compiler backends."""
+def unwrap_proven_graph(graph: GraphInputType) -> IRGraph:
+    """Unwrap an ``IRGraph`` or cumulative ``ProvenGraph[AcyclicSortedPhase]`` into ``IRGraph``.
 
-    CODE_EMIT = "code_emit"
-    CORE_EAGER = "core_eager"
-    DOMAIN_EAGER = "domain_eager"
-    AOT_COMPILE = "aot_compile"
-    HARDWARE_KERNEL = "hardware_kernel"
-    SERIALIZED_ARTIFACT = "serialized_artifact"
+    Args:
+        graph (GraphInputType): Raw ``IRGraph`` or phase-proven ``ProvenGraph`` witness.
+
+    Returns:
+        IRGraph: Underlying computation graph.
+    """
+    return graph.graph if isinstance(graph, ProvenGraph) else graph
 
 
 CORE_EAGER_REQUIRED_OPS: frozenset[str] = frozenset(
@@ -897,18 +916,105 @@ def build_typeclass_op_table(
     }
 
 
+def _collect_missing_core_eager_traits(
+    candidate: CoreEagerTypeclass[TensorT] | BackendOperand,
+    backend_name: str,
+) -> list[CompilerDomainError]:
+    """Collect ``BackendCapabilityFault`` entries for missing sub-typeclasses on ``candidate``.
+
+    Args:
+        candidate (CoreEagerTypeclass[TensorT] | BackendOperand): Candidate dictionary object.
+        backend_name (str): Backend identifier for fault diagnostics.
+
+    Returns:
+        list[CompilerDomainError]: Missing capability faults (empty when all 5 sub-typeclasses hold).
+    """
+    sub_checks: tuple[tuple[str, bool], ...] = (
+        ("CreationTypeclass", isinstance(candidate, CreationTypeclass)),
+        ("ElementwiseUnaryTypeclass", isinstance(candidate, ElementwiseUnaryTypeclass)),
+        ("ElementwiseBinaryTypeclass", isinstance(candidate, ElementwiseBinaryTypeclass)),
+        ("LinearAlgebraTypeclass", isinstance(candidate, LinearAlgebraTypeclass)),
+        ("ReductionTypeclass", isinstance(candidate, ReductionTypeclass)),
+    )
+    return [
+        BackendCapabilityFault(
+            backend=backend_name,
+            missing_capability=CapabilityKind.CORE_EAGER,
+            op_type=None,
+            reason=f"Candidate dictionary does not conform to {trait_name}.",
+        )
+        for trait_name, passed in sub_checks
+        if not passed
+    ]
+
+
 def verify_core_eager_typeclass(
     instance: CoreEagerTypeclass[TensorT],
-) -> CoreEagerTypeclass[TensorT]:
-    """Witness compile-time (`mypy --strict`) conformance of `instance` to `CoreEagerTypeclass[TensorT]`.
+    backend_name: str = "core_eager",
+) -> Validation[NonEmpty[CompilerDomainError], CoreEagerTypeclass[TensorT]]:
+    """Validate structural conformance of ``instance`` to ``CoreEagerTypeclass[TensorT]``.
 
     Args:
         instance (CoreEagerTypeclass[TensorT]): Candidate typeclass implementation.
+        backend_name (str): Backend identifier used in ``BackendCapabilityFault`` diagnostics.
 
     Returns:
-        CoreEagerTypeclass[TensorT]: The verified typeclass instance unchanged.
+        Validation[NonEmpty[CompilerDomainError], CoreEagerTypeclass[TensorT]]:
+            ``Valid(instance)`` when all sub-typeclass protocols hold, else ``Invalid`` non-empty fault batch.
     """
-    return instance
+    faults = _collect_missing_core_eager_traits(instance, backend_name)
+    if faults:
+        return Invalid(NonEmpty(head=faults[0], tail=tuple(faults[1:])))
+    return Valid(instance)
+
+
+def verify_core_eager_candidate(
+    candidate: CoreEagerTypeclass[BackendOperand] | BackendOperand,
+    backend_name: str = "core_eager",
+) -> Validation[NonEmpty[CompilerDomainError], CoreEagerTypeclass[BackendOperand]]:
+    """Validate an untyped ``BackendOperand`` or ``CoreEagerTypeclass`` candidate at runtime.
+
+    Args:
+        candidate (CoreEagerTypeclass[BackendOperand] | BackendOperand): Candidate runtime dictionary.
+        backend_name (str): Backend identifier used in ``BackendCapabilityFault`` diagnostics.
+
+    Returns:
+        Validation[NonEmpty[CompilerDomainError], CoreEagerTypeclass[BackendOperand]]:
+            ``Valid(candidate)`` when conforming, else ``Invalid`` non-empty fault batch.
+    """
+    if isinstance(candidate, CoreEagerTypeclass):
+        return Valid(candidate)
+    faults = _collect_missing_core_eager_traits(candidate, backend_name)
+    head_fault = (
+        faults[0]
+        if faults
+        else BackendCapabilityFault(
+            backend=backend_name,
+            missing_capability=CapabilityKind.CORE_EAGER,
+            op_type=None,
+            reason="Candidate dictionary does not conform to CoreEagerTypeclass.",
+        )
+    )
+    return Invalid(NonEmpty(head=head_fault, tail=tuple(faults[1:])))
+
+
+def require_core_eager_typeclass(
+    instance: CoreEagerTypeclass[TensorT],
+    backend_name: str = "core_eager",
+) -> CoreEagerTypeclass[TensorT]:
+    """Unwrap ``verify_core_eager_typeclass(instance)`` or raise a boundary ``CompilerError``.
+
+    Args:
+        instance (CoreEagerTypeclass[TensorT]): Candidate typeclass implementation.
+        backend_name (str): Backend identifier for fault diagnostics.
+
+    Returns:
+        CoreEagerTypeclass[TensorT]: Verified typeclass dictionary instance.
+    """
+    verified = verify_core_eager_typeclass(instance, backend_name=backend_name)
+    if isinstance(verified, Valid):
+        return verified.value
+    return raise_compiler_boundary(Err(verified.errors.head))
 
 
 def build_core_eager_dictionary_from_ops(
@@ -922,7 +1028,7 @@ def build_core_eager_dictionary_from_ops(
     Returns:
         CoreEagerTypeclass[BackendOperand]: Verified typeclass dictionary instance.
     """
-    return verify_core_eager_typeclass(
+    return require_core_eager_typeclass(
         CoreEagerDictionary[BackendOperand](
             creation=CreationDictionary[BackendOperand](
                 zeros_fn=lambda shape, dtype: (
@@ -1161,7 +1267,7 @@ def verify_core_eager_algebraic_laws(
     eager_dict: CoreEagerTypeclass[TensorT],
     approx_eq: Eq[TensorT],
     label: str = "CoreEager",
-) -> Validation[tuple[str, ...], None]:
+) -> Validation[NonEmpty[CompilerDomainError], None]:
     """Verify ring, inverse, matrix-associativity, transpose-involution, and trig/exp laws on ``eager_dict``.
 
     Args:
@@ -1170,7 +1276,8 @@ def verify_core_eager_algebraic_laws(
         label (str): Human-readable backend identifier for error messages.
 
     Returns:
-        Validation[tuple[str, ...], None]: ``Valid(None)`` when all laws hold, else ``Invalid`` tuple.
+        Validation[NonEmpty[CompilerDomainError], None]:
+            ``Valid(None)`` when all laws hold, else ``Invalid`` fault batch.
     """
     z = eager_dict.zeros((2, 2), None)
     o = eager_dict.ones((2, 2), None)
@@ -1179,29 +1286,32 @@ def verify_core_eager_algebraic_laws(
     c = eager_dict.reshape(eager_dict.array([2.0, 0.5, 1.0, 3.0], None), (2, 2))
     eye2 = eager_dict.reshape(eager_dict.array([1.0, 0.0, 0.0, 1.0], None), (2, 2))
 
-    obligations: tuple[tuple[str, TensorT, TensorT], ...] = (
-        ("add_zero_identity", eager_dict.add(z, a), a),
-        ("add_commutativity", eager_dict.add(a, b), eager_dict.add(b, a)),
-        ("add_associativity", eager_dict.add(eager_dict.add(a, b), c), eager_dict.add(a, eager_dict.add(b, c))),
-        ("mul_one_identity", eager_dict.multiply(o, a), a),
+    obligations: tuple[tuple[str, str, TensorT, TensorT], ...] = (
+        ("add_zero_identity", "add", eager_dict.add(z, a), a),
+        ("add_commutativity", "add", eager_dict.add(a, b), eager_dict.add(b, a)),
+        ("add_associativity", "add", eager_dict.add(eager_dict.add(a, b), c), eager_dict.add(a, eager_dict.add(b, c))),
+        ("mul_one_identity", "multiply", eager_dict.multiply(o, a), a),
         (
             "left_distributivity",
+            "multiply",
             eager_dict.multiply(a, eager_dict.add(b, c)),
             eager_dict.add(eager_dict.multiply(a, b), eager_dict.multiply(a, c)),
         ),
-        ("subtract_inverse", eager_dict.add(eager_dict.subtract(a, b), b), a),
-        ("divide_inverse", eager_dict.multiply(eager_dict.divide(a, c), c), a),
-        ("matmul_left_identity", eager_dict.matmul(eye2, a), a),
+        ("subtract_inverse", "subtract", eager_dict.add(eager_dict.subtract(a, b), b), a),
+        ("divide_inverse", "divide", eager_dict.multiply(eager_dict.divide(a, c), c), a),
+        ("matmul_left_identity", "matmul", eager_dict.matmul(eye2, a), a),
         (
             "matmul_associativity",
+            "matmul",
             eager_dict.matmul(eager_dict.matmul(a, b), c),
             eager_dict.matmul(a, eager_dict.matmul(b, c)),
         ),
-        ("transpose_involution", eager_dict.transpose(eager_dict.transpose(a, (1, 0)), (1, 0)), a),
-        ("sqrt_square", eager_dict.sqrt(eager_dict.multiply(c, c)), c),
-        ("log_exp_inverse", eager_dict.log(eager_dict.exp(b)), b),
+        ("transpose_involution", "transpose", eager_dict.transpose(eager_dict.transpose(a, (1, 0)), (1, 0)), a),
+        ("sqrt_square", "sqrt", eager_dict.sqrt(eager_dict.multiply(c, c)), c),
+        ("log_exp_inverse", "log", eager_dict.log(eager_dict.exp(b)), b),
         (
             "pythagorean_trig",
+            "sin",
             eager_dict.add(
                 eager_dict.multiply(eager_dict.sin(b), eager_dict.sin(b)),
                 eager_dict.multiply(eager_dict.cos(b), eager_dict.cos(b)),
@@ -1209,9 +1319,18 @@ def verify_core_eager_algebraic_laws(
             o,
         ),
     )
-    violations = [f"{label}: failed {name}" for name, lhs, rhs in obligations if not approx_eq.eq(lhs, rhs)]
-    if violations:
-        return Invalid(tuple(violations))
+    faults: list[CompilerDomainError] = [
+        InvariantViolationFault(
+            subsystem=label,
+            invariant=name,
+            context=f"{label}: failed {name} on op {op_tag}",
+        )
+        for name, op_tag, lhs, rhs in obligations
+        if not approx_eq.eq(lhs, rhs)
+    ]
+    if faults:
+        return Invalid(NonEmpty(head=faults[0], tail=tuple(faults[1:])))
+    _ = OpName
     return Valid(None)
 
 
@@ -1270,6 +1389,39 @@ class BackendCapabilityBundle(typing.Generic[TensorT]):
         return frozenset(caps)
 
 
+def verify_capability_bundle(
+    bundle: BackendCapabilityBundle[TensorT],
+    required_capabilities: frozenset[CapabilityKind] = frozenset(),
+) -> Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[TensorT]]:
+    """Validate required capabilities and ``core_eager`` inside ``bundle`` via applicative ``Validation``.
+
+    Args:
+        bundle (BackendCapabilityBundle[TensorT]): Candidate backend capability bundle.
+        required_capabilities (frozenset[CapabilityKind]): Capabilities required to be populated on ``bundle``.
+
+    Returns:
+        Validation[NonEmpty[CompilerDomainError], BackendCapabilityBundle[TensorT]]:
+            ``Valid(bundle)`` when all required dictionaries conform, else ``Invalid`` non-empty fault batch.
+    """
+    present = bundle.capabilities()
+    faults: list[CompilerDomainError] = [
+        BackendCapabilityFault(
+            backend=bundle.backend_name,
+            missing_capability=req_cap,
+            op_type=None,
+            reason=f"{bundle.backend_name}: capability bundle missing required {req_cap.value} dictionary.",
+        )
+        for req_cap in sorted(required_capabilities - present, key=lambda c: c.value)
+    ]
+    if bundle.core_eager is not None:
+        eager_check = verify_core_eager_typeclass(bundle.core_eager, backend_name=bundle.backend_name)
+        if isinstance(eager_check, Invalid):
+            faults.extend(eager_check.errors.to_tuple())
+    if faults:
+        return Invalid(NonEmpty(head=faults[0], tail=tuple(faults[1:])))
+    return Valid(bundle)
+
+
 __all__ = [
     "AOTCompilerDictionary",
     "AOTCompilerTypeclass",
@@ -1286,6 +1438,7 @@ __all__ = [
     "ElementwiseBinaryTypeclass",
     "ElementwiseUnaryDictionary",
     "ElementwiseUnaryTypeclass",
+    "GraphInputType",
     "LinearAlgebraDictionary",
     "LinearAlgebraTypeclass",
     "MinimalCoreEagerPrimitives",
@@ -1296,6 +1449,10 @@ __all__ = [
     "build_core_eager_dictionary_from_ops",
     "build_typeclass_op_table",
     "derive_core_eager_dictionary",
+    "require_core_eager_typeclass",
+    "unwrap_proven_graph",
+    "verify_capability_bundle",
     "verify_core_eager_algebraic_laws",
+    "verify_core_eager_candidate",
     "verify_core_eager_typeclass",
 ]

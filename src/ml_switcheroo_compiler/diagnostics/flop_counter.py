@@ -1,27 +1,30 @@
-"""Operations and utilities for `ml_switcheroo_compiler.diagnostics.flop_counter`."""
+"""Operations and utilities for ``ml_switcheroo_compiler.diagnostics.flop_counter``."""
 
 from __future__ import annotations
 
 import math
 
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import LogicalGraph, LogicalNode, Monoid, Semigroup, fold_logical_graph
 from ml_switcheroo_ir.typeclasses import INT_SUM_MONOID
-
-from ml_switcheroo_compiler.ir.core import fold_logical_graph_monoid
 
 _ZERO_FLOP_OPS: frozenset[str] = frozenset(
     {"Input", "Output", "Constant", "NoOp", "Identity", "Reshape", "Squeeze", "ExpandDims", "Transpose"}
 )
 
+_NODE_MAP_MONOID: Monoid[dict[str, LogicalNode]] = Monoid(
+    empty=dict,
+    semigroup=Semigroup(combine=lambda lhs, rhs: {**lhs, **rhs}),
+)
+
 
 def _parse_shape_dims(node: LogicalNode | None) -> list[int] | None:
-    """Extract positive integer dimensions from `node.shape_metadata` if valid.
+    """Extract positive integer dimensions from ``node.shape_metadata`` if valid.
 
     Args:
         node (LogicalNode | None): Logical IR node.
 
     Returns:
-        list[int] | None: List of integer dimensions if available and concrete, else None.
+        list[int] | None: List of integer dimensions if available and concrete, else ``None``.
     """
     if node is None or node.shape_metadata is None:
         return None
@@ -32,7 +35,7 @@ def _parse_shape_dims(node: LogicalNode | None) -> list[int] | None:
 
 
 def _estimate_matmul_flops(node: LogicalNode, graph: LogicalGraph | None) -> int:
-    """Estimate FLOPs for a `MatMul` or `Dot` node (`2 * M * N * K` with batch dimensions).
+    """Estimate FLOPs for a ``MatMul`` or ``Dot`` node (``2 * M * N * K`` with batch dimensions).
 
     Args:
         node (LogicalNode): The matrix multiplication node.
@@ -58,7 +61,7 @@ def _estimate_matmul_flops(node: LogicalNode, graph: LogicalGraph | None) -> int
 
 
 def _estimate_conv2d_flops(node: LogicalNode, graph: LogicalGraph | None) -> int:
-    """Estimate FLOPs for a `Conv2D` node (`2 * prod(out_shape) * C_in * K_h * K_w`).
+    """Estimate FLOPs for a ``Conv2D`` node (``2 * prod(out_shape) * Cin_per_group * Kh * Kw``).
 
     Args:
         node (LogicalNode): The 2D convolution node.
@@ -71,7 +74,6 @@ def _estimate_conv2d_flops(node: LogicalNode, graph: LogicalGraph | None) -> int
     if out_dims and graph is not None and len(node.inputs) >= 2:
         w_dims = _parse_shape_dims(graph.nodes.get(node.inputs[1]))
         if w_dims and len(w_dims) == 4:
-            # Filter shape is (O, I, Kh, Kw) or (Kh, Kw, I, O)
             kernel_ops = (
                 w_dims[1] * w_dims[2] * w_dims[3]
                 if w_dims[0] == out_dims[-1] or (len(out_dims) == 4 and w_dims[0] == out_dims[1])
@@ -112,12 +114,14 @@ def _estimate_node_flops(node: LogicalNode, graph: LogicalGraph | None = None) -
 
 
 def estimate_flops(graph: LogicalGraph) -> int:
-    """Estimate the number of floating-point operations in the graph and nested subgraphs.
+    """Estimate the number of floating-point operations in ``graph`` and nested subgraphs.
 
     Args:
         graph (LogicalGraph): The IR graph to analyze.
 
     Returns:
-        int: Total estimated FLOP count across all nodes and nested control-flow subgraphs.
+        int: Total estimated FLOP count across all graph and subgraph nodes.
     """
-    return fold_logical_graph_monoid(graph, INT_SUM_MONOID, _estimate_node_flops)
+    all_nodes = fold_logical_graph(_NODE_MAP_MONOID, lambda n: {n.id: n}, graph)
+    lookup_graph = LogicalGraph(name=graph.name, nodes=list(all_nodes.values()))
+    return fold_logical_graph(INT_SUM_MONOID, lambda node: _estimate_node_flops(node, lookup_graph), graph)

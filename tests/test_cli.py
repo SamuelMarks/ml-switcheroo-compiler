@@ -9,12 +9,13 @@ import pytest
 from ml_switcheroo_compiler import __main__ as main_mod
 from ml_switcheroo_compiler import __version__
 from ml_switcheroo_compiler.cli import build_parser, compile_source_code, main
+from tests.testing_utils import get_module_all
 
 
 def test_main_module_exports() -> None:
     """Verify __main__ exports main."""
     assert main_mod.main is main
-    assert "main" in main_mod.__all__
+    assert "main" in get_module_all(main_mod)
 
 
 def test_build_parser_version(capsys: pytest.CaptureFixture[str]) -> None:

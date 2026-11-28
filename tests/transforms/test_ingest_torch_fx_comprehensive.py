@@ -326,7 +326,6 @@ def test_fx_call_function() -> None:
                 name: Test parameter `name`.
             """
             super().__init__(name)
-            self.__name__ = name
 
     arg_node = MockNode("placeholder", "x", "x")
 
@@ -445,7 +444,7 @@ def test_fx_call_function_fallback() -> None:
                 name: Test parameter `name`.
             """
             super().__init__(name)
-            self.__name__ = name
+            self._fn_name = name
 
         def __str__(self) -> str:
             """Str.
@@ -453,7 +452,7 @@ def test_fx_call_function_fallback() -> None:
             Returns:
                 str: Computed output value from `__str__`.
             """
-            return coerce_str(self.__name__)
+            return coerce_str(self._fn_name)
 
     arg_node = MockNode("placeholder", "x", "x")
 

@@ -5,7 +5,14 @@ from tests.testing_utils import extract_test_dtype, extract_test_shape
 from tests.testing_utils import adapt_backend_module
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_ir import LogicalNode
-from tests.testing_utils import MockTestStub, coerce_numeric, coerce_operand_list, ensure_tensor, unpack_pair
+from tests.testing_utils import (
+    MockTestStub,
+    coerce_numeric,
+    coerce_operand_list,
+    ensure_tensor,
+    require_callable,
+    unpack_pair,
+)
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 import pytest
 
@@ -247,16 +254,13 @@ def test_grad_overwrite_bwd() -> None:
     t1 = Tensor(data=DummyData(), config=TensorConfig((1,), DType.Float32, "cpu"))
     t2 = Tensor(data=DummyData(), config=TensorConfig((1,), DType.Float32, "cpu"))
     overwrite_with_gradient(t1, t2)
-    n = (
-        list(adapt_backend_module(state.global_tracing_state.active_graph).require_symbol("nodes").values())[0]
-        if adapt_backend_module(state.global_tracing_state.active_graph).require_symbol("nodes")
-        else None
-    )
+    active_graph = state.global_tracing_state.active_graph
+    n = list(active_graph.nodes.values())[0] if active_graph is not None and active_graph.nodes else None
     if n is not None:
         bwd_fn = n.attributes["bwd_fn"]
         fwd_fn = n.attributes["fwd_graph"]
         assert fwd_fn is not None
-        assert bwd_fn(1, 2) == (1, None)
+        assert require_callable(bwd_fn)(1, 2) == (1, None)
     config.eager_mode = True
     state.global_tracing_state.is_tracing = False
 

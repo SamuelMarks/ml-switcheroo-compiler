@@ -19,6 +19,7 @@ from ml_switcheroo_compiler.backends.protocols import (
     StaticEagerBackendAdapter,
 )
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 
 da: ModuleType | None
 try:
@@ -146,11 +147,11 @@ class DaskGenerator(PythonStringGenerator):
         else:
             client_cls()
 
-    def __init__(self, graph: IRGraph) -> None:
+    def __init__(self, graph: GraphInputType) -> None:
         """Init.
 
         Args:
-            graph (IRGraph): Input `graph` argument (graph).
+            graph (GraphInputType): Input `graph` argument (IRGraph or ProvenGraph).
         """
         super().__init__(graph)
         self.visitors.extend([*get_shared_ast_visitors(generator=self)])

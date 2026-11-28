@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import (
-    Callable,  # noqa: F401
+    Callable as Callable,
+)
+from collections.abc import (
     Sequence,
 )
 
@@ -30,7 +32,20 @@ def _resolve_scale_factor(
     Raises:
         ValueError: If invalid inputs or unsupported runtime conditions trigger `ValueError`.
     """
-    assert scale_factor is not None
+    if scale_factor is None:
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="ops.nn.upsample_ops",
+                    invariant="scale_factor_required",
+                    context="_resolve_scale_factor",
+                )
+            )
+        )
     if isinstance(scale_factor, (float, int)):
         sfs = [float(scale_factor)] * spatial_dims
     else:

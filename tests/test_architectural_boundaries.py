@@ -9,6 +9,7 @@ from ml_switcheroo_ir import LogicalGraph, LogicalNode
 
 import ml_switcheroo_compiler
 from ml_switcheroo_compiler.backends.registry import BackendRegistry
+from tests.testing_utils import get_module_file
 
 
 def test_no_numpy_leak() -> None:
@@ -19,7 +20,7 @@ def test_no_numpy_leak() -> None:
 
 def test_tier1_ir_not_vendored_and_unmutated() -> None:
     """Verify Tier-1 ml_switcheroo_ir is not vendored in compiler.ir and retains extra='forbid'."""
-    ir_pkg_dir = os.path.join(os.path.dirname(ml_switcheroo_compiler.__file__), "ir")
+    ir_pkg_dir = os.path.join(os.path.dirname(get_module_file(ml_switcheroo_compiler)), "ir")
     for forbidden_file in ("graph.py", "schema.py", "types.py", "wgsl_ops.json"):
         assert not os.path.exists(os.path.join(ir_pkg_dir, forbidden_file)), (
             f"Tier-1 ml-switcheroo-ir artifact '{forbidden_file}' must not be vendored in {ir_pkg_dir}"

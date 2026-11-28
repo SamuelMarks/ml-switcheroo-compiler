@@ -377,7 +377,7 @@ def _get_interp_pixels(
     return Ia, Ib, Ic, Id
 
 
-_NumericWeight = typing.Union[BackendArrayProtocol, float, int]  # noqa: UP007
+_NumericWeight = typing.Union["BackendArrayProtocol", float, int]
 
 
 def _get_interp_weights(
@@ -590,7 +590,11 @@ def _np_random_rotation(
     B, H, W = coerce_int(raw_b), coerce_int(raw_h), coerce_int(raw_w)
 
     rng = arr_mod.random.default_rng(kwargs.get("seed", None))
-    angles = rng.uniform(*_resolve_rotation_factor(kwargs.get("factor", 0.0)), size=(B,)) * 2 * arr_mod.pi
+    angles = (
+        adapt_backend_module(rng).require_op("uniform")(*_resolve_rotation_factor(kwargs.get("factor", 0.0)), size=(B,))
+        * 2
+        * arr_mod.pi
+    )
 
     y, x = unpack_pair(_create_rotation_mesh(arr_mod, H, W))
 
@@ -679,35 +683,6 @@ def _np_random_zoom(
 
 
 __all__ = [
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "_np_augmix",
-    "_np_cutmix",
-    "_np_mixup",
-    "_np_rand_augment",
-    "_np_random_color_jitter",
-    "_np_random_crop",
-    "_np_random_erasing",
-    "_np_random_flip",
-    "_np_random_rotation",
-    "_np_random_translation",
-    "_np_random_zoom",
-    "global_eager_registry",
-]
-
-__all__ = [
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
     "_np_augmix",
     "_np_cutmix",
     "_np_mixup",

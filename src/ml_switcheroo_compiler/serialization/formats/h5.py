@@ -19,8 +19,18 @@ try:
 except ImportError:
     h5py = None
 
-if typing.TYPE_CHECKING:
-    import h5py as h5py_types
+
+class _H5VisitedNodeProtocol(typing.Protocol):
+    """Structural protocol for visited HDF5 Group or Dataset nodes."""
+
+    @property
+    def name(self) -> str | None:
+        """Return HDF5 node path inside archive.
+
+        Returns:
+            str | None: HDF5 node path.
+        """
+        ...
 
 
 class WeightSchema(BaseModel):
@@ -178,12 +188,12 @@ class H5WeightFormat(WeightLoader, WeightSaver):
         result: dict[str, OpValue] = {}
         with h5py.File(filepath, "r") as f:
 
-            def _visit(name: str, node: h5py_types.Group | h5py_types.Dataset) -> None:
+            def _visit(name: str, node: _H5VisitedNodeProtocol) -> None:
                 """Extract dataset leaves during recursive HDF5 traversal.
 
                 Args:
                     name (str): Dataset path inside the HDF5 archive.
-                    node (h5py_types.Group | h5py_types.Dataset): Visited HDF5 object.
+                    node (_H5VisitedNodeProtocol): Visited HDF5 object.
                 """
                 if isinstance(node, h5py.Dataset):
                     result[name] = node[()]

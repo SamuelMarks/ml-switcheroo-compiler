@@ -164,7 +164,6 @@ ForeignTarget = typing.Union[
     _ForeignCallableProtocol,
 ]
 ForeignCallable = typing.Union[
-    types.FunctionType,
     types.BuiltinFunctionType,
     types.MethodType,
     type,
@@ -249,8 +248,17 @@ def _infer_shape_from_callable_annotations(
     Raises:
         ShapeInferenceError: If inspecting the callable signature raises ``ValueError`` or ``TypeError``.
     """
+    hints_target: ForeignCallable = first
+    if isinstance(first, types.ModuleType) and type(first) is not types.ModuleType:
+        call_objs = [
+            attr.object
+            for attr in inspect.classify_class_attrs(type(first))
+            if attr.name.strip("_") == "call" and attr.name != "call" and callable(attr.object)
+        ]
+        hints_target = call_objs[0] if call_objs else first
+
     try:
-        hints = typing.get_type_hints(first)
+        hints = typing.get_type_hints(hints_target)
         if "return" in hints:
             hint_dims = _extract_int_type_dims(typing.get_args(hints["return"]))
             if hint_dims is not None:
@@ -260,9 +268,9 @@ def _infer_shape_from_callable_annotations(
 
     try:
         sig = inspect.signature(first)
-        ret_anno: OpValue | _GenericAliasArgsProtocol = sig.return_annotation
-        if isinstance(ret_anno, _GenericAliasArgsProtocol):
-            sig_dims = _extract_int_type_dims(ret_anno.__args__)
+        ret_args = typing.get_args(sig.return_annotation)
+        if ret_args:
+            sig_dims = _extract_int_type_dims(ret_args)
             if sig_dims is not None:
                 return sig_dims
     except (ValueError, TypeError) as exc:
@@ -358,9 +366,7 @@ class ForeignCall(OpDef):
             if attr_shape is not None:
                 return attr_shape
 
-            if isinstance(
-                first, (types.FunctionType, types.BuiltinFunctionType, types.MethodType, type, _ForeignCallableProtocol)
-            ):
+            if isinstance(first, (types.BuiltinFunctionType, types.MethodType, type, _ForeignCallableProtocol)):
                 call_shape = _infer_shape_from_callable(first)
                 if call_shape is not None:
                     return call_shape

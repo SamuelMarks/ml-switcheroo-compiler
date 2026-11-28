@@ -120,7 +120,24 @@ def _as_mutable_indexed_buffer(val: OpValue | _MutableIndexedBufferProtocol) -> 
     Returns:
         _MutableIndexedBufferProtocol: Verified mutable buffer.
     """
-    assert isinstance(val, _MutableIndexedBufferProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, _MutableIndexedBufferProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="core.tensor",
+                    invariant="_MutableIndexedBufferProtocol",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
@@ -133,7 +150,24 @@ def _as_indexed_element(val: OpValue | _IndexedBufferElementProtocol) -> _Indexe
     Returns:
         _IndexedBufferElementProtocol: Verified element supporting arithmetic/comparison.
     """
-    assert isinstance(val, _IndexedBufferElementProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, _IndexedBufferElementProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="core.tensor",
+                    invariant="_IndexedBufferElementProtocol",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
@@ -529,9 +563,12 @@ class Tensor(
             *args (OpValue): Additional arguments.
             **kwargs (IRAttrValue): Additional keyword arguments.
         """
-        import ml_switcheroo_compiler.grad.api  # noqa: F401
+        import importlib
+
         from ml_switcheroo_compiler.core.errors import TracingError
         from ml_switcheroo_compiler.ops.registry import get_util
+
+        importlib.import_module("ml_switcheroo_compiler.grad.api")
 
         try:
             get_util("backward")(self, *args, **kwargs)
@@ -557,7 +594,7 @@ class Tensor(
                 flat_shape.append(s)
             else:
                 flat_shape.extend(s)
-        from ml_switcheroo_compiler.core.shape import VariadicCallableProtocol
+        from ml_switcheroo_compiler.core.shape import require_variadic_callable
         from ml_switcheroo_compiler.ops.base import OpDef
         from ml_switcheroo_compiler.ops.registry import get_frontend, get_op
 
@@ -567,8 +604,8 @@ class Tensor(
         except KeyError:
             reshape_fn = get_op("Reshape")()
 
-        assert isinstance(reshape_fn, VariadicCallableProtocol)
-        return reshape_fn(self, tuple(flat_shape))
+        callable_reshape = require_variadic_callable(reshape_fn, "core.tensor", "reshape")
+        return callable_reshape(self, tuple(flat_shape))
 
     def contiguous(self) -> Tensor:
         """Return a contiguous in memory tensor.
@@ -687,6 +724,7 @@ class Parameter(Variable):
         Returns:
             int: The integer value.
         """
+        from ml_switcheroo_compiler.core.errors import require_instance
+
         np_val = self.numpy()
-        assert isinstance(np_val, int)
-        return np_val
+        return require_instance(np_val, int, "core.tensor", "Parameter.__index__")

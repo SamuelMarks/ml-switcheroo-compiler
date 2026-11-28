@@ -26,7 +26,7 @@ from ml_switcheroo_compiler.grad.jit import (
 )
 from ml_switcheroo_compiler.grad.options import JitOptions as LegacyJitOptions
 from ml_switcheroo_compiler.tracing.tracer import get_trace_count, reset_trace_count
-from tests.testing_utils import adapt_backend_module
+from tests.testing_utils import adapt_backend_module, get_module_all
 
 jit_mod = importlib.import_module("ml_switcheroo_compiler.grad.jit")
 _ = (
@@ -76,8 +76,8 @@ def test_grad_init_and_jit_scalar_passthrough() -> None:
     assert adapt_backend_module(grad_pkg).has_symbol("jit")
     assert adapt_backend_module(grad_pkg).has_symbol("disable_jit")
     assert adapt_backend_module(grad_pkg).has_symbol("eval_shape")
-    assert "grad" in grad_pkg.__all__
-    assert "jit" in grad_pkg.__all__
+    assert "grad" in get_module_all(grad_pkg)
+    assert "jit" in get_module_all(grad_pkg)
 
     opts = loaded_mod.JitOptions()
     assert opts.static_argnums is None

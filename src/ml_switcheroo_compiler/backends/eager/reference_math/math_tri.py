@@ -212,7 +212,7 @@ def _np_linalg_matrix_power_(
     Returns:
         BackendArg: Matrix raised to integer power n.
     """
-    return _ensure_arr(adapt_backend_module(backend_module).require_symbol("linalg").matrix_power(*args, **kwargs))
+    return _ensure_arr(adapt_backend_module(backend_module).require_op("linalg.matrix_power")(*args, **kwargs))
 
 
 @global_eager_registry.register("AsStringConfig")

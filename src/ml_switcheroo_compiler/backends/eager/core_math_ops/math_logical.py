@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
-import typing  # noqa: F401
+import typing
 from collections.abc import Iterator
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     global_eager_registry,
+    require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 
@@ -112,7 +112,7 @@ def _divide_no_nan(
     func = adapt_backend_module(backend_module).get_symbol("math", backend_module)
     func2 = adapt_backend_module(func).get_symbol("divide_no_nan", None)
     if func2:
-        return func2(*args, **kwargs)
+        return require_callable(func2)(*args, **kwargs)
     (x, y) = (args[0], args[1])
     safe_y = adapt_backend_module(mod).require_symbol("where")(y == 0, 1.0, y)
     return adapt_backend_module(mod).require_symbol("where")(y == 0, 0, x / safe_y)
@@ -551,7 +551,7 @@ def _multiply_no_nan(
     func = adapt_backend_module(backend_module).get_symbol("math", backend_module)
     func2 = adapt_backend_module(func).get_symbol("multiply_no_nan", None)
     if func2:
-        return func2(*args, **kwargs)
+        return require_callable(func2)(*args, **kwargs)
     from ml_switcheroo_compiler.backends.eager_registry import coerce_numeric
 
     (x, y) = (coerce_numeric(args[0]), coerce_numeric(args[1]))

@@ -1,15 +1,15 @@
 """Compiler `graph scheduling` operations and primitives for the `passes` subsystem."""
 
-from __future__ import annotations  # noqa: I001
-import typing
-
+from __future__ import annotations
 
 import os
+import typing
+
 import yaml
+from ml_switcheroo_ir import IRGraph, IRNode
+
 from ml_switcheroo_compiler.core.shape import SymbolicDim
 from ml_switcheroo_compiler.transforms.passes.config_models import CostModelConfig
-
-from ml_switcheroo_ir import IRGraph, IRNode
 
 
 @typing.runtime_checkable
@@ -615,8 +615,9 @@ def _select_best_node(
             best_score = score
             best_node_id = node_id
             best_idx = i
-    assert best_node_id is not None
-    return best_idx, best_node_id
+    from ml_switcheroo_compiler.core.errors import require_not_none
+
+    return best_idx, require_not_none(best_node_id, "transforms.graph_scheduling", "best_node_id")
 
 
 def _update_degrees_and_uses(

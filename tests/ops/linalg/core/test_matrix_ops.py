@@ -8,7 +8,7 @@ import numpy as np
 
 import ml_switcheroo_compiler.ops.linalg.matrix_ops as mod
 from ml_switcheroo_compiler.core.config import config
-from tests.testing_utils import BackendArg, EagerTensorProtocol, MockTensorStub, coerce_int_list
+from tests.testing_utils import BackendArg, MockTensorStub, coerce_int_list
 
 
 class DummyTensor(MockTensorStub):
@@ -27,7 +27,7 @@ class DummyTensor(MockTensorStub):
 
 
 @patch("ml_switcheroo_compiler.ops.linalg.matrix_ops._emit_linalg_node")
-def test_matrix_ops_tracing(mock_emit: EagerTensorProtocol) -> None:
+def test_matrix_ops_tracing(mock_emit: MagicMock) -> None:
     """Test function test_matrix_ops_tracing.
 
     Args:
@@ -74,12 +74,12 @@ def test_matrix_ops_tracing(mock_emit: EagerTensorProtocol) -> None:
     mod.svdvals(a)
     mod.diagonal(a)
     mod.cond(a)
-    assert isinstance(mock_emit, MagicMock) and mock_emit.call_count >= 15
+    assert mock_emit.call_count >= 15
     global_tracing_state.is_tracing = False
 
 
 @patch("ml_switcheroo_compiler.ops.linalg.matrix_ops.get_active_backend")
-def test_matrix_ops_eager(mock_get_backend: EagerTensorProtocol) -> None:
+def test_matrix_ops_eager(mock_get_backend: MagicMock) -> None:
     """Test function test_matrix_ops_eager.
 
     Args:

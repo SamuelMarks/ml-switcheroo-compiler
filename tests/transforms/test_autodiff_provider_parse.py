@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import typing
 from unittest.mock import MagicMock, patch
 
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from tests.testing_utils import MockGraphStub, MockNodeStub
 
 if typing.TYPE_CHECKING:
@@ -129,7 +131,7 @@ def test_get_vjp_from_data() -> None:
     with patch("ml_switcheroo_compiler.ops.generated_registry.OPS_REGISTRY", {"MyOp": {}}):
         with patch("os.path.exists", side_effect=[True, False, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
-                mock_open.return_value.__enter__.return_value = "mock_file"
+                mock_open.return_value = contextlib.nullcontext("mock_file")
                 with patch("yaml.safe_load", return_value={"MyOp": {"vjp": ["mock"]}}):
                     vjp_fn = get_vjp_from_data("MyOp")
                     assert callable(vjp_fn)
@@ -137,7 +139,7 @@ def test_get_vjp_from_data() -> None:
     with patch("ml_switcheroo_compiler.ops.generated_registry.OPS_REGISTRY", {"MyOp": {}}):
         with patch("os.path.exists", side_effect=[False, True, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
-                mock_open.return_value.__enter__.return_value = "mock_file"
+                mock_open.return_value = contextlib.nullcontext("mock_file")
                 with patch("yaml.safe_load", return_value={"MyOp": {"vjp": ["mock"]}}):
                     vjp_fn = get_vjp_from_data("MyOp")
                     assert callable(vjp_fn)
@@ -173,7 +175,7 @@ def test_get_jvp_from_data() -> None:
     with patch("ml_switcheroo_compiler.ops.generated_registry.OPS_REGISTRY", {"MyOp": {}}):
         with patch("os.path.exists", side_effect=[True, False, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
-                mock_open.return_value.__enter__.return_value = "mock_file"
+                mock_open.return_value = contextlib.nullcontext("mock_file")
                 with patch("yaml.safe_load", return_value={"MyOp": {"jvp": ["mock"]}}):
                     jvp_fn = get_jvp_from_data("MyOp")
                     assert callable(jvp_fn)
@@ -181,7 +183,7 @@ def test_get_jvp_from_data() -> None:
     with patch("ml_switcheroo_compiler.ops.generated_registry.OPS_REGISTRY", {"MyOp": {}}):
         with patch("os.path.exists", side_effect=[False, True, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
-                mock_open.return_value.__enter__.return_value = "mock_file"
+                mock_open.return_value = contextlib.nullcontext("mock_file")
                 with patch("yaml.safe_load", return_value={"MyOp": {"jvp": ["mock"]}}):
                     jvp_fn = get_jvp_from_data("MyOp")
                     assert callable(jvp_fn)
@@ -189,4 +191,4 @@ def test_get_jvp_from_data() -> None:
     with patch("ml_switcheroo_compiler.ops.generated_registry.OPS_REGISTRY", {"MyOp2": {}}):
         jvp_fn = get_jvp_from_data("MyOp2")
         assert jvp_fn is not None
-        assert jvp_fn.__name__ == "_fallback_finite_difference_jvp"
+        assert describe_callable_name(jvp_fn) == "_fallback_finite_difference_jvp"

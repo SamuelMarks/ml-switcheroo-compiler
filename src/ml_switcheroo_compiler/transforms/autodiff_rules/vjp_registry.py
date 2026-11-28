@@ -1,9 +1,4 @@
-# ruff: noqa: E402
-"""Provide a registry for Vector-Jacobian Product (VJP) rules used in reverse-mode automatic differentiation.
-
-This module allows registering and retrieving VJP functions for various mathematical
-operations, enabling the computation of gradients during the backward pass.
-"""
+"""Provide a registry for Vector-Jacobian Product (VJP) rules backed by ``DifferentiableOpDictionary`` witnesses."""
 
 from __future__ import annotations
 
@@ -12,12 +7,19 @@ import typing
 from collections.abc import Callable, Sequence
 
 import yaml
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 from pydantic import BaseModel, Field
 
-from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
+from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_op_name
+from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary
+from ml_switcheroo_compiler.transforms.autodiff_rules.common import (
+    UnconnectedGradients,
+    get_registered_op_witness,
+    register_differentiable_op_witness,
+)
 
 
+@typing.runtime_checkable
 class VJPRuleCallable(typing.Protocol):
     """Protocol for Vector-Jacobian Product (VJP) rule callables."""
 
@@ -61,7 +63,7 @@ def load_primitive_vjp_rules(path: str | None = None) -> dict[str, VJPRuleModel]
     """Load and validate declarative primitive VJP rules via Pydantic model.
 
     Args:
-        path (Optional[str]): Path to primitive VJPs YAML file.
+        path (str | None): Path to primitive VJPs YAML file.
 
     Returns:
         dict[str, VJPRuleModel]: Parsed and validated VJP rule specifications.
@@ -88,7 +90,6 @@ def load_primitive_vjp_rules(path: str | None = None) -> dict[str, VJPRuleModel]
     return loaded_rules
 
 
-# Registry mapping op_name to VJP function
 _VJP_REGISTRY: dict[str, VJPRuleCallable] = {}
 
 
@@ -104,7 +105,7 @@ class _VJPRuleDecorator:
         self.op_type: str = op_name
 
     def __call__(self, func: VJPRuleCallable) -> VJPRuleCallable:
-        """Register ``func`` in ``_VJP_REGISTRY`` under ``self.op_type``.
+        """Register ``func`` in ``_VJP_REGISTRY`` and ``_DIFFERENTIABLE_OP_WITNESSES``.
 
         Args:
             func (VJPRuleCallable): Custom VJP rule callable.
@@ -119,14 +120,15 @@ class _VJPRuleDecorator:
             msg = f"VJP for operation '{self.op_type}' is already registered."
             raise ValueError(msg)
         _VJP_REGISTRY[self.op_type] = func
+        register_differentiable_op_witness(self.op_type, vjp_rule=func)
         return func
 
 
 def register_vjp(op_name: str) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
-    """Register a Vector-Jacobian Product (VJP) rule for a specific operation.
+    """Register a Vector-Jacobian Product (VJP) rule and update its ``DifferentiableOpDictionary`` witness.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        op_name (str): Canonical IR operation name.
 
     Returns:
         Callable[[VJPRuleCallable], VJPRuleCallable]: Decorator function.
@@ -134,40 +136,78 @@ def register_vjp(op_name: str) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
     return _VJPRuleDecorator(op_name)
 
 
-from ml_switcheroo_compiler.transforms.autodiff_rules.autodiff_provider import get_vjp_from_data
+def get_vjp_from_data(op_name: str) -> VJPRuleCallable | None:
+    """Delegate VJP lookup to ``autodiff_provider.get_vjp_from_data`` without circular top-level imports.
+
+    Args:
+        op_name (str): Canonical IR operation name.
+
+    Returns:
+        VJPRuleCallable | None: Data-driven VJP rule callable or ``None``.
+    """
+    from ml_switcheroo_compiler.transforms.autodiff_rules import autodiff_provider
+
+    return autodiff_provider.get_vjp_from_data(op_name)
+
+
+def get_vjp_dictionary(op_name: str) -> Result[AutodiffFault, DifferentiableOpDictionary]:
+    """Resolve the frozen ``DifferentiableOpDictionary`` witness carrying a VJP rule for ``op_name``.
+
+    Args:
+        op_name (str): Canonical IR operation name.
+
+    Returns:
+        Result[AutodiffFault, DifferentiableOpDictionary]: ``Ok(witness)`` when resolved, else ``Err(AutodiffFault)``.
+    """
+    if op_name in _VJP_REGISTRY:
+        reg_fn = _VJP_REGISTRY[op_name]
+        existing = get_registered_op_witness(op_name)
+        witness = (
+            existing
+            if existing is not None and existing.vjp_rule is reg_fn
+            else register_differentiable_op_witness(op_name, vjp_rule=reg_fn)
+        )
+        return Ok(witness)
+    data_vjp = get_vjp_from_data(op_name)
+    if data_vjp is not None:
+        return Ok(DifferentiableOpDictionary.from_graph_rules(op_name, vjp_rule=data_vjp))
+    if op_name in _VJP_REGISTRY:
+        return Ok(register_differentiable_op_witness(op_name, vjp_rule=_VJP_REGISTRY[op_name]))
+    return Err(
+        AutodiffFault(
+            mode="vjp",
+            op_type=_opt_op_name(op_name),
+            node_id=None,
+            reason=f"No VJP rule registered for operation: {op_name}",
+        )
+    )
 
 
 def get_vjp(op_name: str) -> VJPRuleCallable:
-    """Get the VJP rule.
+    """Retrieve the reverse-mode VJP rule callable for ``op_name``.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        op_name (str): Canonical IR operation name.
 
     Returns:
-        Callable: Computed `Callable` output.
+        VJPRuleCallable: Registered or data-driven VJP rule callable.
 
     Raises:
-        ValueError: If invalid inputs or unsupported runtime conditions trigger `ValueError`.
+        ValueError: If no VJP rule is registered for ``op_name``.
     """
-    if op_name in _VJP_REGISTRY:
-        return _VJP_REGISTRY[op_name]
-    data_vjp = get_vjp_from_data(op_name)
-    if data_vjp:
-        return data_vjp
-    if op_name in _VJP_REGISTRY:
-        return _VJP_REGISTRY[op_name]
+    res = get_vjp_dictionary(op_name)
+    if isinstance(res, Ok) and res.value.vjp_rule is not None:
+        return res.value.vjp_rule
     raise ValueError(f"No VJP rule registered for operation: {op_name}")
 
 
 def has_vjp(op_name: str) -> bool:
-    """Check if a rule is registered.
+    """Return ``True`` if a reverse-mode VJP rule is available for ``op_name``.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        op_name (str): Canonical IR operation name.
 
     Returns:
-        bool: Computed `bool` output.
+        bool: ``True`` if a VJP rule exists.
     """
-    if op_name in _VJP_REGISTRY:
-        return True
-    return get_vjp_from_data(op_name) is not None
+    return isinstance(get_vjp_dictionary(op_name), Ok)

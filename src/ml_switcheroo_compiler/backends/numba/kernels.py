@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.protocols import EagerBackendAdapter, adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 
 float32: str = "float32"
 
@@ -17,7 +18,7 @@ def _resolve_dense_backend() -> EagerBackendAdapter:
     from ml_switcheroo_compiler.backends.registry import BackendRegistry, get_active_backend
 
     active = get_active_backend()
-    if active.__name__ in ("NumbaGenerator", "NumbaCodeGenerator"):
+    if describe_callable_name(active) in ("NumbaGenerator", "NumbaCodeGenerator"):
         return adapt_backend_module(BackendRegistry.get("pure_python"), backend_name="pure_python")
     return adapt_backend_module(active.get_module())
 

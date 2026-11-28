@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence  # noqa: F401
-
 from ml_switcheroo_ir import IRGraph, IRNode
 
 from ml_switcheroo_compiler.backends.eager_registry import (

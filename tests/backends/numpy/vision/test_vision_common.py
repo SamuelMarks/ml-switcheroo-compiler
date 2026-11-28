@@ -8,12 +8,13 @@ import pytest
 from ml_switcheroo_compiler.backends.eager.vision_ops import common as vision_common_module
 from ml_switcheroo_compiler.backends.eager.vision_ops.common import _np_mel_filterbank, _np_mfcc, _np_power_iteration
 from ml_switcheroo_compiler.backends.eager_registry import numpy_eager_registry
+from tests.testing_utils import get_module_all, get_public_symbols
 
 
 def test_vision_common_module_exports() -> None:
     """Verify all declared symbols in `vision_common.__all__` exist on the module."""
-    exported = dir(vision_common_module)
-    for symbol in vision_common_module.__all__:
+    exported = get_public_symbols(vision_common_module)
+    for symbol in get_module_all(vision_common_module):
         assert symbol in exported
 
 

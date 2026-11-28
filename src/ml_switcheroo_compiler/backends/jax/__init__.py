@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import importlib.util
-import sys
+
+from ml_switcheroo_compiler.backends.registry import BackendRegistry
 
 try:
     _has_pkg = importlib.util.find_spec("jax") is not None
 except ValueError:
     _has_pkg = True
 
-if not _has_pkg and "sphinx" not in sys.modules and "pytest" not in sys.modules:
+if not _has_pkg and not BackendRegistry.is_doc_or_test_runtime():
     raise ImportError("The 'jax' backend requires the 'jax' and 'jaxlib' libraries to be installed.")
 
 from .distributed_collectives import jax_all_gather, jax_all_reduce, jax_broadcast

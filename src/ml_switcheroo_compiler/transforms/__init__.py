@@ -26,9 +26,9 @@ from ml_switcheroo_compiler.transforms.typeclasses import (
     build_grounding_proof_pass,
     compose_typed_passes,
     fixpoint_endo_pass,
-    fold_graph_monoid,
+    fold_logical_graph,
     prove_full_graph_pipeline,
-    rewrite_graph_recursive,
+    rewrite_logical_graph_bottom_up,
 )
 
 __all__ = [
@@ -48,12 +48,12 @@ __all__ = [
     "constant_folding_pass",
     "dead_code_elimination_pass",
     "fixpoint_endo_pass",
-    "fold_graph_monoid",
+    "fold_logical_graph",
     "grad",
     "hvp",
     "jvp",
     "lift_state_pass",
     "prove_full_graph_pipeline",
-    "rewrite_graph_recursive",
+    "rewrite_logical_graph_bottom_up",
     "shape_inference_pass",
 ]

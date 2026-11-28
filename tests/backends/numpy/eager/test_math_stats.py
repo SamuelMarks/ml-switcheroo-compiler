@@ -11,6 +11,7 @@ import pytest
 
 import ml_switcheroo_compiler.backends.eager.reference_math.math_stats as ms
 from ml_switcheroo_compiler.backends.eager.reference_math.math_stats import _np_randomcategorical, _np_randomshuffle
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from tests.testing_utils import MockTestStub, extract_test_shape
 
 if typing.TYPE_CHECKING:
@@ -24,7 +25,8 @@ def test_math_stats_coverage() -> None:
     ops = [
         fn
         for fn in global_eager_registry._registry.values()
-        if fn.__module__.startswith(ms.__name__) and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith(describe_callable_name(ms))
+        and describe_callable_name(fn).startswith("_")
     ]
     arg = np.array([1.0, 2.0])
     evaluated_outputs = 0

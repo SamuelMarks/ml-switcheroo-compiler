@@ -8,18 +8,17 @@ from collections.abc import Callable, Iterator, Sequence
 
 from ml_switcheroo_ir import LogicalNode
 
-from ml_switcheroo_compiler.backends.registry import (
-    ShapeProtocol,
-)
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     BackendBufferProtocol as BackendBufferProtocol,
 )
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeDim,
+    ShapeProtocol,
     is_backend_buffer,
     is_traced_data,
 )
@@ -74,7 +73,24 @@ def _as_mixin_subscriptable(val: OpValue | _MixinSubscriptableProtocol) -> _Mixi
     Returns:
         _MixinSubscriptableProtocol: Verified subscriptable array.
     """
-    assert isinstance(val, _MixinSubscriptableProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, _MixinSubscriptableProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="core.tensor_mixins",
+                    invariant="_MixinSubscriptableProtocol",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
@@ -89,7 +105,24 @@ def _as_mixin_mutable_subscriptable(
     Returns:
         _MixinMutableSubscriptProtocol: Verified mutable array.
     """
-    assert isinstance(val, _MixinMutableSubscriptProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, _MixinMutableSubscriptProtocol):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="core.tensor_mixins",
+                    invariant="_MixinMutableSubscriptProtocol",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
@@ -282,7 +315,7 @@ class TensorConversionMixin(TensorPropertiesMixin):
         backend = get_active_backend()
 
         eval_val = self.eval()
-        target_val: OpValue = eval_val.data if type(eval_val).__name__ == "Tensor" else eval_val
+        target_val: OpValue = eval_val.data if describe_type_name(eval_val) == "Tensor" else eval_val
         try:
             return backend.item(target_val)
         except AttributeError:

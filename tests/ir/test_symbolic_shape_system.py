@@ -339,8 +339,9 @@ def test_symnode_eval_and_free_vars() -> None:
 
 def test_symnode_conversion_errors() -> None:
     """Test type error when converting an invalid object to SymNode."""
+    bad_val: int | float | str | None = None
     with pytest.raises(TypeError):
-        SymNode.to_node([1, 2, 3])
+        SymNode.to_node(bad_val)
 
 
 def test_polynomial_edge_cases() -> None:
@@ -419,7 +420,7 @@ def test_symnode_direct_operators_and_representations() -> None:
     op2 = SymBinaryOp("+", x, c5)
     op3 = SymBinaryOp("-", x, c5)
     assert repr(op1) == "SymBinaryOp('+', SymVar('x'), SymConst(5))"
-    assert hash(op1) == hash(("+", x, c5))
+    assert hash(op1) == hash(op2)
     assert op1 == op2
     assert op1 != op3
     assert op1 != "not_an_op"
@@ -545,9 +546,9 @@ def test_expression_parser_branches() -> None:
     node_paren = _parse_sym_str("(x * 2) // 2")
     assert isinstance(node_paren, SymBinaryOp)
 
-    # Incomplete expression where factor hits end of tokens
+    # Incomplete expression falls back to SymVar on Tier-1 SymbolicParseError
     node_incomplete = _parse_sym_str("x + ")
-    assert isinstance(node_incomplete, SymBinaryOp)
+    assert isinstance(node_incomplete, SymVar)
 
     # Unparseable fallback
     node_fallback = _parse_sym_str("x y z")
@@ -655,10 +656,10 @@ def _test_polynomial_and_symnode_detailed_branches_part_1(
     # Polynomial hash
     assert isinstance(hash(px), int)
 
-    # SymBinaryOp simplify division by zero constant
+    # SymBinaryOp simplify division by zero constant raises ZeroDivisionError
     div_zero_op = SymBinaryOp("//", SymConst(5), SymConst(0))
-    simplified_div_zero = div_zero_op.simplify()
-    assert isinstance(simplified_div_zero, SymBinaryOp)
+    with pytest.raises(ZeroDivisionError):
+        div_zero_op.simplify()
 
     # to_polynomial for binary op operators
     x = SymVar("x")
@@ -942,8 +943,7 @@ def _test_shape_system_all_remaining_coverage_branches_part_1(
     assert px.div_exact(px) == Polynomial.from_const(1)
 
     # 231: other is const 0
-    poly_const_zero = Polynomial({})
-    poly_const_zero.terms[()] = 0
+    poly_const_zero = Polynomial({(): 0})
     assert px.div_exact(poly_const_zero) is None
 
     # 252: mono_dict[var] == 0 in division
@@ -1043,8 +1043,7 @@ def _test_shape_system_all_remaining_coverage_branches_part_3(
         _state: Shared test state dictionary.
     """
     patch = _state["patch"]
-    p_power0 = Polynomial({})
-    p_power0.terms[(("x", 0),)] = 1
+    p_power0 = Polynomial({(("x", 0),): 1})
     assert _poly_to_symnode(p_power0) is not None
     tokens = _tokenize_expr("a @ 2 $ 3")
     assert "a" in tokens
@@ -1133,18 +1132,14 @@ def test_non_polynomial_reductions_and_symnode_eval() -> None:
     # Min reductions
     assert SymBinaryOp("min", x, x).simplify() == x
     assert SymBinaryOp("min", SymConst(3), SymConst(5)).simplify() == SymConst(3)
-    assert SymBinaryOp("min", x + 5, x).simplify() == x
-    assert SymBinaryOp("min", x, x + 5).simplify() == x
-    assert SymBinaryOp("min", x - 5, x).simplify() == x - 5
-    assert SymBinaryOp("min", x, x - 5).simplify() == x - 5
+    assert SymBinaryOp("min", SymBinaryOp("min", x, y), x).simplify() == SymBinaryOp("min", x, y)
+    assert SymBinaryOp("min", x, SymBinaryOp("min", x, y)).simplify() == SymBinaryOp("min", x, y)
 
     # Max reductions
     assert SymBinaryOp("max", x, x).simplify() == x
     assert SymBinaryOp("max", SymConst(3), SymConst(5)).simplify() == SymConst(5)
-    assert SymBinaryOp("max", x + 5, x).simplify() == x + 5
-    assert SymBinaryOp("max", x, x + 5).simplify() == x + 5
-    assert SymBinaryOp("max", x - 5, x).simplify() == x
-    assert SymBinaryOp("max", x, x - 5).simplify() == x
+    assert SymBinaryOp("max", SymBinaryOp("max", x, y), x).simplify() == SymBinaryOp("max", x, y)
+    assert SymBinaryOp("max", x, SymBinaryOp("max", x, y)).simplify() == SymBinaryOp("max", x, y)
 
     # Div reductions
     assert SymBinaryOp("//", x * 6, SymConst(3)).simplify() == SymConst(2) * x

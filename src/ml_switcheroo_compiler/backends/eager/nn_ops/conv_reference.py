@@ -22,6 +22,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 from ml_switcheroo_compiler.core.constants import MATRIX_RANK, MIN_CONV_RANK
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue as OpValue
 from ml_switcheroo_compiler.core.shape import SliceType
 from ml_switcheroo_compiler.ops.configs import ConvConfig
@@ -82,7 +83,7 @@ def _get_transpose(spec: BackendArg, default: str) -> tuple[int, ...]:
             logging.error(f"CRASH: spec={spec}, default={default}")
             raise e
     if isinstance(spec, (int, float, bool)):
-        raise TypeError(f"Expected dimension specification string or integer sequence, got {type(spec).__name__}")
+        raise TypeError(f"Expected dimension specification string or integer sequence, got {describe_type_name(spec)}")
     return tuple(coerce_shape(spec))
 
 

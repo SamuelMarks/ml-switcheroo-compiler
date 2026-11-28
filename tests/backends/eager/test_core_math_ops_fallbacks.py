@@ -14,6 +14,7 @@ import pytest
 import ml_switcheroo_compiler.backends.eager.core_math_ops as mod
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, global_eager_registry
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol
+from ml_switcheroo_compiler.core.errors import describe_module_name
 from ml_switcheroo_compiler.core.shape import OpValue
 from tests.testing_utils import (
     BackendOperand,
@@ -108,7 +109,7 @@ def _disabled_test_core_math_ops_branches_sub_2(_state: _DisabledTestCoreMathOps
     handled_errors = 0
     (dummy_input, empty_backend) = (_state["dummy_input"], _state["empty_backend"])
     for _name, func in global_eager_registry._registry.items():
-        if func.__module__ == "ml_switcheroo_compiler.backends.eager.core_math_ops":
+        if describe_module_name(func) == "ml_switcheroo_compiler.backends.eager.core_math_ops":
             try:
                 func(empty_backend, dummy_input)
             except (
@@ -178,7 +179,7 @@ def _disabled_test_core_math_ops_branches_sub_3(_state: _DisabledTestCoreMathOps
     handled_errors = 0
     (dummy_input, full_backend) = (_state["dummy_input"], _state["full_backend"])
     for _name, func in global_eager_registry._registry.items():
-        if func.__module__ == "ml_switcheroo_compiler.backends.eager.core_math_ops":
+        if describe_module_name(func) == "ml_switcheroo_compiler.backends.eager.core_math_ops":
             try:
                 func(full_backend, dummy_input)
             except (
@@ -248,7 +249,7 @@ def _disabled_test_core_math_ops_branches_sub_4(_state: _DisabledTestCoreMathOps
     handled_errors = 0
     (dummy_input, nested_backend) = (_state["dummy_input"], _state["nested_backend"])
     for _name, func in global_eager_registry._registry.items():
-        if func.__module__ == "ml_switcheroo_compiler.backends.eager.core_math_ops":
+        if describe_module_name(func) == "ml_switcheroo_compiler.backends.eager.core_math_ops":
             try:
                 func(nested_backend, dummy_input)
             except (

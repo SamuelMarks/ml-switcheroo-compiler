@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import types
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
@@ -31,14 +30,12 @@ def _det(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("det"):
-        return func.det(*args, **kwargs)
+        return adapt_backend_module(func).require_op("det")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("det"):
         return adapt_backend_module(backend_module).require_symbol("det")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .det(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.det")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -58,14 +55,12 @@ def _eig(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("eig"):
-        return func.eig(*args, **kwargs)
+        return adapt_backend_module(func).require_op("eig")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("eig"):
         return adapt_backend_module(backend_module).require_symbol("eig")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .eig(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.eig")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -85,14 +80,12 @@ def _eigh(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("eigh"):
-        return func.eigh(*args, **kwargs)
+        return adapt_backend_module(func).require_op("eigh")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("eigh"):
         return adapt_backend_module(backend_module).require_symbol("eigh")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .eigh(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.eigh")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -112,14 +105,12 @@ def _eigvals(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("eigvals"):
-        return func.eigvals(*args, **kwargs)
+        return adapt_backend_module(func).require_op("eigvals")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("eigvals"):
         return adapt_backend_module(backend_module).require_symbol("eigvals")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .eigvals(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.eigvals")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -139,14 +130,12 @@ def _eigvalsh(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("eigvalsh"):
-        return func.eigvalsh(*args, **kwargs)
+        return adapt_backend_module(func).require_op("eigvalsh")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("eigvalsh"):
         return adapt_backend_module(backend_module).require_symbol("eigvalsh")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .eigvalsh(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.eigvalsh")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -166,14 +155,12 @@ def _cholesky(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("cholesky"):
-        return func.cholesky(*args, **kwargs)
+        return adapt_backend_module(func).require_op("cholesky")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("cholesky"):
         return adapt_backend_module(backend_module).require_symbol("cholesky")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .cholesky(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.cholesky")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 
@@ -218,14 +205,12 @@ def _norm(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("norm"):
-        return func.norm(*args, **kwargs)
+        return adapt_backend_module(func).require_op("norm")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("norm"):
         return adapt_backend_module(backend_module).require_symbol("norm")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .norm(adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.norm")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs
     )
 
 
@@ -245,14 +230,12 @@ def _pinv(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("pinv"):
-        return func.pinv(*args, **kwargs)
+        return adapt_backend_module(func).require_op("pinv")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("pinv"):
         return adapt_backend_module(backend_module).require_symbol("pinv")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .pinv(adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.pinv")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs
     )
 
 
@@ -272,14 +255,12 @@ def _qr(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("qr"):
-        return func.qr(*args, **kwargs)
+        return adapt_backend_module(func).require_op("qr")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("qr"):
         return adapt_backend_module(backend_module).require_symbol("qr")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .qr(adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.qr")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs
     )
 
 
@@ -299,14 +280,12 @@ def _svd(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("svd"):
-        return func.svd(*args, **kwargs)
+        return adapt_backend_module(func).require_op("svd")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("svd"):
         return adapt_backend_module(backend_module).require_symbol("svd")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .svd(adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.svd")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs
     )
 
 
@@ -326,14 +305,12 @@ def _tensorinv(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("tensorinv"):
-        return func.tensorinv(*args, **kwargs)
+        return adapt_backend_module(func).require_op("tensorinv")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("tensorinv"):
         return adapt_backend_module(backend_module).require_symbol("tensorinv")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .tensorinv(adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.tensorinv")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x), **kwargs
     )
 
 
@@ -353,14 +330,12 @@ def _inv(
     """
     func = adapt_backend_module(backend_module).get_symbol("linalg", None)
     if func and adapt_backend_module(func).has_symbol("inv"):
-        return func.inv(*args, **kwargs)
+        return adapt_backend_module(func).require_op("inv")(*args, **kwargs)
     if adapt_backend_module(backend_module).has_symbol("inv"):
         return adapt_backend_module(backend_module).require_symbol("inv")(*args, **kwargs)
     x = args[0]
-    return (
-        adapt_backend_module(backend_module)
-        .require_symbol("linalg")
-        .inv(adapt_backend_module(backend_module).require_symbol("asarray")(x))
+    return adapt_backend_module(backend_module).require_op("linalg.inv")(
+        adapt_backend_module(backend_module).require_symbol("asarray")(x)
     )
 
 

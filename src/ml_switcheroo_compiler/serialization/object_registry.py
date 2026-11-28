@@ -49,8 +49,10 @@ def register_serializable(package: str = "Custom", name: str | None = None) -> C
         Returns:
             T: The registered object unchanged.
         """
+        from ml_switcheroo_compiler.core.errors import describe_callable_name
+
         raw_arg: OpValue = arg
-        raw_name = str(raw_arg.__name__) if isinstance(raw_arg, _NamedObjectProtocol) else str(arg)
+        raw_name = describe_callable_name(raw_arg) if isinstance(raw_arg, _NamedObjectProtocol) else str(arg)
         registered_name = str(name or raw_name)
         _CUSTOM_OBJECTS[registered_name] = arg
         if package:
@@ -132,7 +134,9 @@ def get_registered_name(obj: AttributeValue = None, *args: AttributeValue, **kwa
     if id(target) in inv_custom:
         return inv_custom[id(target)]
     if target is not None and isinstance(target, _NamedObjectProtocol):
-        return str(target.__name__)
+        from ml_switcheroo_compiler.core.errors import describe_callable_name
+
+        return describe_callable_name(target)
     return "CustomObject"
 
 
@@ -194,8 +198,10 @@ def serialize_object(instance: AttributeValue = None, **kwargs: AttributeValue) 
         reg_name: str | None = inv_custom.get(id(obj), inv_custom.get(id(obj_type)))
 
         if reg_name is not None:
-            class_name = str(obj_type.__name__)
-            mod_name: str | None = str(obj_type.__module__)
+            from ml_switcheroo_compiler.core.errors import describe_module_name, describe_type_name
+
+            class_name = describe_type_name(obj_type)
+            mod_name: str | None = describe_module_name(obj_type)
             return {
                 "class_name": class_name,
                 "config": _serialize_nested_config(cfg),

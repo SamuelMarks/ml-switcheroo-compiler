@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 import typing
 
 import numpy as np
@@ -26,7 +27,7 @@ if importlib.util.find_spec("tensorflow") is not None:
 if typing.TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from ml_switcheroo_compiler.backends.base import BaseGenerator
+    from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 
 
 def _restore_backend_registry(orig_backends: dict[str, type[BaseGenerator]]) -> None:
@@ -46,6 +47,23 @@ def _restore_backend_registry(orig_backends: dict[str, type[BaseGenerator]]) -> 
     reg.BackendRegistry._registry.update(orig_backends)
 
 
+def _sync_canonical_tracing_state() -> types.ModuleType:
+    """Ensure ``ml_switcheroo_compiler.tracing.state`` and ``core.config`` stay canonical.
+
+    Returns:
+        types.ModuleType: Canonical ``ml_switcheroo_compiler.tracing.state`` module.
+    """
+    import ml_switcheroo_compiler.core as core_pkg
+    import ml_switcheroo_compiler.tracing as tracing_pkg
+    import ml_switcheroo_compiler.tracing.state as state_mod
+    from ml_switcheroo_compiler.core.config import config
+
+    core_pkg.config = config
+    canonical = sys.modules.get("ml_switcheroo_compiler.tracing.state", state_mod)
+    tracing_pkg.state = canonical
+    return canonical
+
+
 @pytest.fixture(autouse=True)
 def reset_global_tracing_state() -> Iterator[None]:
     """Reset global tracing, backend, and distributed state around each test.
@@ -55,9 +73,10 @@ def reset_global_tracing_state() -> Iterator[None]:
     """
     import ml_switcheroo_compiler.backends.numpy.eager.distributed as np_dist
     import ml_switcheroo_compiler.backends.registry as reg
-    import ml_switcheroo_compiler.tracing.state as state
     from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
     from ml_switcheroo_compiler.core.config import config
+
+    state = _sync_canonical_tracing_state()
 
     old_is_tracing, old_graph, old_add_node = (
         state.global_tracing_state.is_tracing,

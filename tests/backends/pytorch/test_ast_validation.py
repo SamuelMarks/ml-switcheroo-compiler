@@ -7,7 +7,6 @@ import typing
 import pytest
 from ml_switcheroo_ir import IRGraph
 
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.pytorch.generator import PyTorchCodeGenerator
 
 if typing.TYPE_CHECKING:
@@ -45,10 +44,23 @@ def test_pytorch_generator_no_numpy_crashes() -> None:
         if importlib.util.find_spec("torch") is None
         else MagicMock()
     )
-    exec_globals: dict[str, BackendArg] = {}
+    import os
+    import tempfile
+
+    from tests.testing_utils import get_public_symbols
+
+    loaded_symbols: set[str] = set()
     with ctx:
         try:
-            exec(prefix_str, exec_globals)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                fpath = os.path.join(tmpdir, "pt_prefix_gen.py")
+                with open(fpath, "w", encoding="utf-8") as fh:
+                    fh.write(prefix_str + "\n")
+                spec = importlib.util.spec_from_file_location("pt_prefix_gen", fpath)
+                assert spec is not None and spec.loader is not None
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                loaded_symbols = get_public_symbols(mod)
         except NameError as e:
             pytest.fail(f"NameError during PyTorch AST prefix execution: {e}")
         except ImportError as e:
@@ -56,6 +68,6 @@ def test_pytorch_generator_no_numpy_crashes() -> None:
         except Exception as e:
             pytest.fail(f"Unexpected error during PyTorch AST prefix execution: {e}")
 
-    assert "np" not in exec_globals and "numpy" not in exec_globals, (
+    assert "np" not in loaded_symbols and "numpy" not in loaded_symbols, (
         "Numpy import should not be in prefix to prevent leaks."
     )

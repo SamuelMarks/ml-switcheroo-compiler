@@ -121,7 +121,8 @@ def test_tracer_add_node_with_ast_ref() -> None:
     n = LogicalNode(id="n1", op_type="Input", source_ast_ref="test:1")
     tape.add_node(n)
     out_graph = tape.stop_tracing()
-    assert adapt_backend_module(out_graph).require_symbol("nodes")["n1"].source_ast_ref == "test:1"
+    assert out_graph is not None
+    assert out_graph.nodes["n1"].source_ast_ref == "test:1"
 
 
 def test_proxy_tensor_assign_operations() -> None:
@@ -182,10 +183,8 @@ def test_proxy_tensor_assign_errors() -> None:
         var_proxy_2 = ProxyTensor(id="var_node", shape=(), dtype="float32")
         out = var_proxy_2.assign(42.0)
         assert out.shape == ()
-        assert (
-            adapt_backend_module(global_tracing_state.active_graph).require_symbol("nodes")[out.id].op_type
-            == "AssignVariable"
-        )
+        assert global_tracing_state.active_graph is not None
+        assert global_tracing_state.active_graph.nodes[out.id].op_type == "AssignVariable"
     finally:
         global_tracing_state.stop_tracing()
 
@@ -346,12 +345,16 @@ def _test_tracing_state_full_branch_coverage_part_3(_state: _TestTracingStateFul
         pytest.MonkeyPatch().setattr(node_stream_def, "stream", None, raising=False)
         state.add_node(node_stream_def)
         assert node_stream_def.stream is None
+        import ml_switcheroo_compiler.core as core_pkg
+
+        orig_core_cfg = core_pkg.config
         cfg_module = sys.modules.pop("ml_switcheroo_compiler.core.config")
         try:
             node_dummy = LogicalNode(id="n_dummy", op_type="Relu")
             state._enrich_stream(node_dummy)
         finally:
             sys.modules["ml_switcheroo_compiler.core.config"] = cfg_module
+            core_pkg.config = orig_core_cfg
     finally:
         config.current_stream = old_stream or "default"
     state.current_loop_options = opts

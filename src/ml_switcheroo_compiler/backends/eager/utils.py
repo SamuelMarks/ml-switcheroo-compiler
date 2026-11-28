@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 import types
+import typing
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     EagerTensorProtocol,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+
+
+def _is_eager_mod(
+    cand: types.ModuleType | BackendModuleProtocol | EagerTensorProtocol | None,
+) -> typing.TypeGuard[BackendModuleProtocol]:
+    """Return True when `cand` provides eager array constructors (`zeros` and `asarray`).
+
+    Args:
+        cand (types.ModuleType | BackendModuleProtocol | EagerTensorProtocol | None): Candidate module or None.
+
+    Returns:
+        typing.TypeGuard[BackendModuleProtocol]: True when `zeros` and `asarray` resolve on `cand`.
+    """
+    adp = adapt_backend_module(cand)
+    return adp.has_symbol("zeros") and adp.has_symbol("asarray")
 
 
 def _resolve_eager_mod(
@@ -24,26 +40,29 @@ def _resolve_eager_mod(
     """
     from ml_switcheroo_compiler.backends.registry import BackendRegistry, get_active_backend
 
+    cand: types.ModuleType | BackendModuleProtocol | EagerTensorProtocol | None = None
     try:
-        if (
-            backend_module is not None
-            and adapt_backend_module(backend_module).has_symbol("zeros")
-            and adapt_backend_module(backend_module).has_symbol("asarray")
-        ):
+        if _is_eager_mod(backend_module):
             has_np_sub, np_sub = adapt_backend_module(backend_module).resolve_symbol("numpy")
             if has_np_sub and np_sub is not None:
-                return np_sub
-            if not isinstance(backend_module, types.ModuleType):
+                cand = np_sub
+            elif not isinstance(backend_module, types.ModuleType):
                 return backend_module
-            return adapt_backend_module(BackendRegistry.get(backend_module.__name__)).require_symbol("get_module")()
+            else:
+                from ml_switcheroo_compiler.core.errors import describe_module_name
+
+                cand = BackendRegistry.get(describe_module_name(backend_module)).get_module()
     except (AttributeError, RuntimeError, TypeError, ValueError):
-        np_sub = None
+        cand = None
+
+    if _is_eager_mod(cand):
+        return cand
 
     active = get_active_backend()
     backend_cls = (
         BackendRegistry.get("pure_python") if not adapt_backend_module(active).has_symbol("get_module") else active
     )
-    return adapt_backend_module(backend_cls).require_symbol("get_module")()
+    return _resolve_eager_mod(backend_cls.get_module())
 
 
 def _to_numpy_array(
@@ -63,7 +82,9 @@ def _to_numpy_array(
     if x_adp.has_symbol("numpy") and callable(x_adp.require_symbol("numpy")):
         return x_adp.require_symbol("numpy")()
     if name == "torch" and x_adp.has_symbol("detach"):
-        return x_adp.require_symbol("detach")().cpu().numpy()
+        return adapt_backend_module(adapt_backend_module(x_adp.require_op("detach")()).require_op("cpu")()).require_op(
+            "numpy"
+        )()
     mod_adp = adapt_backend_module(np_mod)
     return mod_adp.require_symbol("asarray")(x) if mod_adp.has_symbol("asarray") else x
 

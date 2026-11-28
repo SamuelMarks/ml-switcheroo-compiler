@@ -831,7 +831,7 @@ class _TestSnapshotGroundingRemainingUndercoveredBranchesState(typing.TypedDict,
     _resolve_default_snapshot_dir: EagerBoundCallable
     _split_signature_params: EagerBoundCallable
     endpoints_set: set[str]
-    engine: EagerTensorProtocol
+    engine: SnapshotGroundingEngine
     importlib: types.ModuleType
     monkeypatch: pytest.MonkeyPatch
     pkg_snapshots: Path

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
-
-from ml_switcheroo_ir import IRNode
+from ml_switcheroo_ir import IRNode, SymbolicIntWrapperProtocol, SymbolicNodeProtocol
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -233,8 +231,8 @@ class _WebGPUMatMulPoolTelem(_WebGPUJsOrchestrator):
         meta = adapt_backend_module(node).get_symbol("shape_metadata", None)
         if meta and isinstance(meta, (list, tuple)) and len(meta) == len(concrete):
             for m_dim, c_dim in zip(meta, concrete):
-                if adapt_backend_module(m_dim).has_symbol("node"):
-                    solved_env[str(adapt_backend_module(m_dim).require_symbol("node"))] = int(coerce_int(c_dim))
+                if isinstance(m_dim, SymbolicIntWrapperProtocol):
+                    solved_env[str(m_dim.node)] = int(coerce_int(c_dim))
                 elif isinstance(m_dim, str):
                     solved_env[m_dim] = int(coerce_int(c_dim))
         node.shape_metadata = tuple(int(x) for x in concrete if isinstance(x, (int, float)))
@@ -249,11 +247,9 @@ class _WebGPUMatMulPoolTelem(_WebGPUJsOrchestrator):
         Returns:
             int | None: Resolved integer dimension size, or None if unresolvable.
         """
-        if adapt_backend_module(dim).has_symbol("node") and adapt_backend_module(
-            adapt_backend_module(dim).require_symbol("node")
-        ).has_symbol("eval"):
+        if isinstance(dim, SymbolicIntWrapperProtocol) and isinstance(dim.node, SymbolicNodeProtocol):
             try:
-                return int(coerce_int(adapt_backend_module(dim).require_symbol("node").eval(solved_env)))
+                return int(coerce_int(dim.node.eval(solved_env)))
             except (
                 AttributeError,
                 ImportError,

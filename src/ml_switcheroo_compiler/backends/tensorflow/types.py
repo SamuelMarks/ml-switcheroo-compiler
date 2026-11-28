@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
-import sys
 import types
 
 from ml_switcheroo_compiler.backends.eager import (
@@ -18,10 +16,10 @@ from ml_switcheroo_compiler.backends.eager_registry import (
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol
 
-_has_tf = sys.modules.get("tensorflow") is not None or (
-    "tensorflow" not in sys.modules and importlib.util.find_spec("tensorflow") is not None
-)
-tf: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("tensorflow") if _has_tf else None
+try:
+    tf: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("tensorflow")
+except ImportError:
+    tf = None
 
 
 def zeros(cls: type | None, shape: tuple[int, ...]) -> BackendArg:

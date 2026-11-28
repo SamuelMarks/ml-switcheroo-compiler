@@ -12,7 +12,6 @@ from ml_switcheroo_compiler.ops.device import (
     DeviceContextOp,
     DeviceTransferOp,
     device_transfer,
-    eval,
     get_peak_memory,
     synchronize,
 )
@@ -63,14 +62,16 @@ def test_device() -> None:
     with patch("ml_switcheroo_compiler.ops.device.get_active_backend", return_value=DummyBackend1(), create=True):
         pass  # Doesn't work, imported inside function
 
+    import ml_switcheroo_compiler.ops.device as device_ops
+
     with patch("ml_switcheroo_compiler.backends.registry.get_active_backend", return_value=DummyBackend1()):
-        eval(arg)
+        device_ops.eval(arg)
         synchronize()
         assert get_peak_memory() == 0
 
     b2 = DummyBackend2()
     with patch("ml_switcheroo_compiler.backends.registry.get_active_backend", return_value=b2):
-        eval(arg)
+        device_ops.eval(arg)
         assert b2.eval_called
         synchronize()
         assert b2.sync_called

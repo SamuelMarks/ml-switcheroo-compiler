@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import (
-    Sequence,  # noqa: F401
+    Sequence as Sequence,
 )
 
 from ml_switcheroo_ir import IRGraph, LogicalNode

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -130,7 +129,7 @@ def _np_randomtruncatednormal(
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     shape = kwargs.get("shape", args[0] if len(args) > 0 else None)
-    return adapt_backend_module(backend_module).require_symbol("random").standard_normal(size=shape)
+    return adapt_backend_module(backend_module).require_op("random.standard_normal")(size=shape)
 
 
 @global_eager_registry.register("RandomBernoulli")
@@ -150,4 +149,4 @@ def _np_randombernoulli(
     """
     shape = kwargs.get("shape", args[0] if len(args) > 0 else None)
     p = kwargs.get("p", args[1] if len(args) > 1 else 0.5)
-    return adapt_backend_module(backend_module).require_symbol("random").binomial(1, p, size=shape)
+    return adapt_backend_module(backend_module).require_op("random.binomial")(1, p, size=shape)

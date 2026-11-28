@@ -16,17 +16,12 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 
-class DummyGenerator(BaseGenerator):
-    """Test class DummyGenerator."""
+class _DummyGeneratorBase(BaseGenerator):
+    """Test base class for DummyGenerator."""
 
-    def __init__(self, name: BackendArg) -> None:
-        """Test function __init__.
-
-        Args:
-            name: Test parameter `name`.
-        """
+    def __init__(self) -> None:
+        """Initialize base dummy generator."""
         super().__init__(IRGraph())
-        type(self).__name__ = str(name)
         self.code: list[str] = []
 
     def generate(self, graph: IRGraph | None = None) -> str:
@@ -40,6 +35,19 @@ class DummyGenerator(BaseGenerator):
         """
         del graph
         return ""
+
+
+def DummyGenerator(name: BackendArg) -> _DummyGeneratorBase:
+    """Create a ``_DummyGeneratorBase`` instance whose runtime class name equals ``str(name)``.
+
+    Args:
+        name (BackendArg): Desired generator class name.
+
+    Returns:
+        _DummyGeneratorBase: Named dummy generator instance.
+    """
+    dyn_cls: type[_DummyGeneratorBase] = type(str(name), (_DummyGeneratorBase,), {})
+    return dyn_cls()
 
 
 class DummyNode(MockNodeStub):

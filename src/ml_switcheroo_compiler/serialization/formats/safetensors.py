@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import struct
 import typing
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from ml_switcheroo_compiler.core.constants import SAFETENSORS_HEADER_SIZE_BYTES
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.interpreter.evaluator import TensorLike
 from ml_switcheroo_compiler.serialization.formats.base import WeightLoader, WeightSaver
 
-SafetensorsEntry = typing.Union[TensorLike, dict[str, typing.Union[bytes, str, list[int]]]]  # noqa: UP007
+_SafetensorsMetaVal = typing.Union["bytes", str, list[int]]
+SafetensorsEntry = typing.Union["TensorLike", dict[str, _SafetensorsMetaVal]]
 
 
 @typing.runtime_checkable
@@ -135,8 +136,10 @@ class SafetensorsWeightFormat(WeightLoader, WeightSaver):
         offset = 0
         buffers: list[bytes] = []
 
-        assert isinstance(weights_np, Mapping)
-        for k, v in weights_np.items():
+        from ml_switcheroo_compiler.serialization.utils import _require_weights_mapping
+
+        weights_map = _require_weights_mapping(weights_np)
+        for k, v in weights_map.items():
             raw_v: OpValue = v
             if not _is_safetensors_array(raw_v):
                 continue

@@ -5,10 +5,11 @@ from __future__ import annotations
 import types
 import typing
 from collections.abc import Mapping
+from unittest.mock import NonCallableMock
 
-from ml_switcheroo_compiler.backends.adapter_bindings import read_static_attr
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
+    BackendArrayProtocol,
     BackendOperand,
     EagerBoundCallable,
     EagerCallableProtocol,
@@ -19,12 +20,24 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_shape,
     require_callable,
 )
+from ml_switcheroo_compiler.backends.module_protocols import (
+    BackendCharNamespaceProtocol,
+    BackendFFTNamespaceProtocol,
+    BackendLibNamespaceProtocol,
+    BackendLinalgNamespaceProtocol,
+    BackendModuleProtocol,
+    BackendNamespaceProtocol,
+    BackendRNGNamespaceProtocol,
+    BackendStrideTricksNamespaceProtocol,
+)
+from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
 from ml_switcheroo_compiler.backends.typeclasses import (
     CORE_EAGER_REQUIRED_OPS,
     CoreEagerTypeclass,
     build_core_eager_dictionary_from_ops,
     build_typeclass_op_table,
 )
+from ml_switcheroo_compiler.core.errors import describe_module_name, describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     CallableLike,
     CallableObjectProtocol,
@@ -81,30 +94,22 @@ class _MissingBackendAttrSentinel:
 
 _MISSING_BACKEND_ATTR = _MissingBackendAttrSentinel()
 
+_SubNamespaceInput = typing.Union[
+    "BackendModuleProtocol",
+    BackendNamespaceProtocol,
+    BackendLinalgNamespaceProtocol,
+    BackendFFTNamespaceProtocol,
+    BackendRNGNamespaceProtocol,
+    BackendCharNamespaceProtocol,
+    BackendLibNamespaceProtocol,
+    BackendStrideTricksNamespaceProtocol,
+]
 
-class _BaseNsProto(typing.Protocol):
-    """Base protocol for callable sub-namespaces."""
-
-    abs: EagerCallableProtocol
-
-    def __call__(self, *args: BackendArg, **kwargs: BackendArg) -> EagerTensorProtocol:
-        """Invoke when namespace attribute is itself a callable.
-
-        Args:
-            *args (BackendArg): Positional arguments.
-            **kwargs (BackendArg): Keyword arguments.
-
-        Returns:
-            EagerTensorProtocol: Computed tensor result.
-        """
-        ...
-
-
-class BackendNamespaceProtocol(_BaseNsProto):
-    """Protocol for sub-namespaces on a backend module (e.g., linalg, fft, random, special)."""
-
-
-BackendModuleProtocol = EagerTensorProtocol
+_BoundSubmoduleValue = typing.Union[
+    _SubNamespaceInput,
+    BackendArrayProtocol,
+    "types.ModuleType",
+]
 
 
 @typing.runtime_checkable
@@ -128,19 +133,19 @@ class EagerBackendAdapter(typing.Protocol):
         """
         ...
 
-    def bound_dtypes(self) -> Mapping[str, BackendArg]:
+    def bound_dtypes(self) -> Mapping[str, BackendOperand]:
         """Return explicitly bound dtype objects for this backend.
 
         Returns:
-            Mapping[str, BackendArg]: Mapping from dtype name to concrete backend dtype.
+            Mapping[str, BackendOperand]: Mapping from dtype name to concrete backend dtype.
         """
         ...
 
-    def bound_submodules(self) -> Mapping[str, BackendModuleProtocol | types.ModuleType]:
+    def bound_submodules(self) -> Mapping[str, _BoundSubmoduleValue]:
         """Return explicitly bound submodules (e.g. `linalg`, `fft`, `random`) for this backend.
 
         Returns:
-            Mapping[str, BackendModuleProtocol | types.ModuleType]: Mapping from submodule name to namespace.
+            Mapping[str, _BoundSubmoduleValue]: Mapping from submodule name to namespace.
         """
         ...
 
@@ -177,15 +182,15 @@ class EagerBackendAdapter(typing.Protocol):
         """
         ...
 
-    def get_dtype(self, name: str, default: BackendArg = None) -> BackendArg:
+    def get_dtype(self, name: str, default: BackendOperand = None) -> BackendOperand:
         """Return bound dtype `name` or `default` if absent.
 
         Args:
             name (str): Canonical dtype identifier (e.g. `'float32'`).
-            default (BackendArg): Fallback value when absent.
+            default (BackendOperand): Fallback value when absent.
 
         Returns:
-            BackendArg: Bound dtype object or `default`.
+            BackendOperand: Bound dtype object or `default`.
         """
         ...
 
@@ -200,14 +205,14 @@ class EagerBackendAdapter(typing.Protocol):
         """
         ...
 
-    def get_submodule(self, name: str) -> BackendModuleProtocol | types.ModuleType | None:
+    def get_submodule(self, name: str) -> _BoundSubmoduleValue | None:
         """Return bound submodule `name` (such as `'linalg'` or `'fft'`), or `None`.
 
         Args:
             name (str): Submodule identifier.
 
         Returns:
-            BackendModuleProtocol | types.ModuleType | None: Bound submodule namespace or `None`.
+            _BoundSubmoduleValue | None: Bound submodule namespace or `None`.
         """
         ...
 
@@ -359,8 +364,8 @@ class EagerBackendAdapter(typing.Protocol):
         ...
 
 
-_BoundOpCandidate = typing.Union[  # noqa: UP007
-    CallableLike[BackendOperand],
+_BoundOpCandidate = typing.Union[
+    "CallableLike[BackendOperand]",
     EagerBoundCallable,
     EagerCallableProtocol,
     CallableObjectProtocol,
@@ -376,9 +381,9 @@ class StaticEagerBackendAdapter:
         self,
         backend_name: str,
         ops: Mapping[str, _BoundOpCandidate] | None = None,
-        dtypes: Mapping[str, BackendArg] | None = None,
-        submodules: Mapping[str, BackendModuleProtocol | types.ModuleType] | None = None,
-        module: types.ModuleType | BackendOperand | None = None,
+        dtypes: Mapping[str, BackendOperand] | None = None,
+        submodules: Mapping[str, _BoundSubmoduleValue] | None = None,
+        module: types.ModuleType | _SubNamespaceInput | BackendOperand | None = None,
         typeclass_dict: CoreEagerTypeclass[BackendOperand] | None = None,
     ) -> None:
         """Initialize static backend adapter bindings.
@@ -386,9 +391,9 @@ class StaticEagerBackendAdapter:
         Args:
             backend_name (str): Canonical backend name.
             ops (Mapping[str, _BoundOpCandidate] | None): Explicitly bound operation callables.
-            dtypes (Mapping[str, BackendArg] | None): Explicitly bound backend dtype objects.
-            submodules (Mapping[str, BackendModuleProtocol | types.ModuleType] | None): Explicitly bound submodules.
-            module (types.ModuleType | BackendOperand | None): Optional live backend module namespace.
+            dtypes (Mapping[str, BackendOperand] | None): Explicitly bound backend dtype objects.
+            submodules (Mapping[str, _BoundSubmoduleValue] | None): Explicitly bound submodules.
+            module (types.ModuleType | _SubNamespaceInput | BackendOperand | None): Optional live backend module.
             typeclass_dict (CoreEagerTypeclass[BackendOperand] | None): Optional Haskell-style typeclass dictionary.
         """
         self._backend_name = backend_name
@@ -402,11 +407,9 @@ class StaticEagerBackendAdapter:
         if self._typeclass_dict is None and CORE_EAGER_REQUIRED_OPS.issubset(merged_ops.keys()):
             self._typeclass_dict = build_core_eager_dictionary_from_ops(merged_ops)
         self._ops: dict[str, EagerBoundCallable] = merged_ops
-        self._dtypes: dict[str, BackendArg] = dict(dtypes) if dtypes is not None else {}
-        self._submodules: dict[str, BackendModuleProtocol | types.ModuleType] = (
-            dict(submodules) if submodules is not None else {}
-        )
-        self._module = module
+        self._dtypes: dict[str, BackendOperand] = dict(dtypes) if dtypes is not None else {}
+        self._submodules: dict[str, _BoundSubmoduleValue] = dict(submodules) if submodules is not None else {}
+        self._module: types.ModuleType | _SubNamespaceInput | BackendOperand | None = module
 
     @property
     def typeclass_dict(self) -> CoreEagerTypeclass[BackendOperand] | None:
@@ -426,6 +429,18 @@ class StaticEagerBackendAdapter:
         """
         return self._backend_name
 
+    def adapter_display_name(self) -> str:
+        """Return wrapped module or generator class name when available, else `backend_name`.
+
+        Returns:
+            str: Module/class name or `backend_name` fallback.
+        """
+        if type(self._module) is types.ModuleType:
+            return describe_module_name(self._module)
+        if isinstance(self._module, type):
+            return describe_type_name(self._module)
+        return self._backend_name
+
     @property
     def __name__(self) -> str:
         """Return wrapped module or generator class `__name__` when available.
@@ -433,9 +448,7 @@ class StaticEagerBackendAdapter:
         Returns:
             str: Module/class name or `backend_name` fallback.
         """
-        if isinstance(self._module, (types.ModuleType, type)):
-            return self._module.__name__
-        return self._backend_name
+        return self.adapter_display_name()
 
     def bound_operations(self) -> Mapping[str, EagerBoundCallable]:
         """Return explicitly bound operation callables.
@@ -445,32 +458,32 @@ class StaticEagerBackendAdapter:
         """
         return dict(self._ops)
 
-    def bound_dtypes(self) -> Mapping[str, BackendArg]:
+    def bound_dtypes(self) -> Mapping[str, BackendOperand]:
         """Return explicitly bound dtype objects.
 
         Returns:
-            Mapping[str, BackendArg]: Copy of bound dtypes mapping.
+            Mapping[str, BackendOperand]: Copy of bound dtypes mapping.
         """
         return dict(self._dtypes)
 
-    def bound_submodules(self) -> Mapping[str, BackendModuleProtocol | types.ModuleType]:
+    def bound_submodules(self) -> Mapping[str, _BoundSubmoduleValue]:
         """Return explicitly bound submodules.
 
         Returns:
-            Mapping[str, BackendModuleProtocol | types.ModuleType]: Copy of bound submodules mapping.
+            Mapping[str, _BoundSubmoduleValue]: Copy of bound submodules mapping.
         """
         return dict(self._submodules)
 
-    def _lookup_live(self, name: str) -> tuple[bool, EagerTensorProtocol | None]:
-        """Check live module for `name` using static `@runtime_checkable` readers.
+    def _lookup_live(self, name: str) -> tuple[bool, BackendOperand | types.ModuleType]:
+        """Check live module or bound namespace for `name` via static binding tables.
 
         Args:
             name (str): Member identifier.
 
         Returns:
-            tuple[bool, EagerTensorProtocol | None]: `(True, value)` if present on live module, else `(False, None)`.
+            tuple[bool, BackendOperand | types.ModuleType]: `(True, value)` if present, else `(False, None)`.
         """
-        return read_static_attr(self._module, name) if self._module is not None else (False, None)
+        return read_bound_member(self._module, name) if self._module is not None else (False, None)
 
     def get_op(self, name: str) -> EagerBoundCallable | None:
         """Return bound operation `name`, checking live module overrides then static bindings.
@@ -481,6 +494,11 @@ class StaticEagerBackendAdapter:
         Returns:
             EagerBoundCallable | None: Bound callable or `None`.
         """
+        if "." in name:
+            found_dot, dot_val = self.resolve_symbol(name)
+            if found_dot and dot_val is not None and callable(dot_val):
+                return require_callable(dot_val)
+            return None
         found, live_val = self._lookup_live(name)
         if found and live_val is not None and callable(live_val):
             return require_callable(live_val)
@@ -514,20 +532,23 @@ class StaticEagerBackendAdapter:
         """
         return self.get_op(name) is not None
 
-    def get_dtype(self, name: str, default: BackendArg = None) -> BackendArg:
+    def get_dtype(self, name: str, default: BackendOperand = None) -> BackendOperand:
         """Return bound dtype `name` or `default` when unavailable.
 
         Args:
             name (str): Canonical dtype identifier.
-            default (BackendArg): Fallback dtype value.
+            default (BackendOperand): Fallback dtype value.
 
         Returns:
-            BackendArg: Bound dtype object or `default`.
+            BackendOperand: Bound dtype object or `default`.
         """
         if name in self._dtypes:
             return self._dtypes[name]
         found, live_val = self._lookup_live(name)
-        return live_val if (found and live_val is not None) else default
+        if found and live_val is not None and not isinstance(live_val, types.ModuleType):
+            dt_cand: BackendOperand = live_val
+            return dt_cand if not callable(dt_cand) or isinstance(dt_cand, type) else dt_cand
+        return default
 
     def has_dtype(self, name: str) -> bool:
         """Return True if dtype `name` is bound.
@@ -543,19 +564,21 @@ class StaticEagerBackendAdapter:
         found, live_val = self._lookup_live(name)
         return found and live_val is not None
 
-    def get_submodule(self, name: str) -> BackendModuleProtocol | types.ModuleType | None:
+    def get_submodule(self, name: str) -> _BoundSubmoduleValue | None:
         """Return bound submodule `name` or `None` when absent.
 
         Args:
             name (str): Submodule identifier.
 
         Returns:
-            BackendModuleProtocol | types.ModuleType | None: Submodule namespace or `None`.
+            _BoundSubmoduleValue | None: Submodule namespace or `None`.
         """
         if name in self._submodules:
             return self._submodules[name]
         found, live_val = self._lookup_live(name)
-        return live_val if (found and live_val is not None) else None
+        if found and isinstance(live_val, types.ModuleType):
+            return live_val
+        return None
 
     def _resolve_single_key(
         self,
@@ -576,7 +599,11 @@ class StaticEagerBackendAdapter:
         if key in self._dtypes:
             return True, self._dtypes[key]
         if key in self._submodules:
-            return True, self._submodules[key]
+            sub = self._submodules[key]
+            if isinstance(sub, (types.ModuleType, BackendArrayProtocol)):
+                return True, sub
+            sub_op: BackendOperand | _BoundSubmoduleValue = sub
+            return (True, sub_op) if not isinstance(sub_op, types.ModuleType) and callable(sub_op) else (False, default)
         found, live_val = self._lookup_live(key)
         return (True, live_val) if found else (False, default)
 
@@ -609,18 +636,20 @@ class StaticEagerBackendAdapter:
             return False, default
         if len(parts) == 1:
             return self._resolve_single_key(parts[0], default)
-        curr: types.ModuleType | BackendOperand = (
+        curr: types.ModuleType | _SubNamespaceInput | BackendOperand = (
             self._submodules[parts[0]] if parts[0] in self._submodules else self._module
         )
         start_idx = 1 if parts[0] in self._submodules else 0
+        last_resolved: BackendOperand | types.ModuleType = default
         for part in parts[start_idx:]:
             if curr is None:
                 return False, default
-            found, next_val = read_static_attr(curr, part)
+            found, next_val = read_bound_member(curr, part)
             if not found:
                 return False, default
             curr = next_val
-        return True, curr
+            last_resolved = next_val
+        return True, last_resolved
 
     def has_symbol(self, dotted_path: str) -> bool:
         """Return True if `dotted_path` resolves on this adapter.
@@ -633,14 +662,20 @@ class StaticEagerBackendAdapter:
         """
         return self.resolve_symbol(dotted_path)[0]
 
-    def _require_single_live_symbol(self, key: str) -> EagerTensorProtocol:
-        """Resolve single symbol `key` as `EagerTensorProtocol` or raise `AttributeError`.
+    def _require_single_live_symbol(
+        self,
+        key: str,
+        *,
+        allow_module: bool = False,
+    ) -> BackendOperand | types.ModuleType:
+        """Resolve single symbol `key` or raise `AttributeError`.
 
         Args:
             key (str): Single symbol identifier.
+            allow_module (bool): Whether plain `types.ModuleType` submodules are returned as values.
 
         Returns:
-            EagerTensorProtocol: Resolved live symbol or bound module protocol.
+            BackendOperand | types.ModuleType: Resolved live symbol or bound value.
 
         Raises:
             AttributeError: If `key` cannot be resolved to a non-None symbol.
@@ -650,18 +685,41 @@ class StaticEagerBackendAdapter:
             return live_val
         if key in self._submodules:
             sub = self._submodules[key]
-            if not isinstance(sub, types.ModuleType):
+            if allow_module and isinstance(sub, types.ModuleType):
                 return sub
+            if not isinstance(sub, types.ModuleType) and isinstance(sub, BackendArrayProtocol):
+                return sub
+        if key in self._ops:
+            return self._ops[key]
+        if key in self._dtypes and self._dtypes[key] is not None:
+            return self._dtypes[key]
         raise AttributeError(key)
 
-    def require_symbol(self, dotted_path: str) -> EagerTensorProtocol:
+    @typing.overload
+    def require_symbol(self, dotted_path: str) -> EagerTensorProtocol: ...
+
+    @typing.overload
+    def require_symbol(
+        self,
+        dotted_path: str,
+        *,
+        allow_module: bool,
+    ) -> BackendOperand | types.ModuleType: ...
+
+    def require_symbol(
+        self,
+        dotted_path: str,
+        *,
+        allow_module: bool = False,
+    ) -> BackendOperand | types.ModuleType:
         """Resolve `dotted_path` on this adapter, raising `AttributeError` if absent.
 
         Args:
             dotted_path (str): Symbol name or dotted path.
+            allow_module (bool): Whether plain `types.ModuleType` submodules are returned as values.
 
         Returns:
-            EagerTensorProtocol: Resolved symbol value.
+            BackendOperand | types.ModuleType: Resolved symbol value.
 
         Raises:
             AttributeError: If `dotted_path` cannot be resolved.
@@ -670,16 +728,16 @@ class StaticEagerBackendAdapter:
         if not parts:
             raise AttributeError(dotted_path)
         if len(parts) == 1:
-            return self._require_single_live_symbol(parts[0])
-        curr: types.ModuleType | BackendOperand = (
+            return self._require_single_live_symbol(parts[0], allow_module=allow_module)
+        curr: types.ModuleType | _SubNamespaceInput | BackendOperand = (
             self._submodules[parts[0]] if parts[0] in self._submodules else self._module
         )
         start_idx = 1 if parts[0] in self._submodules else 0
-        last_val: EagerTensorProtocol | None = None
+        last_val: types.ModuleType | BackendOperand = None
         for part in parts[start_idx:]:
             if curr is None:
                 raise AttributeError(dotted_path)
-            found, last_val = read_static_attr(curr, part)
+            found, last_val = read_bound_member(curr, part)
             if not found:
                 raise AttributeError(dotted_path)
             curr = last_val
@@ -866,7 +924,7 @@ class ModuleEagerBackendAdapter(EagerBackendAdapter, typing.Protocol):
 
 @typing.overload
 def adapt_backend_module(
-    target: BackendModuleProtocol | BackendNamespaceProtocol | types.ModuleType | None,
+    target: _SubNamespaceInput | types.ModuleType | None,
     backend_name: str = ...,
 ) -> ModuleEagerBackendAdapter: ...
 
@@ -879,13 +937,13 @@ def adapt_backend_module(
 
 
 def adapt_backend_module(
-    target: types.ModuleType | EagerBackendAdapter | BackendOperand,
+    target: types.ModuleType | _SubNamespaceInput | EagerBackendAdapter | BackendOperand,
     backend_name: str = "dynamic",
 ) -> EagerBackendAdapter:
     """Return `target` if already an `EagerBackendAdapter`, else wrap it in `StaticEagerBackendAdapter`.
 
     Args:
-        target (types.ModuleType | EagerBackendAdapter | BackendOperand): Module or existing adapter.
+        target (types.ModuleType | _SubNamespaceInput | EagerBackendAdapter | BackendOperand): Module or adapter.
         backend_name (str): Canonical backend identifier when wrapping a module.
 
     Returns:
@@ -893,8 +951,8 @@ def adapt_backend_module(
     """
     if isinstance(target, StaticEagerBackendAdapter):
         return target
-    if not isinstance(target, types.ModuleType) and isinstance(target, EagerBackendAdapter):
-        if type(target).__module__.startswith("ml_switcheroo_compiler"):
+    if not isinstance(target, (types.ModuleType, NonCallableMock)) and isinstance(target, EagerBackendAdapter):
+        if describe_module_name(target).startswith("ml_switcheroo_compiler"):
             return target
         return StaticEagerBackendAdapter(backend_name=backend_name, module=target)
     return StaticEagerBackendAdapter(backend_name=backend_name, module=target)

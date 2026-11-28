@@ -140,16 +140,16 @@ class SparseProfiler:
     def _prepare_inputs(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | BackendArg | BackendArg],
+        inputs: Mapping[str, list[float] | list[list[float]] | BackendArg],
     ) -> list[BackendArg]:
         """Convert input structures into sparse or dense array representations.
 
         Args:
             graph (IRGraph): IR computation graph.
-            inputs: Input structures.
+            inputs (Mapping[str, list[float] | list[list[float]] | BackendArg]): Input structures.
 
         Returns:
-            list[object]: Topologically ordered list of input arrays.
+            list[BackendArg]: Topologically ordered list of input arrays.
         """
         arr_dict: dict[str, BackendArg] = {}
         for k, val in inputs.items():
@@ -184,7 +184,7 @@ class SparseProfiler:
             graph (IRGraph): The IR computation graph.
 
         Returns:
-            Optional[TypedVariadicCallable[object]]: Sparse evaluator function.
+            TypedVariadicCallable[BackendArg] | None: Sparse evaluator function.
         """
         from ml_switcheroo_compiler.backends._module_loader import load_generated_code
         from ml_switcheroo_compiler.backends.sparse.generator import SparseGenerator
@@ -198,7 +198,7 @@ class SparseProfiler:
     def profile_graph(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | BackendArg | BackendArg],
+        inputs: Mapping[str, list[float] | list[list[float]] | BackendArg],
         device: str | None = None,
         num_iters: int = 10,
         warmup_iters: int = 2,
@@ -207,8 +207,8 @@ class SparseProfiler:
 
         Args:
             graph (IRGraph): The IR computation graph.
-            inputs: Named input structures.
-            device (Optional[str]): Device target.
+            inputs (Mapping[str, list[float] | list[list[float]] | BackendArg]): Named input structures.
+            device (str | None): Device target.
             num_iters (int): Measurement iteration count.
             warmup_iters (int): Warmup iteration count.
 

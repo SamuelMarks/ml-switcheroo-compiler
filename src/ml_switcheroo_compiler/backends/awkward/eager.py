@@ -14,7 +14,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
 
 
 def _unwrap_arg(arg: BackendArg) -> BackendArg:
@@ -26,7 +26,7 @@ def _unwrap_arg(arg: BackendArg) -> BackendArg:
     Returns:
         BackendArg: Unwrapped raw data.
     """
-    if type(arg).__name__ == "Tensor" and adapt_backend_module(arg).has_symbol("data"):
+    if describe_type_name(arg) == "Tensor" and adapt_backend_module(arg).has_symbol("data"):
         return adapt_backend_module(arg).require_symbol("data")
     return arg
 

@@ -90,6 +90,7 @@ python_version = "3.10"
 mypy_path = ["src"]
 plugins = ["pydantic.mypy"]
 strict = true
+disallow_any_unimported = true
 disallow_any_explicit = true
 disallow_any_generics = true
 disallow_any_decorated = true
@@ -99,8 +100,8 @@ disallow_untyped_calls = true
 disallow_untyped_decorators = true
 disallow_subclassing_any = true
 warn_return_any = true
+strict_equality = true
 extra_checks = true
-ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 warn_unreachable = true
@@ -130,6 +131,39 @@ disallow_any_decorated = false
 
 [[tool.mypy.overrides]]
 module = [
+    "ml_ecosystem_snapshots",
+    "ml_ecosystem_snapshots.*",
+]
+follow_untyped_imports = true
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = [
+    "ml_switcheroo_compiler.backends.*",
+    "tests.backends.*",
+]
+disable_error_code = ["import-untyped"]
+
+[[tool.mypy.overrides]]
+module = [
+    "h5py",
+    "h5py.*",
+    "yaml",
+    "yaml.*",
+    "PIL",
+    "PIL.*",
+    "cdd",
+    "cdd.*",
+    "radon",
+    "radon.*",
+    "docutils",
+    "docutils.*",
+    "ml_dtypes",
+    "ml_dtypes.*",
+    "Metal",
+    "Metal.*",
+    "dpnp",
+    "dpnp.*",
     "torch",
     "torch.*",
     "jax",
@@ -159,7 +193,9 @@ module = [
     "transformers",
     "transformers.*",
 ]
+ignore_missing_imports = true
 follow_imports = "skip"
+disable_error_code = ["import-untyped"]
 
 
 [tool.coverage.run]

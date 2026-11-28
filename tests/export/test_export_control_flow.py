@@ -77,7 +77,7 @@ def test_onnx_fallback() -> None:
     import importlib.util
     import sys
     from contextlib import nullcontext
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import patch
 
     graph = IRGraph()
     graph.nodes["in0"] = IRNode("in0", "Input", inputs=[])
@@ -86,10 +86,9 @@ def test_onnx_fallback() -> None:
 
     gen = ONNXCodeGenerator(graph)
     from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
+    from tests.testing_utils import make_package_stub
 
-    mock_onnx = MagicMock(name="onnx")
-    mock_onnx.__path__ = []
-    mock_onnx.__spec__ = importlib.machinery.ModuleSpec("onnx", loader=None, is_package=True)
+    mock_onnx = make_package_stub("onnx", is_package=True)
     ctx = patch.dict(sys.modules, {"onnx": mock_onnx}) if importlib.util.find_spec("onnx") is None else nullcontext()
     with ctx:
         with pytest.raises(BackendNotSupportedError):

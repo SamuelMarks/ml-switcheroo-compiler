@@ -171,8 +171,25 @@ class BackendExecuteOpStrategy(EvaluationStrategy):
         Returns:
             EagerPayload: Evaluated raw tensor or scalar data.
         """
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
         raw_backend: EagerPayload = ctx.backend
-        assert _has_execute_op_backend(raw_backend)
+        if not _has_execute_op_backend(raw_backend):
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="ops.eager_evaluator",
+                        invariant="execute_op_backend_required",
+                        context=describe_type_name(raw_backend),
+                    )
+                )
+            )
         return raw_backend.execute_op(ctx.op_type, *ctx.args, **ctx.kwargs)
 
 

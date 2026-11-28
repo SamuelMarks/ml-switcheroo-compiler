@@ -5,7 +5,7 @@ Bitcast, and Frexp
 
 from __future__ import annotations
 
-import typing  # noqa: F401
+import typing
 
 from ml_switcheroo_compiler.core.shape import extract_shape
 from ml_switcheroo_compiler.ops.base import OpDef, register_op

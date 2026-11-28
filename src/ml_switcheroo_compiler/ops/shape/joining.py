@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.config import config
 # pylint: disable=duplicate-code
 from ml_switcheroo_compiler.core.constants import MATRIX_RANK
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.shape import (
     DTypeHolderProtocol,
     OpValue,
@@ -66,7 +67,7 @@ def _resolve_stack_dtype_str(first_tensor: OpValue) -> str:
     if isinstance(cand_out_dt, _NameHolderProtocol):
         return str(cand_out_dt.name).lower()
     if isinstance(cand_out_dt, _DunderNameProtocol):
-        return str(cand_out_dt.__name__)
+        return str(describe_callable_name(cand_out_dt))
     val = out_dtype_val.value if isinstance(out_dtype_val, _ValueHolderProtocol) else out_dtype_val
     return str(val).split(".")[-1].lower()
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random as _py_random
 import types
-import typing  # noqa: F401
+import typing
 
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -76,6 +76,19 @@ def random_fold_in(backend_module: BackendArg, key: BackendArg, data: int) -> Ra
     return data_list
 
 
+def _has_rand_op(target: BackendArg, op_name: str) -> bool:
+    """Return True if `target` exposes `op_name`.
+
+    Args:
+        target (BackendArg): Candidate module or random sub-namespace.
+        op_name (str): Operation symbol name.
+
+    Returns:
+        bool: True when `op_name` resolves on `target`.
+    """
+    return adapt_backend_module(target).has_symbol(op_name)
+
+
 @global_eager_registry.register("Rand")
 def rand(backend_module: BackendArg, *args: RandVal, **kwargs: RandVal) -> RandVal:
     """Generate uniform random values.
@@ -96,16 +109,16 @@ def rand(backend_module: BackendArg, *args: RandVal, **kwargs: RandVal) -> RandV
     )
     if adapt_backend_module(backend_module).has_symbol("random"):
         rand_mod = adapt_backend_module(backend_module).require_symbol("random")
-        if adapt_backend_module(rand_mod).has_symbol("uniform"):
-            return rand_mod.uniform(size=shape)
-        if adapt_backend_module(rand_mod).has_symbol("rand"):
-            return rand_mod.rand(*shape)
-    if adapt_backend_module(backend_module).has_symbol("rand"):
+        if _has_rand_op(rand_mod, "uniform"):
+            return adapt_backend_module(rand_mod).require_op("uniform")(size=shape)
+        if _has_rand_op(rand_mod, "rand"):
+            return adapt_backend_module(rand_mod).require_op("rand")(*shape)
+    if _has_rand_op(backend_module, "rand"):
         return adapt_backend_module(backend_module).require_symbol("rand")(*shape)
-    if adapt_backend_module(backend_module).has_symbol("uniform"):
+    if _has_rand_op(backend_module, "uniform"):
         return adapt_backend_module(backend_module).require_symbol("uniform")(size=shape)
 
-    return adapt_backend_module(backend_module).require_symbol("random").uniform(size=shape)
+    return adapt_backend_module(backend_module).require_op("random.uniform")(size=shape)
 
 
 @global_eager_registry.register("Randn")
@@ -128,16 +141,16 @@ def randn(backend_module: BackendArg, *args: RandVal, **kwargs: RandVal) -> Rand
     )
     if adapt_backend_module(backend_module).has_symbol("random"):
         rand_mod = adapt_backend_module(backend_module).require_symbol("random")
-        if adapt_backend_module(rand_mod).has_symbol("normal"):
-            return rand_mod.normal(size=shape)
-        if adapt_backend_module(rand_mod).has_symbol("randn"):
-            return rand_mod.randn(*shape)
-    if adapt_backend_module(backend_module).has_symbol("randn"):
+        if _has_rand_op(rand_mod, "normal"):
+            return adapt_backend_module(rand_mod).require_op("normal")(size=shape)
+        if _has_rand_op(rand_mod, "randn"):
+            return adapt_backend_module(rand_mod).require_op("randn")(*shape)
+    if _has_rand_op(backend_module, "randn"):
         return adapt_backend_module(backend_module).require_symbol("randn")(*shape)
-    if adapt_backend_module(backend_module).has_symbol("normal"):
+    if _has_rand_op(backend_module, "normal"):
         return adapt_backend_module(backend_module).require_symbol("normal")(size=shape)
 
-    return adapt_backend_module(backend_module).require_symbol("random").normal(size=shape)
+    return adapt_backend_module(backend_module).require_op("random.normal")(size=shape)
 
 
 @global_eager_registry.register("Randint")
@@ -159,12 +172,12 @@ def randint(backend_module: BackendArg, *args: RandVal, **kwargs: RandVal) -> Ra
     shape = (
         kwargs.get("shape", args[2] if len(args) > 2 else ()) if adapt_backend_module(kwargs).has_symbol("get") else ()
     )
-    if adapt_backend_module(backend_module).has_symbol("random") and adapt_backend_module(
-        adapt_backend_module(backend_module).require_symbol("random")
-    ).has_symbol("randint"):
-        return adapt_backend_module(backend_module).require_symbol("random").randint(low, high, size=shape)
+    if adapt_backend_module(backend_module).has_symbol("random") and _has_rand_op(
+        adapt_backend_module(backend_module).require_symbol("random"), "randint"
+    ):
+        return adapt_backend_module(backend_module).require_op("random.randint")(low, high, size=shape)
 
-    return adapt_backend_module(backend_module).require_symbol("random").randint(low, high, size=shape)
+    return adapt_backend_module(backend_module).require_op("random.randint")(low, high, size=shape)
 
 
 @global_eager_registry.register("Seed")

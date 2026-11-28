@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.backends.jax.generator_mixins import (
     JaxDistributedVisitor,
     JaxMathVisitor,
 )
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from tests.testing_utils import MockGraphStub, MockNodeStub, MockTestStub
 
 
@@ -190,7 +191,7 @@ def test_jax_generator_save_funcs() -> None:
     """Test function test_jax_generator_save_funcs."""
     g = DummyGraph()
     gen = JAXCodeGenerator(g)
-    assert type(gen).__name__ == "JAXCodeGenerator"
+    assert describe_type_name(gen) == "JAXCodeGenerator"
 
 
 def test_jax_generator_mixin_code_prop() -> None:

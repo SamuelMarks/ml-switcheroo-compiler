@@ -12,17 +12,18 @@ from ml_switcheroo_compiler.backends.protocols import EagerBackendAdapter, Stati
 from ml_switcheroo_compiler.backends.pure_python.eager import execute_op
 from ml_switcheroo_compiler.backends.pure_python.types import PurePythonTensor
 from ml_switcheroo_compiler.backends.registry import register_backend
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
 
 
 @register_backend("pure_python")
 class PurePythonGenerator(PythonStringGenerator):
     """Generate pure Python standard library code without external framework dependencies."""
 
-    def __init__(self, graph: IRGraph) -> None:
+    def __init__(self, graph: GraphInputType) -> None:
         """Initialize PurePythonGenerator.
 
         Args:
-            graph (IRGraph): Target computation graph.
+            graph (GraphInputType): Target computation graph or ProvenGraph.
         """
         super().__init__(graph)
 
@@ -152,7 +153,7 @@ class PurePythonGenerator(PythonStringGenerator):
             ElementwiseUnaryDictionary,
             LinearAlgebraDictionary,
             ReductionDictionary,
-            verify_core_eager_typeclass,
+            require_core_eager_typeclass,
         )
 
         def _pp_fill(val: float, shape: tuple[int, ...], dtype: str | None = None) -> BackendOperand:
@@ -208,7 +209,7 @@ class PurePythonGenerator(PythonStringGenerator):
             res: BackendOperand = execute_op(op_name, None, a, b)
             return res
 
-        tc_dict = verify_core_eager_typeclass(
+        tc_dict = require_core_eager_typeclass(
             CoreEagerDictionary[BackendOperand](
                 creation=CreationDictionary[BackendOperand](
                     zeros_fn=lambda shape, dtype: _pp_fill(0.0, shape, dtype),
@@ -239,11 +240,23 @@ class PurePythonGenerator(PythonStringGenerator):
                         x.to_flat_list() if isinstance(x, PurePythonTensor) else [0.0],
                         shape=shape,
                     ),
-                    transpose_fn=lambda x, axes: x,
+                    transpose_fn=lambda x, axes: (
+                        (
+                            x
+                            if axes is None and len(x.shape) <= 1
+                            else PurePythonTensor(
+                                x.to_flat_list(),
+                                shape=tuple(x.shape[i] for i in axes) if axes is not None else tuple(reversed(x.shape)),
+                                dtype=x.dtype,
+                            )
+                        )
+                        if isinstance(x, PurePythonTensor)
+                        else x
+                    ),
                 ),
                 reduction=ReductionDictionary[BackendOperand](
-                    sum_fn=lambda x, axis, keepdims: x.sum() if isinstance(x, PurePythonTensor) else float(str(x)),
-                    mean_fn=lambda x, axis, keepdims: (
+                    sum_fn=lambda x, _axis, _keepdims: x.sum() if isinstance(x, PurePythonTensor) else float(str(x)),
+                    mean_fn=lambda x, _axis, _keepdims: (
                         sum(float(v) for v in x.to_flat_list()) / max(len(x.to_flat_list()), 1)
                         if isinstance(x, PurePythonTensor)
                         else float(str(x))

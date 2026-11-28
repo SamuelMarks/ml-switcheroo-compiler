@@ -132,7 +132,6 @@ def test_all_backend_generators_get_eager_adapter() -> None:
     import importlib
     import importlib.machinery
     from collections.abc import Callable
-    from unittest.mock import MagicMock
 
     def _call_with_optional_stub(
         fn: Callable[[], EagerBackendAdapter],
@@ -165,16 +164,15 @@ def test_all_backend_generators_get_eager_adapter() -> None:
         if can_import:
             return fn()
 
-        stub_mods: dict[str, MagicMock] = {}
-        root = MagicMock(name=pkg_name)
-        root.__path__ = []
-        root.__spec__ = importlib.machinery.ModuleSpec(pkg_name, loader=None, is_package=True)
+        from tests.testing_utils import make_package_stub
+
+        stub_mods: dict[str, types.ModuleType] = {}
+        root = make_package_stub(pkg_name, is_package=True)
         stub_mods[pkg_name] = root
         mp = pytest.MonkeyPatch()
         for sub in submods:
             full_sub = f"{pkg_name}.{sub}"
-            leaf = MagicMock(name=full_sub)
-            leaf.__spec__ = importlib.machinery.ModuleSpec(full_sub, loader=None, is_package=False)
+            leaf = make_package_stub(full_sub, is_package=False)
             mp.setattr(root, sub, leaf, raising=False)
             stub_mods[full_sub] = leaf
         with patch.dict(sys.modules, stub_mods):
@@ -198,8 +196,9 @@ def test_all_backend_generators_get_eager_adapter() -> None:
         assert isinstance(adapter, EagerBackendAdapter)
         assert expected_prefix in adapter.backend_name
 
-    fake_dpnp = types.ModuleType("dpnp")
-    fake_dpnp.__spec__ = importlib.machinery.ModuleSpec("dpnp", loader=None, is_package=True)
+    from tests.testing_utils import make_package_stub
+
+    fake_dpnp = make_package_stub("dpnp", is_package=True)
     with patch.dict(sys.modules, {"dpnp": fake_dpnp}):
         dpnp_adapter = DPNPGenerator.get_eager_adapter()
         assert isinstance(dpnp_adapter, EagerBackendAdapter)
@@ -218,9 +217,10 @@ def test_jax_savez_compressed_when_symbol_is_none(
     """
     import importlib.util
 
+    from tests.testing_utils import make_package_stub
+
     if importlib.util.find_spec("jax") is None:
-        fake_jax = types.ModuleType("jax")
-        fake_jax.__path__ = []
+        fake_jax = make_package_stub("jax", is_package=True)
         fake_jnp = types.ModuleType("jax.numpy")
         monkeypatch.setattr(fake_jax, "numpy", fake_jnp, raising=False)
         monkeypatch.setitem(sys.modules, "jax", fake_jax)
@@ -278,6 +278,23 @@ def test_jaxpr_ingest_null_aval_and_cpp_runner_known_entry_point() -> None:
     runner = LLVMCPPRunner()
     fn = runner.compile_and_load(cpp_src, entry_point="evaluate")
     assert callable(fn)
+
+    import ctypes
+    from unittest.mock import MagicMock, patch
+
+    from ml_switcheroo_compiler.backends.cuda.nccl_collectives import _get_c_fn
+
+    libc_handle = ctypes.CDLL(None)
+    assert callable(_get_c_fn(libc_handle, "strlen"))
+    with pytest.raises(AttributeError):
+        _get_c_fn(MagicMock(spec=[]), "ncclMissing")
+
+    mock_cpp_lib = MagicMock()
+    with (
+        patch("subprocess.run"),
+        patch("ctypes.CDLL", return_value=mock_cpp_lib),
+    ):
+        assert callable(runner.compile_and_load("int custom_entry() { return 0; }", entry_point="custom_entry"))
 
 
 def test_mlx_combine_ring_chunks_host_fallbacks_and_tf_profiler_empty_step(

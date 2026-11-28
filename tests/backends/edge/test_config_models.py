@@ -25,6 +25,8 @@ from ml_switcheroo_compiler.backends.edge.wasm_simd.config_models import (
     WasmTemplateConfig,
     WasmTemplatesConfig,
 )
+from ml_switcheroo_compiler.core.errors import describe_type_name
+from tests.testing_utils import get_module_file
 
 if typing.TYPE_CHECKING:
     pass
@@ -169,9 +171,9 @@ def test_edge_webrtc_collectives_config_explicit_path() -> None:
     import ml_switcheroo_compiler.backends.edge.config_models as cm
     from ml_switcheroo_compiler.backends.edge.config_models import load_webrtc_collectives
 
-    real_path = os.path.join(os.path.dirname(cm.__file__), "webrtc_collectives.yaml")
+    real_path = os.path.join(os.path.dirname(get_module_file(cm)), "webrtc_collectives.yaml")
     cfg = load_webrtc_collectives(path=real_path)
-    assert type(cfg).__name__ == "WebrtcCollectivesConfig"
+    assert describe_type_name(cfg) == "WebrtcCollectivesConfig"
 
 
 def test_bindgroup_schemas_config() -> None:

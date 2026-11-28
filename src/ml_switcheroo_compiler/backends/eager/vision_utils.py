@@ -16,6 +16,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_float,
     coerce_operand_list,
     unpack_pair,
+    unpack_triple,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 from ml_switcheroo_compiler.core.shape import OpValue as OpValue
@@ -24,9 +25,9 @@ from ml_switcheroo_compiler.ops.configs import PerspectiveConfig
 
 @typing.runtime_checkable
 class _NamedBackendModuleProtocol(typing.Protocol):
-    """Protocol for backend modules exposing `__name__`."""
+    """Protocol for backend module adapters exposing ``backend_name``."""
 
-    __name__: str
+    backend_name: str
 
 
 def _resolve_backend_name(backend_module: BackendModuleProtocol | BackendArg | None) -> str:
@@ -38,8 +39,16 @@ def _resolve_backend_name(backend_module: BackendModuleProtocol | BackendArg | N
     Returns:
         str: Module name string, defaulting to `'numpy'`.
     """
-    if isinstance(backend_module, _NamedBackendModuleProtocol):
-        return str(backend_module.__name__)
+    from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
+
+    if backend_module is None:
+        return "numpy"
+    if isinstance(backend_module, types.ModuleType):
+        return describe_module_name(backend_module) or "numpy"
+    if isinstance(backend_module, type):
+        return describe_callable_name(backend_module)
+    if isinstance(backend_module, _NamedBackendModuleProtocol) and bool(backend_module.backend_name):
+        return backend_module.backend_name
     return "numpy"
 
 
@@ -488,7 +497,7 @@ def _compute_single_homography(
         A[2 * i] = [-x, -y, -1.0, 0.0, 0.0, 0.0, u * x, u * y, u]
         A[2 * i + 1] = [0.0, 0.0, 0.0, -x, -y, -1.0, v * x, v * y, v]
 
-    _, s, vh = adapt_backend_module(mod).require_symbol("linalg").svd(A)
+    _, s, vh = unpack_triple(adapt_backend_module(mod).require_op("linalg.svd")(A))
 
     # Validate non-singularity: rank must be 8 (second smallest singular value > 0)
     if s[6] < 1e-8 or (s[0] / max(float(s[6]), 1e-12)) > 1e9:
@@ -625,7 +634,7 @@ class PerspectiveChannelContext(pydantic.BaseModel):
 
     ctx: PerspectiveContext
     config: PerspectiveConfig
-    np_mod: BackendModuleProtocol | None = None
+    np_mod: types.ModuleType | BackendModuleProtocol | None = None
     imgs: BackendArrayProtocol | None = None
     out: BackendArrayProtocol | None = None
 
@@ -708,13 +717,6 @@ __all__ = [
     "RandomCropConfig",
     "ResizeContext",
     "TransformInterpolationConfig",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
     "_apply_perspective_batch",
     "_apply_perspective_channel",
     "_compute_perspective_matrix",
@@ -726,5 +728,4 @@ __all__ = [
     "_prepare_eager_transform",
     "_to_channels_last",
     "_to_numpy_array",
-    "annotations",
 ]

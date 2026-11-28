@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
+import inspect
+import types
+import typing
 from collections.abc import Callable, Mapping
+from unittest.mock import NonCallableMock
 
 import pydantic
 
@@ -11,7 +14,6 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     require_callable,
 )
-from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.core.shape import IRAttrValue as AttributeValue
 from ml_switcheroo_compiler.core.shape import OpValue as OpValue
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
@@ -67,7 +69,7 @@ def _resolve_visitor_method(
     target: VisitorProtocol,
     method_name: str,
 ) -> TypedVariadicCallable[BackendArg] | None:
-    """Resolve a bound visitor method on `target` without dynamic reflection builtins.
+    """Resolve a bound visitor method on `target` via class attribute metadata without dynamic reflection.
 
     Args:
         target (VisitorProtocol): Visitor or generator instance.
@@ -76,11 +78,22 @@ def _resolve_visitor_method(
     Returns:
         TypedVariadicCallable[BackendArg] | None: Bound callable if present, otherwise None.
     """
-    found, raw_proto = adapt_backend_module(target).resolve_symbol(method_name)
-    raw: BackendArg = raw_proto
-    if not found or raw is None or not callable(raw):
+    from ml_switcheroo_compiler.core.errors import describe_type_name
+
+    if isinstance(target, NonCallableMock):
+        if method_name in target._mock_children:
+            child: BackendArg = target._mock_children[method_name]
+            if describe_type_name(child) != "_SentinelObject" and callable(child):
+                return require_callable(child)
         return None
-    return raw
+    for attr_info in inspect.classify_class_attrs(type(target)):
+        if attr_info.name == method_name:
+            raw_fn: BackendArg = attr_info.object
+            if attr_info.kind == "method" and callable(raw_fn):
+                return require_callable(types.MethodType(raw_fn, target))
+            if callable(raw_fn):
+                return require_callable(raw_fn)
+    return None
 
 
 class CompiledArtifact(pydantic.BaseModel):

@@ -34,7 +34,26 @@ def _if_jvp(graph: IRGraph, node: IRNode, tangents: Sequence[str] | str) -> str:
     if "then_branch" in attrs and "else_branch" in attrs:
         tb = attrs["then_branch"]
         eb = attrs["else_branch"]
-        assert _is_subgraph_branch(tb) and _is_subgraph_branch(eb)
+        if not (_is_subgraph_branch(tb) and _is_subgraph_branch(eb)):
+            from ml_switcheroo_ir import Err
+
+            from ml_switcheroo_compiler.core.errors import (
+                AutodiffFault,
+                _opt_node_id,
+                _opt_op_name,
+                raise_compiler_boundary,
+            )
+
+            raise_compiler_boundary(
+                Err(
+                    AutodiffFault(
+                        mode="jvp",
+                        op_type=_opt_op_name(node.op_type),
+                        node_id=_opt_node_id(node.id),
+                        reason="If JVP requires valid subgraph objects for 'then_branch' and 'else_branch'",
+                    )
+                )
+            )
         tangents_seq: list[str] = [str(t) for t in tangents] if isinstance(tangents, (tuple, list)) else [str(tangents)]
         primals = []
         tangent_ids = []

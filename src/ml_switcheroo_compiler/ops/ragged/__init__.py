@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 """Ragged tensor operations for handling variable-length sequential data.
 
 This module provides operations for working with ragged tensors, which are
@@ -13,7 +12,9 @@ from ml_switcheroo_compiler.core.shape import OpValue, ShapeTuple, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 
-from .core import RaggedDot
+from .api import boolean_mask as boolean_mask
+from .api import map_flat_values as map_flat_values
+from .core import RaggedDot as RaggedDot
 
 
 def _ragged_arg_shape(arg: OpValue) -> ShapeTuple:
@@ -528,6 +529,3 @@ class MapFlatValues(OpDef):
         if inp is None:
             return ()
         return _ragged_arg_shape(inp)
-
-
-from .api import boolean_mask, map_flat_values

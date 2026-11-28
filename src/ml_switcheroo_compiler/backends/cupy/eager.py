@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sys
-import types
 import typing
 
 from ml_switcheroo_compiler.backends import mapping_loader
@@ -38,25 +36,29 @@ class _NdimProtocol(typing.Protocol):
     ndim: int
 
 
-class _CupyVisionModuleProxy(types.SimpleNamespace):
-    """Explicit delegation wrapper exposing CuPy vision kernels alongside ``inner`` module attributes."""
+def _build_cupy_vision_adapter(inner: BackendArg) -> BackendArg:
+    """Wrap ``inner`` CuPy module with fallback vision kernels via ``StaticEagerBackendAdapter``.
 
-    def __init__(self, inner: BackendArg) -> None:
-        """Initialize proxy around ``inner`` CuPy module or container.
+    Args:
+        inner (BackendArg): Underlying CuPy module or container.
 
-        Args:
-            inner (BackendArg): Underlying CuPy module or container.
-        """
-        attrs: dict[str, BackendArg] = {
-            name: adapt_backend_module(inner).resolve_symbol(name)[1]
-            for name in dir(inner)
-            if not name.startswith("__") and adapt_backend_module(inner).resolve_symbol(name)[0]
-        }
-        attrs.setdefault("conv2d", cupy_conv2d)
-        attrs.setdefault("maxpool2d", cupy_maxpool2d)
-        attrs.setdefault("avgpool2d", cupy_avgpool2d)
-        attrs.setdefault("resize_bilinear", cupy_resize_bilinear)
-        super().__init__(**attrs)
+    Returns:
+        BackendArg: Explicit adapter exposing CuPy vision kernels alongside ``inner``.
+    """
+    from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
+
+    base_adapter = adapt_backend_module(inner)
+    fallback_ops = {
+        name: fn
+        for name, fn in (
+            ("conv2d", cupy_conv2d),
+            ("maxpool2d", cupy_maxpool2d),
+            ("avgpool2d", cupy_avgpool2d),
+            ("resize_bilinear", cupy_resize_bilinear),
+        )
+        if not base_adapter.has_symbol(name)
+    }
+    return StaticEagerBackendAdapter(backend_name="cupy", module=inner, ops=fallback_ops)
 
 
 def _ndim_of(obj: BackendArg) -> int:
@@ -301,7 +303,7 @@ def _attach_vision_ops(backend_mod: BackendArg | None) -> BackendArg | None:
         return None
     if adapt_backend_module(backend_mod).resolve_symbol("_mock_name")[0]:
         return backend_mod
-    return _CupyVisionModuleProxy(backend_mod)
+    return _build_cupy_vision_adapter(backend_mod)
 
 
 def _prepare_cupy_args(args: tuple[BackendArg, ...], backend_mod: BackendArg | None) -> list[BackendArg]:
@@ -359,8 +361,16 @@ def execute_op(
     Raises:
         BackendNotSupportedError: If CuPy is unavailable or op is unmapped.
     """
+    import importlib
+
     schema = mapping_loader.load_backend_mappings("cupy")
-    raw_mod: BackendArg | None = cp if cp is not None else sys.modules.get("cupy")
+    if cp is not None:
+        raw_mod: BackendArg | None = cp
+    else:
+        try:
+            raw_mod = importlib.import_module("cupy")
+        except ImportError:
+            raw_mod = None
     backend_mod: BackendArg | None = _attach_vision_ops(raw_mod)
 
     if op_type in schema.operations:
@@ -368,10 +378,10 @@ def execute_op(
         is_custom = op_spec.target_api == "custom_op" and bool(op_spec.custom_code)
 
         if not is_custom and backend_mod is None:
-            mock_mod = sys.modules.get(__name__)
+            mock_mod = importlib.import_module("ml_switcheroo_compiler.backends.cupy.eager")
             target_api = op_spec.target_api or ""
             target_name = target_api.split(".")[-1]
-            if mock_mod is not None and adapt_backend_module(mock_mod).resolve_symbol(target_name)[0]:
+            if adapt_backend_module(mock_mod).resolve_symbol(target_name)[0]:
                 backend_mod = mock_mod
             else:
                 raise BackendNotSupportedError("CuPy is not installed or available in this environment.")

@@ -11,6 +11,7 @@ from ml_switcheroo_ir import IRNode, LogicalNode
 from ml_switcheroo_compiler.backends.registry import coerce_operand_list
 from ml_switcheroo_compiler.core.assertions import record_assertion
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     extract_data,
@@ -55,7 +56,7 @@ def _extract_traced_id(val: OpValue) -> str:
     """
     if isinstance(val, _TracedIdProtocol):
         return str(val.id)
-    raise AttributeError(f"'{type(val).__name__}' object has no attribute 'id'")
+    raise AttributeError(f"'{describe_type_name(val)}' object has no attribute 'id'")
 
 
 def cond_tracing(pred: Tensor, true_fn: OpValue, false_fn: OpValue) -> Tensor:

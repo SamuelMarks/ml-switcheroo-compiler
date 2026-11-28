@@ -17,11 +17,16 @@ if typing.TYPE_CHECKING:
 
 from collections.abc import Callable
 
-from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
+from ml_switcheroo_ir import AttributeValue, DType, IRGraph, IRNode, Ok, TensorSpec
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
-from ml_switcheroo_compiler.core.errors import CompilationError, ShapeMismatchError
-from ml_switcheroo_compiler.ir import SymInt, SymNode
+from ml_switcheroo_compiler.core.errors import (
+    CompilationError,
+    InvariantViolationFault,
+    ShapeMismatchError,
+    to_compiler_boundary_exception,
+)
+from ml_switcheroo_compiler.ir import SymInt, SymNode, infer_compiler_op_specs_result
 from ml_switcheroo_compiler.ops.base import get_op
 from ml_switcheroo_compiler.transforms.pass_manager import DAGTopologicalSorter
 from ml_switcheroo_compiler.transforms.passes.config_models import (
@@ -118,6 +123,31 @@ def _prepare_op_kwargs(node: IRNode) -> dict[str, AttributeValue]:
     return kwargs
 
 
+def _infer_via_compiler_registry(
+    node: IRNode,
+    shapes: typing.Mapping[str, tuple[int | SymNode | SymInt, ...] | None],
+) -> tuple[int | SymNode | SymInt, ...] | None:
+    """Infer ``node`` output shape via ``COMPILER_SHAPE_REGISTRY`` when all input shapes are known.
+
+    Args:
+        node (IRNode): Target IR node.
+        shapes (typing.Mapping[str, tuple[int | SymNode | SymInt, ...] | None]): Known node shapes.
+
+    Returns:
+        tuple[int | SymNode | SymInt, ...] | None: Inferred shape tuple or ``None``.
+    """
+    in_specs: list[TensorSpec] = []
+    for inp in node.inputs:
+        s = shapes.get(inp)
+        if s is None:
+            return None
+        in_specs.append(TensorSpec(shape=tuple(d if isinstance(d, int) else str(d) for d in s), dtype=DType.float32))
+    reg_res = infer_compiler_op_specs_result(node.op_type, in_specs, node.attributes, node_id=node.id)
+    if isinstance(reg_res, Ok) and reg_res.value:
+        return tuple(int(d) if isinstance(d, int) else SymInt(str(d)) for d in reg_res.value[0].shape)
+    return None
+
+
 def _infer_op_shape(
     node: IRNode,
     shapes: typing.Mapping[str, tuple[int | SymNode | SymInt, ...] | None],
@@ -129,14 +159,24 @@ def _infer_op_shape(
         shapes (typing.Mapping[str, tuple[int | SymNode | SymInt, ...] | None]): Input `shapes` argument (shapes).
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        tuple[int | SymNode | SymInt, ...] | None: Computed shape tuple or ``None``.
+
+    Raises:
+        CompilerError: If the operator's ``infer_shape`` member is not callable.
     """
     op_cls = get_op(node.op_type)
     op = op_cls()
     in_shapes = [shapes.get(inp) for inp in node.inputs]
     kwargs = _prepare_op_kwargs(node)
     _callable_fn_1: OpValue = op.infer_shape
-    assert is_variadic_callable(_callable_fn_1)
+    if not is_variadic_callable(_callable_fn_1):
+        raise to_compiler_boundary_exception(
+            InvariantViolationFault(
+                subsystem="transforms.passes.shape_inference",
+                invariant="callable infer_shape",
+                context=f"Op {node.op_type!r} infer_shape is not callable.",
+            )
+        )
     result = _callable_fn_1(*in_shapes, **kwargs)
     return _normalize_shape_tuple(result) if isinstance(result, (list, tuple)) else None
 
@@ -223,10 +263,12 @@ def _determine_node_shape(
     try:
         return _infer_op_shape(node, shapes)
     except (KeyError, AttributeError):
-        return _normalize_shape_tuple(node.shape_metadata)
+        reg_out = _infer_via_compiler_registry(node, shapes)
+        return reg_out if reg_out is not None else _normalize_shape_tuple(node.shape_metadata)
     except ValueError as e:
         if "Operation" in str(e) and "not found" in str(e):
-            return _normalize_shape_tuple(node.shape_metadata)
+            reg_out = _infer_via_compiler_registry(node, shapes)
+            return reg_out if reg_out is not None else _normalize_shape_tuple(node.shape_metadata)
         msg = f"Shape inference failed at node {node.id} ({node.op_type}): {e!s}"
         raise CompilationError(msg) from e
     except (ImportError, LookupError, OSError, ArithmeticError, RuntimeError, SyntaxError, TypeError) as e:
@@ -372,9 +414,15 @@ def record_runtime_observation(
 
     node.shape_metadata = norm_shape
 
+    from ml_switcheroo_compiler.core.errors import require_instance
+
     annotations = _ensure_graph_annotations(graph)
-    raw_history = annotations.setdefault("learned_shapes_history", [])
-    assert isinstance(raw_history, list)
+    raw_history = require_instance(
+        annotations.setdefault("learned_shapes_history", []),
+        list,
+        "transforms.shape_inference",
+        "learned_shapes_history",
+    )
     raw_history.append(
         {
             "node_id": node_id,
@@ -384,8 +432,8 @@ def record_runtime_observation(
     )
 
 
-ObservedShapesInput: typing.TypeAlias = typing.Union[  # noqa: UP007
-    typing.Mapping[str, typing.Sequence[int]],
+ObservedShapesInput: typing.TypeAlias = typing.Union[
+    "typing.Mapping[str, typing.Sequence[int]]",
     ShapeInspectionPayload,
     RuntimeShapePacket,
     None,

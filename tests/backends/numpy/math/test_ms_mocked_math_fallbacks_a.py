@@ -12,6 +12,7 @@ import pytest
 import tests.backends.numpy.eager._math_advanced_test_ns as _mm_raw
 from ml_switcheroo_compiler.backends.eager_registry import global_eager_registry, numpy_eager_registry
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from tests.testing_utils import coerce_operand_list, require_callable
 
 if typing.TYPE_CHECKING:
@@ -19,7 +20,7 @@ if typing.TYPE_CHECKING:
 
 mm = _mm_raw
 mm_members = {
-    **{fn.__name__: fn for fn in global_eager_registry._registry.values()},
+    **{describe_callable_name(fn): fn for fn in global_eager_registry._registry.values()},
     "_np_betainc": _mm_raw._np_betainc,
     "_np_raggeddot": _mm_raw._np_raggeddot,
     "_np_rem": _mm_raw._np_rem,

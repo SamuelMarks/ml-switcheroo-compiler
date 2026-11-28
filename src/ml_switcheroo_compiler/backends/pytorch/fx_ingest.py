@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
 
 from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, VariadicCallableProtocol
 
 
@@ -380,7 +381,7 @@ def _resolve_fx_module_op_type(target_name: str, modules: dict[str, VariadicCall
         str: Resolved IR ``op_type`` string.
     """
     if modules is not None and target_name in modules:
-        mod_type = type(modules[target_name]).__name__
+        mod_type = describe_type_name(modules[target_name])
         for pattern, mapped_op in _FX_MODULE_TYPE_MAP:
             if pattern in mod_type:
                 return mapped_op
@@ -459,8 +460,10 @@ def _handle_fx_call_function(
         modules (dict[str, VariadicCallableProtocol] | None): Optional named submodules map.
     """
     del modules
+    from ml_switcheroo_compiler.core.errors import describe_callable_name
+
     target_obj: OpValue = node.target if _has_fx_target(node) else ""
-    target_name = str(target_obj.__name__) if _has_fx_dunder_name(target_obj) else str(target_obj)
+    target_name = describe_callable_name(target_obj) if _has_fx_dunder_name(target_obj) else str(target_obj)
 
     op_map = {
         "add": "Add",

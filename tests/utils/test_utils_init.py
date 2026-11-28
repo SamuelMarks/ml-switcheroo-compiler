@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ml_switcheroo_compiler.utils as utils_mod
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.utils import file_utils
 
 
 def test_utils_init() -> None:
     """Verify importing `ml_switcheroo_compiler.utils` exposes a valid module."""
-    assert type(utils_mod).__name__ == "module"
+    assert describe_type_name(utils_mod) == "module"
 
 
 def test_file_utils_exists() -> None:

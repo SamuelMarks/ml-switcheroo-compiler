@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
-import sys
 import typing
-from collections.abc import Callable  # noqa: F401
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -26,10 +25,11 @@ if typing.TYPE_CHECKING:
     import jax.scipy.special
     import jax.scipy.stats
 
-_has_jax = sys.modules.get("jax") is not None or (
-    "jax" not in sys.modules and importlib.util.find_spec("jax") is not None
-)
-jax = importlib.import_module("jax") if _has_jax else None
+try:
+    jax = importlib.import_module("jax")
+except ImportError:
+    jax = None
+_has_jax = jax is not None
 jnp = importlib.import_module("jax.numpy") if _has_jax else None
 lax = importlib.import_module("jax.lax") if _has_jax else None
 jss = importlib.import_module("jax.scipy.special") if _has_jax else None
@@ -534,10 +534,10 @@ def execute_op(cls: type | None, op_type: str, *args: BackendArg, **kwargs: Back
     if op_type in schema.operations and (
         schema.operations[op_type].target_api or schema.operations[op_type].custom_code
     ):
-        import sys
-
         func_resolved = resolve_target_api(
-            schema.operations[op_type].target_api, schema.operations[op_type].custom_code, sys.modules[__name__]
+            schema.operations[op_type].target_api,
+            schema.operations[op_type].custom_code,
+            importlib.import_module("ml_switcheroo_compiler.backends.jax.eager"),
         )
         if func_resolved:
             return require_callable(func_resolved)(*args, **kwargs)

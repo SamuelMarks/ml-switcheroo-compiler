@@ -130,9 +130,9 @@ def load_backend_mappings(backends_dir: str = "src/ml_switcheroo_compiler/backen
     return mappings
 
 
-_RegistryScalar = typing.Union[int, float, bool, str]  # noqa: UP007
-OpRegistryValue = typing.Union[  # noqa: UP007
-    _RegistryScalar,
+_RegistryScalar = typing.Union["int", float, bool, str]
+OpRegistryValue = typing.Union[
+    "_RegistryScalar",
     list["OpRegistryValue"],
     dict[str, "OpRegistryValue"],
     Mapping[str, "OpRegistryValue"],

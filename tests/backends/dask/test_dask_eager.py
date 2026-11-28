@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import importlib
 import sys
 import types
@@ -62,7 +61,7 @@ def test_dask_eager_dispatch_native() -> None:
 
 def test_dask_import_error() -> None:
     """Test handling of ImportError when dask.array is not available at import time."""
-    orig_import = builtins.__import__
+    orig_import = __import__
 
     def mock_import(
         name: str,

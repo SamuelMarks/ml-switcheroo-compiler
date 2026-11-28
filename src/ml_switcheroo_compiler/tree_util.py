@@ -26,7 +26,8 @@ from ml_switcheroo_ir.typeclasses import (
     traverse_validation,
 )
 
-from ml_switcheroo_compiler.core.shape import OpValue, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
+from ml_switcheroo_compiler.core.shape import OpValue
 
 T = typing.TypeVar("T")
 _EqT = typing.TypeVar("_EqT")
@@ -34,7 +35,8 @@ _M = typing.TypeVar("_M")
 _E = typing.TypeVar("_E")
 _NodeT = typing.TypeVar("_NodeT", bound=OpValue)
 
-AuxData = typing.Union[str, int, tuple[typing.Union[str, int], ...], None]  # noqa: UP007
+_AuxKey = typing.Union["str", int]
+AuxData = typing.Union["str", int, tuple[_AuxKey, ...], None]
 
 
 class TreeDef:
@@ -67,8 +69,8 @@ class TreeDef:
             str: String representation of the ``TreeDef``.
         """
         if self.aux_data is not None:
-            return f"TreeDef({self.node_type.__name__}, {self.children_defs}, aux={self.aux_data!r})"
-        return f"TreeDef({self.node_type.__name__}, {self.children_defs})"
+            return f"TreeDef({describe_callable_name(self.node_type)}, {self.children_defs}, aux={self.aux_data!r})"
+        return f"TreeDef({describe_callable_name(self.node_type)}, {self.children_defs})"
 
     def __hash__(self) -> int:
         """Compute a key- and auxiliary-metadata-sensitive hash of this ``TreeDef``.
@@ -156,7 +158,7 @@ def register_pytree_node(
             TypeError: If ``val`` is not an instance of ``node_cls``.
         """
         if not isinstance(val, node_cls):
-            raise TypeError(f"Expected instance of {node_cls.__name__}, got {type(val).__name__}")
+            raise TypeError(f"Expected instance of {describe_callable_name(node_cls)}, got {describe_type_name(val)}")
         return flatten_fn(val)
 
     def _unflatten_erased(aux: AuxData, children: Sequence[OpValue]) -> OpValue:
@@ -286,7 +288,7 @@ def _ensure_builtin_pytree_instances() -> None:
     register_pytree_node(RaggedTensor, _flatten_ragged, _unflatten_ragged)
 
 
-PyTree = typing.Union[OpValue, TreeDef]  # noqa: UP007
+PyTree = typing.Union["OpValue", TreeDef]
 
 
 def tree_flatten(tree: PyTree) -> tuple[list[OpValue], TreeDef]:
@@ -311,7 +313,7 @@ def tree_flatten(tree: PyTree) -> tuple[list[OpValue], TreeDef]:
             children_defs.append(child_def)
         return leaves, TreeDef(node_cls, children_defs, None, aux)
     if isinstance(tree, dict):
-        keys = sorted(tree.keys(), key=lambda k: (type(k).__name__, str(k)))
+        keys = sorted(tree.keys(), key=lambda k: (describe_type_name(k), str(k)))
         leaves = []
         children_defs = []
         for k in keys:
@@ -327,7 +329,18 @@ def tree_flatten(tree: PyTree) -> tuple[list[OpValue], TreeDef]:
             leaves.extend(child_leaves)
             children_defs.append(child_def)
         return leaves, TreeDef(type(tree), children_defs)
-    assert not isinstance(tree, TreeDef)
+    if isinstance(tree, TreeDef):
+        from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="tree_util",
+                    invariant="tree_not_treedef",
+                    context="TreeDef metadata cannot be flattened as a PyTree value",
+                )
+            )
+        )
     return [tree], TreeDef(type(None))
 
 
@@ -440,6 +453,22 @@ def tree_unflatten(treedef: TreeDef, leaves: Iterable[OpValue]) -> OpValue:
     return res
 
 
+def tree_unflatten_result(treedef: TreeDef, leaves: Iterable[OpValue]) -> Result[ValueError, OpValue]:
+    """Reconstruct a PyTree from ``treedef`` and ``leaves`` without raising on arity mismatch.
+
+    Args:
+        treedef (TreeDef): Structural ``TreeDef`` to reconstruct.
+        leaves (Iterable[OpValue]): Sequence or iterator of leaf values.
+
+    Returns:
+        Result[ValueError, OpValue]: ``Ok(reconstructed_tree)`` or ``Err(ValueError)``.
+    """
+    try:
+        return Ok(tree_unflatten(treedef, leaves))
+    except ValueError as exc:
+        return Err(exc)
+
+
 def tree_map(f: OpValue, tree: PyTree, *rest: PyTree) -> OpValue:
     """Map a function over the leaves of one or more isomorphic PyTrees (Haskell ``Functor`` / ``Applicative``).
 
@@ -462,8 +491,9 @@ def tree_map(f: OpValue, tree: PyTree, *rest: PyTree) -> OpValue:
             msg = "All trees must have the same structure"
             raise ValueError(msg)
         rest_leaves.append(r_leaves)
-    _callable_fn_1: OpValue = f
-    assert is_variadic_callable(_callable_fn_1)
+    from ml_switcheroo_compiler.core.shape import require_variadic_callable
+
+    _callable_fn_1 = require_variadic_callable(f, "tree_util", "tree_map")
     mapped_leaves = [_callable_fn_1(leaf, *[rl[i] for rl in rest_leaves]) for i, leaf in enumerate(leaves)]
     return tree_unflatten(treedef, mapped_leaves)
 
@@ -696,3 +726,34 @@ def tree_transpose(
         transposed_leaves.append(tree_unflatten(outer_treedef, inner_leaf_components))
 
     return tree_unflatten(inner_treedef, transposed_leaves)
+
+
+__all__ = [
+    "AuxData",
+    "BOOL_ALL_MONOID",
+    "BOOL_ANY_MONOID",
+    "PyTree",
+    "PyTreeNodeTypeclass",
+    "TREE_DEF_EQ",
+    "TREE_DEF_HASH",
+    "TREE_DEF_PRETTY",
+    "TreeDef",
+    "is_registered_pytree_node",
+    "register_pytree_node",
+    "tree_all",
+    "tree_all_by",
+    "tree_any",
+    "tree_any_by",
+    "tree_flatten",
+    "tree_fold_map",
+    "tree_leaves",
+    "tree_map",
+    "tree_map_result",
+    "tree_reduce",
+    "tree_structure",
+    "tree_transpose",
+    "tree_traverse_result",
+    "tree_traverse_validation",
+    "tree_unflatten",
+    "tree_unflatten_result",
+]

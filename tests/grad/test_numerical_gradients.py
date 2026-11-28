@@ -79,11 +79,11 @@ def _compute_finite_difference_grad(
 
             x_arr[idx] = orig + eps
             pos_t = _create_tensor(x_arr, x.shape)
-            f_pos = float(np.sum(ensure_ndarray(func(pos_t).data)))
+            f_pos = float(np.sum(ensure_ndarray(extract_test_data(func(pos_t)))))
 
             x_arr[idx] = orig - eps
             neg_t = _create_tensor(x_arr, x.shape)
-            f_neg = float(np.sum(ensure_ndarray(func(neg_t).data)))
+            f_neg = float(np.sum(ensure_ndarray(extract_test_data(func(neg_t)))))
 
             grad_arr[idx] = (f_pos - f_neg) / (2.0 * eps)
             x_arr[idx] = orig

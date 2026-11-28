@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml import MemoryAwareCostModel
     from ml_switcheroo_compiler.transforms.passes.config_models import NodePatternConfig
 
-MatchMapType = dict[str, typing.Union[str, IRNode, int, float, None]]  # noqa: UP007
+MatchMapType = dict[str, typing.Union["str", IRNode, int, float, None]]
 
 
 def _is_fusion_num(
@@ -45,7 +45,24 @@ def _to_fusion_int(
         int: Coerced integer value.
     """
     _ = default
-    assert _is_fusion_num(val)
+    if not _is_fusion_num(val):
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="transforms.operator_fusion",
+                    invariant="numeric_fusion_value",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return int(val)
 
 
@@ -107,7 +124,10 @@ class NodePattern:
         self.broadcast_dims: bool = broadcast_dims
 
 
-CaptureMapArg: typing.TypeAlias = typing.Union[MutableMapping[str, OpValue], MatchMapType]  # noqa: UP007
+CaptureMapArg: typing.TypeAlias = typing.Union[
+    "MutableMapping[str, OpValue]",
+    MatchMapType,
+]
 
 
 def _match_node_inputs(
@@ -178,10 +198,11 @@ def match_pattern(
         if pattern.capture is not None and node_id is not None:
             _store_capture(capture_map, pattern.capture, node_id)
         return True
-    node: IRNode | None = graph.nodes.get(node_id) if graph is not None else None
+    if graph is None:
+        return False
+    node: IRNode | None = graph.nodes.get(node_id)
     if node is None or (not is_wildcard and pattern.op_type is not None and node.op_type != pattern.op_type):
         return False
-    assert graph is not None
     if pattern.capture is not None:
         _store_capture(capture_map, pattern.capture, node)
     return _match_node_inputs(graph, node, pattern, capture_map) if pattern.inputs is not None else True

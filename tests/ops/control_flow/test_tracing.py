@@ -217,7 +217,7 @@ def test_pmap_tracing() -> None:
         )
 
     x = Tensor(MockData("x"), TensorConfig((), DType.Float32, Device("cpu")))
-    res = require_callable(fn)(x)
+    res = ensure_tensor(require_callable(fn)(x))
     assert res.config.dtype == DType.Float32
 
 

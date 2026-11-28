@@ -24,14 +24,14 @@ from ml_switcheroo_compiler.benchmarks.metrics import ProfileMetricsDict
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 
-if typing.TYPE_CHECKING:
-    import jax as _jax_types
-
-_has_jax = sys.modules.get("jax") is not None or (
-    "jax" not in sys.modules and importlib.util.find_spec("jax") is not None
-)
-jax: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("jax") if _has_jax else None
-jnp: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("jax.numpy") if _has_jax else None
+jax: types.ModuleType | BackendModuleProtocol | None
+jnp: types.ModuleType | BackendModuleProtocol | None
+try:
+    jax = importlib.import_module("jax")
+    jnp = importlib.import_module("jax.numpy")
+except (ImportError, ModuleNotFoundError):
+    jax = None
+    jnp = None
 
 
 @typing.runtime_checkable
@@ -126,12 +126,12 @@ def _extract_jax_peak_memory_mb() -> float:
 
 
 def _prepare_jax_inputs(
-    inputs: Mapping[str, list[float] | list[list[float]] | _jax_types.Array],
+    inputs: Mapping[str, BackendArg],
 ) -> tuple[dict[str, BackendArg], list[BackendArg]]:
     """Convert input values to JAX array representations.
 
     Args:
-        inputs: Named input structures.
+        inputs (Mapping[str, BackendArg]): Named input structures.
 
     Returns:
         tuple[dict[str, BackendArg], list[BackendArg]]: Mapping and flattened list of JAX arrays.
@@ -149,12 +149,12 @@ def _prepare_jax_inputs(
 
 
 def _sync_jax_result(
-    result: _jax_types.Array | tuple[BackendArg, ...] | list[BackendArg] | dict[str, BackendArg] | BackendArg,
+    result: tuple[BackendArg, ...] | list[BackendArg] | dict[str, BackendArg] | BackendArg,
 ) -> None:
     """Force hardware device synchronization on all JAX leaf tensors using block_until_ready.
 
     Args:
-        result (Union[jax.Array, tuple[BackendArg, ...], list[BackendArg], dict[str, BackendArg], BackendArg]): Single
+        result (tuple[BackendArg, ...] | list[BackendArg] | dict[str, BackendArg] | BackendArg): Single
             or multi-output array evaluation result.
     """
     tree_mod = adapt_backend_module(jax).get_symbol("tree_util", None)
@@ -269,7 +269,7 @@ class JAXProfiler:
     def profile_graph(
         self,
         graph: IRGraph,
-        inputs: Mapping[str, list[float] | list[list[float]] | _jax_types.Array],
+        inputs: Mapping[str, BackendArg],
         device: str | None = None,
         num_iters: int = 10,
         warmup_iters: int = 2,

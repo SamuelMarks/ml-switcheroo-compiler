@@ -85,8 +85,13 @@ def test_ir_core_proven_graph_and_results() -> None:
     assert isinstance(proven_res, Ok)
     proven_graph = proven_res.value
 
-    assert ensure_graph(proven_graph) is proven_graph.graph
-    assert as_opt_graph(proven_graph) is proven_graph.graph
+    from ml_switcheroo_ir import LOGICAL_GRAPH_EQ
+
+    ensured = ensure_graph(proven_graph)
+    assert ensured is not proven_graph.graph
+    assert LOGICAL_GRAPH_EQ.eq(ensured, proven_graph.graph)
+    opt_g = as_opt_graph(proven_graph)
+    assert opt_g is not None and LOGICAL_GRAPH_EQ.eq(opt_g, proven_graph.graph)
     assert as_opt_graph("not_a_graph") is None
 
     ok_none = ensure_graph_result(None)
@@ -133,7 +138,7 @@ def test_polynomial_and_symnode_v008_parity() -> None:
     p_neg = COMPILER_POLYNOMIAL_RING.neg(px)
     assert COMPILER_POLYNOMIAL_EQ.eq(COMPILER_POLYNOMIAL_SEMIRING.add(px, p_neg), p_zero)
     assert COMPILER_POLYNOMIAL_EQ.eq(COMPILER_POLYNOMIAL_RING.sub(px, px), p_zero)
-    assert p_sum.canonical_terms() == ((((("x", 1),)), 1), (((("y", 1),)), 1))
+    assert p_sum.canonical_terms == ((((("x", 1),)), 1), (((("y", 1),)), 1))
 
     vx = SymVar("x")
     c5 = SymConst(5)
@@ -146,9 +151,10 @@ def test_polynomial_and_symnode_v008_parity() -> None:
     u_abs = SymUnaryOp("abs", vx)
     u_nonpoly = SymUnaryOp("-", SymBinaryOp("min", vx, c5))
 
-    assert u_plus.simplify() == vx
-    assert u_plus.eval({"x": 7}) == 7
     assert u_plus.to_polynomial() == px
+    assert u_plus.canonical() == vx
+    with pytest.raises(ValueError, match="Unsupported unary operator"):
+        u_plus.eval({"x": 7})
     assert u_minus.to_polynomial() == p_neg
     assert u_abs.to_polynomial() is None
     assert u_nonpoly.to_polynomial() is None
@@ -156,13 +162,13 @@ def test_polynomial_and_symnode_v008_parity() -> None:
     assert hash(u_minus) == hash(SymUnaryOp("-", SymVar("x")))
 
     si_const = SymInt(8)
-    si_bool = SymInt(True)
+    with pytest.raises(TypeError):
+        SymInt(True)
     si_var = SymInt("x + 2")
     assert si_const.is_constant is True
     assert si_const.eval({}) == 8
     assert si_var.is_constant is False
     assert si_var.evaluate({"x": 4}) == 6
-    assert isinstance(si_bool.node, SymVar)
 
     with pytest.raises(TypeError):
         SymNode.to_node(True)

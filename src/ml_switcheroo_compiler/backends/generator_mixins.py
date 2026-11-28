@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.backends.protocols import (
     StaticEagerBackendAdapter,
     adapt_backend_module,
 )
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_ir import IRNode
@@ -148,7 +149,7 @@ class EagerExecutionMixin:
         Returns:
             EagerBackendAdapter: Bound eager backend adapter.
         """
-        bname = cls.__name__.lower()
+        bname = describe_callable_name(cls).lower()
         if isinstance(cls, _GetModuleClassProtocol):
             try:
                 return adapt_backend_module(cls.get_module(), backend_name=bname)

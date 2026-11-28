@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import typing
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import pydantic
 from ml_switcheroo_ir import (
@@ -21,7 +21,6 @@ from ml_switcheroo_ir import (
     LogicalGraph,
     LogicalNode,
     LoopOptionsProtocol,
-    Monoid,
     Ok,
     PartitionSpec,
     ProvenGraph,
@@ -41,21 +40,23 @@ from ml_switcheroo_ir.types import AttrMap, AttrModel, AttrSeq, AttrTerm
 
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.ir.shape_system import SymInt, SymNode
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core._shape_protocols import ShapeDim
     from ml_switcheroo_compiler.core.shape import OpValue
 
-SymbolicDim = typing.Union[str, SymNode, SymInt]  # noqa: UP007
-ShapeLike = typing.Union[tuple[typing.Union[int, str], ...], Sequence[typing.Union[int, str]], None]  # noqa: UP007
-AxesLike = typing.Union[int, Sequence[int], None]  # noqa: UP007
-ScalarLike = typing.Union[int, float, bool, complex]  # noqa: UP007
-_AttrD1 = typing.Union[ScalarLike, str, bytes, DType, IRDType, Device, IRGraph, None]  # noqa: UP007
-_AttrD2 = typing.Union[_AttrD1, Sequence[_AttrD1], Mapping[str, _AttrD1]]  # noqa: UP007
-IRAttrValue = typing.Union[_AttrD2, Sequence[_AttrD2], Mapping[str, _AttrD2]]  # noqa: UP007
-_ProvenGraphAnyPhase = typing.Union[  # noqa: UP007
-    ProvenGraph[AcyclicSortedPhase],
+SymbolicDim = typing.Union["str", SymNode, SymInt]
+_IntOrStr = typing.Union["int", str]
+ShapeLike = typing.Union["tuple[_IntOrStr, ...]", Sequence[_IntOrStr], None]
+AxesLike = typing.Union["int", Sequence[int], None]
+ScalarLike = typing.Union["int", float, bool, complex]
+_AttrD1 = typing.Union["ScalarLike", str, bytes, DType, IRDType, Device, IRGraph, None]
+_AttrD2 = typing.Union["_AttrD1", Sequence[_AttrD1], Mapping[str, _AttrD1]]
+IRAttrValue = typing.Union["_AttrD2", Sequence[_AttrD2], Mapping[str, _AttrD2]]
+_ProvenGraphAnyPhase = typing.Union[
+    "ProvenGraph[AcyclicSortedPhase]",
     ProvenGraph[GroundedPhase],
     ProvenGraph[SchemaValidPhase],
     ProvenGraph[ShardingValidPhase],
@@ -77,7 +78,7 @@ def ensure_graph_result(val: OpValue | _ProvenGraphAnyPhase) -> Result[TypeError
         return Ok(val.graph)
     if isinstance(val, LogicalGraph):
         return Ok(val)
-    return Err(TypeError(f"Expected LogicalGraph, got {type(val).__name__}."))
+    return Err(TypeError(f"Expected LogicalGraph, got {describe_type_name(val)}."))
 
 
 def ensure_graph(val: OpValue | _ProvenGraphAnyPhase) -> LogicalGraph:
@@ -168,13 +169,13 @@ def ensure_attr_val(val: OpValue) -> AttributeValue:
         return [ensure_attr_val(x) for x in val]
     if isinstance(val, Mapping):
         return {str(k): ensure_attr_val(v) for k, v in val.items()}
+    from ml_switcheroo_compiler.core.errors import require_not_none
     from ml_switcheroo_compiler.core.shape import is_variadic_callable
     from ml_switcheroo_compiler.ir.callback_registry import register_custom_rule_handle
 
     if not isinstance(val, type) and is_variadic_callable(val):
         handle = register_custom_rule_handle(val)
-        assert handle is not None
-        return handle
+        return require_not_none(handle, "ir.core", "custom_rule_handle", "register_custom_rule_handle returned None")
     return str(val)
 
 
@@ -344,32 +345,119 @@ def clone_logical_node(
     return cloned
 
 
-_FoldM = typing.TypeVar("_FoldM")
+_ATTR_SUBGRAPH_PREFIX = "__attr_subgraph__"
 
 
-def fold_logical_graph_monoid(
-    graph: LogicalGraph,
-    monoid: Monoid[_FoldM],
-    node_fn: Callable[[LogicalNode, LogicalGraph], _FoldM],
-) -> _FoldM:
-    """Fold every node in ``graph`` (and recursively all ``node.subgraphs``) into ``monoid``.
+def clone_logical_graph(graph: LogicalGraph) -> LogicalGraph:
+    """Return an isolated deep clone of ``graph`` safe for ``LogicalGraph`` values in ``node.attributes``.
 
     Args:
-        graph (LogicalGraph): Root ``LogicalGraph`` to fold.
-        monoid (Monoid[_FoldM]): Target monoid witness providing ``empty`` and ``semigroup.combine``.
-        node_fn (Callable[[LogicalNode, LogicalGraph], _FoldM]): Per-node projection receiving ``(node, owner_graph)``.
+        graph (LogicalGraph): Source ``LogicalGraph`` instance.
 
     Returns:
-        _FoldM: Monoidal summary accumulated across ``graph`` and all nested control-flow subgraphs.
+        LogicalGraph: Deeply cloned ``LogicalGraph``.
     """
-    acc: _FoldM = monoid.empty()
-    for node in graph.nodes.values():
-        acc = monoid.semigroup.combine(acc, node_fn(node, graph))
-        for sub_g in node.subgraphs.values():
-            if isinstance(sub_g, LogicalGraph):
-                sub_val = fold_logical_graph_monoid(sub_g, monoid, node_fn)
-                acc = monoid.semigroup.combine(acc, sub_val)
-    return acc
+    return _clone_graph(graph)
+
+
+def stash_attribute_subgraphs(graph: LogicalGraph) -> LogicalGraph:
+    """Lift ``LogicalGraph`` values stored in ``node.attributes`` into ``node.subgraphs`` on a fresh clone.
+
+    Args:
+        graph (LogicalGraph): Input ``LogicalGraph`` potentially carrying legacy attribute subgraphs.
+
+    Returns:
+        LogicalGraph: Cloned ``LogicalGraph`` safe for Tier-1 ``node.clone()`` and ``ProvenGraph`` freezing.
+    """
+    cloned = _clone_graph(graph)
+    for node in cloned.nodes.values():
+        clean_attrs: dict[str, AttributeValue] = {}
+        new_subs: dict[str, LogicalGraph | AttributeValue] = {
+            sk: (stash_attribute_subgraphs(sv) if isinstance(sv, LogicalGraph) else sv)
+            for sk, sv in node.subgraphs.items()
+        }
+        for ak, av in node.attributes.items():
+            if isinstance(av, LogicalGraph):
+                new_subs[f"{_ATTR_SUBGRAPH_PREFIX}{ak}"] = stash_attribute_subgraphs(av)
+            else:
+                clean_attrs[ak] = av
+        node.attributes = clean_attrs
+        node.subgraphs = new_subs
+    return cloned
+
+
+def unstash_attribute_subgraphs(graph: LogicalGraph) -> LogicalGraph:
+    """Restore ``LogicalGraph`` values stashed under ``__attr_subgraph__*`` back into ``node.attributes``.
+
+    Args:
+        graph (LogicalGraph): Cloned or thawed ``LogicalGraph`` produced by Tier-1 passes.
+
+    Returns:
+        LogicalGraph: Cloned ``LogicalGraph`` with attribute subgraphs restored.
+    """
+    cloned = _clone_graph(graph)
+    for node in cloned.nodes.values():
+        restored_attrs: dict[str, AttributeValue] = dict(node.attributes)
+        restored_subs: dict[str, LogicalGraph | AttributeValue] = {}
+        for sk, sv in node.subgraphs.items():
+            unpacked = unstash_attribute_subgraphs(sv) if isinstance(sv, LogicalGraph) else sv
+            if sk.startswith(_ATTR_SUBGRAPH_PREFIX):
+                attr_key = sk[len(_ATTR_SUBGRAPH_PREFIX) :]
+                restored_attrs[attr_key] = unpacked
+            else:
+                restored_subs[sk] = unpacked
+        node.attributes = restored_attrs
+        node.subgraphs = restored_subs
+    return cloned
+
+
+def sync_logical_graph_inplace(target: LogicalGraph, source: LogicalGraph) -> bool:
+    """Synchronize ``target`` fields from pure ``source`` output at imperative compatibility boundaries.
+
+    Args:
+        target (LogicalGraph): Caller-supplied mutable ``LogicalGraph`` handle.
+        source (LogicalGraph): Purely transformed ``LogicalGraph`` result.
+
+    Returns:
+        bool: ``True`` if ``target`` differed structurally from ``source``.
+    """
+    from ml_switcheroo_ir import LOGICAL_GRAPH_EQ
+
+    changed = not LOGICAL_GRAPH_EQ.eq(stash_attribute_subgraphs(target), stash_attribute_subgraphs(source))
+    target.name = source.name
+    target.inputs = list(source.inputs)
+    target.input_specs = dict(source.input_specs)
+    target.outputs = list(source.outputs)
+    target.initializers = dict(source.initializers)
+    target.mesh = source.mesh
+    target.pipeline_topology = source.pipeline_topology
+    target.attributes = dict(source.attributes)
+    target.annotations = dict(source.annotations)
+    target.metadata = dict(source.metadata)
+    target.loop_options = source.loop_options
+    prev_nodes = dict(target.nodes)
+    target.nodes.clear()
+    for nid, nval in source.nodes.items():
+        cloned_n = clone_logical_node(nval)
+        prev_n = prev_nodes.get(nid)
+        if prev_n is not None:
+            for sk, sv in list(cloned_n.subgraphs.items()):
+                prev_sub = prev_n.subgraphs.get(sk)
+                if isinstance(prev_sub, LogicalGraph) and isinstance(sv, LogicalGraph):
+                    sync_logical_graph_inplace(prev_sub, sv)
+                    cloned_n.subgraphs[sk] = prev_sub
+            for ak, av in list(cloned_n.attributes.items()):
+                prev_attr = prev_n.attributes.get(ak)
+                if isinstance(prev_attr, LogicalGraph) and isinstance(av, LogicalGraph):
+                    sync_logical_graph_inplace(prev_attr, av)
+                    cloned_n.attributes[ak] = prev_attr
+        target.nodes[nid] = cloned_n
+    target.sorted_nodes = (
+        [target.nodes[n.id] if n.id in target.nodes else clone_logical_node(n) for n in source.sorted_nodes]
+        if source.sorted_nodes is not None
+        else None
+    )
+    return changed
 
 
 __all__ = [
@@ -381,12 +469,15 @@ __all__ = [
     "as_node_list",
     "as_opt_graph",
     "as_opt_pspec",
+    "clone_logical_graph",
     "clone_logical_node",
     "ensure_attr_val",
     "ensure_attr_val_result",
     "ensure_attrs",
     "ensure_graph",
     "ensure_graph_result",
-    "fold_logical_graph_monoid",
     "normalize_shape_metadata",
+    "stash_attribute_subgraphs",
+    "sync_logical_graph_inplace",
+    "unstash_attribute_subgraphs",
 ]

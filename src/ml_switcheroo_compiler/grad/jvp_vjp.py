@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend as get_active_backend
 from ml_switcheroo_compiler.core.config import ConfigContext
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import OpValue, TypedVariadicCallable, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, CompilerError, raise_compiler_boundary
+from ml_switcheroo_compiler.core.shape import OpValue, TypedVariadicCallable
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.interpreter.environment import InterpreterValue, as_eval_value
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
@@ -57,7 +58,7 @@ from ._jvp_vjp_helpers import (
 )
 from .custom_jvp_ops import (
     CustomJVPFunction,
-    _run_custom_jvp_rule,
+    _run_custom_jvp_rule_result,
     _to_constant_attr,
     custom_jvp,
 )
@@ -72,7 +73,78 @@ from .utils import (
     _get_fun_primal,
     _unwrap_data,
     as_primal_tree,
+    require_variadic_callable,
 )
+
+
+def jvp_result(
+    fun: DifferentiableFn,
+    primals: Sequence[PrimalTree] | PrimalTree,
+    tangents: Sequence[PrimalTree] | PrimalTree,
+    has_aux: bool = False,
+) -> Result[CompilerDomainError, tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], PrimalTree]]:
+    """Compute the Jacobian-vector product of ``fun`` returning ``Result[CompilerDomainError, ...]``.
+
+    Args:
+        fun (DifferentiableFn): Function to differentiate.
+        primals (Sequence[PrimalTree] | PrimalTree): Primal input tensor or sequence of tensors.
+        tangents (Sequence[PrimalTree] | PrimalTree): Tangent vector or sequence of tangent vectors.
+        has_aux (bool): Whether ``fun`` returns ``(output, aux)``.
+
+    Returns:
+        Result[CompilerDomainError, tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], PrimalTree]]:
+            ``Ok((primal_out, tangent_out))`` or ``Err(CompilerDomainError)``.
+    """
+    from ml_switcheroo_compiler.transforms.autodiff import jvp as graph_jvp
+
+    fn_callable = fun
+    primals_seq = primals if isinstance(primals, (tuple, list)) else (primals,)
+    tangents_seq = tangents if isinstance(tangents, (tuple, list)) else (tangents,)
+
+    if isinstance(fun, CustomJVPFunction) and fun.jvp_rule is not None:
+        return _run_custom_jvp_rule_result(fun, primals_seq, tangents_seq)
+
+    try:
+        with ConfigContext(eager_mode=True):
+            callable_fn = require_variadic_callable(fn_callable, "grad.jvp", "jvp[eager]")
+            out_eager = callable_fn(*primals_seq)
+            raw_val, raw_aux = _unpack_pair(out_eager) if has_aux else (out_eager, None)
+            val = as_primal_tree(raw_val)
+            aux: PrimalAuxValue = raw_aux if isinstance(raw_aux, str) else as_primal_tree(raw_aux)
+
+        fun_primal = _get_fun_primal(fn_callable, has_aux)
+        tensor_primals = _convert_to_tensors(primals_seq)
+        forward_graph = _build_traced_logical_graph(fun_primal, tensor_primals, "jvp")
+
+        tangent_ids: list[str] = []
+        for t, p_id in zip(tangents_seq, forward_graph.inputs):
+            t_id = f"tangent_{uuid.uuid4().hex[:6]}"
+            raw_t = t.data if isinstance(t, Tensor) else t
+            t_val = _to_list_or_self(raw_t)
+            t_node = LogicalNode(
+                id=t_id,
+                op_type="Constant",
+                attributes={"value": _to_constant_attr(t_val)},
+                shape_metadata=forward_graph.nodes[p_id].shape_metadata,
+            )
+            forward_graph.nodes[t_id] = t_node
+            tangent_ids.append(t_id)
+
+        jvp_graph = graph_jvp(forward_graph, forward_graph.inputs, tangent_ids, forward_graph.outputs)
+
+        backend = get_active_backend()
+        inputs_dict: dict[str, InterpreterValue] = {
+            inp_id: as_eval_value(backend.asarray(_unwrap_data(p)))
+            for inp_id, p in zip(forward_graph.inputs, tensor_primals)
+        }
+        outputs_dict = _execute_autodiff_graph(jvp_graph, inputs_dict)
+
+        out_tangent_values = [as_primal_tree(outputs_dict[out_id]) for out_id in jvp_graph.outputs]
+        out_tan: PrimalTree = out_tangent_values[0] if len(out_tangent_values) == 1 else tuple(out_tangent_values)
+
+        return Ok(((val, aux), out_tan) if has_aux else (val, out_tan))
+    except CompilerError as exc:
+        return Err(exc.domain_error)
 
 
 def jvp(
@@ -92,55 +164,11 @@ def jvp(
     Returns:
         tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], PrimalTree]: `(primal_out, tangent_out)` or
             `((primal_out, aux), tangent_out)`.
+
+    Raises:
+        CompilerError: If forward-mode differentiation fails.
     """
-    from ml_switcheroo_compiler.transforms.autodiff import jvp as graph_jvp
-
-    fn_callable = fun
-    primals_seq = primals if isinstance(primals, (tuple, list)) else (primals,)
-    tangents_seq = tangents if isinstance(tangents, (tuple, list)) else (tangents,)
-
-    if isinstance(fun, CustomJVPFunction) and fun.jvp_rule is not None:
-        return _run_custom_jvp_rule(fun, primals_seq, tangents_seq)
-
-    with ConfigContext(eager_mode=True):
-        _callable_fn_1: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_1)
-        out_eager = _callable_fn_1(*primals_seq)
-        raw_val, raw_aux = _unpack_pair(out_eager) if has_aux else (out_eager, None)
-        val = as_primal_tree(raw_val)
-        aux: PrimalAuxValue = raw_aux if isinstance(raw_aux, str) else as_primal_tree(raw_aux)
-
-    fun_primal = _get_fun_primal(fn_callable, has_aux)
-    tensor_primals = _convert_to_tensors(primals_seq)
-    forward_graph = _build_traced_logical_graph(fun_primal, tensor_primals, "jvp")
-
-    tangent_ids: list[str] = []
-    for t, p_id in zip(tangents_seq, forward_graph.inputs):
-        t_id = f"tangent_{uuid.uuid4().hex[:6]}"
-        raw_t = t.data if isinstance(t, Tensor) else t
-        t_val = _to_list_or_self(raw_t)
-        t_node = LogicalNode(
-            id=t_id,
-            op_type="Constant",
-            attributes={"value": _to_constant_attr(t_val)},
-            shape_metadata=forward_graph.nodes[p_id].shape_metadata,
-        )
-        forward_graph.nodes[t_id] = t_node
-        tangent_ids.append(t_id)
-
-    jvp_graph = graph_jvp(forward_graph, forward_graph.inputs, tangent_ids, forward_graph.outputs)
-
-    backend = get_active_backend()
-    inputs_dict: dict[str, InterpreterValue] = {
-        inp_id: as_eval_value(backend.asarray(_unwrap_data(p)))
-        for inp_id, p in zip(forward_graph.inputs, tensor_primals)
-    }
-    outputs_dict = _execute_autodiff_graph(jvp_graph, inputs_dict)
-
-    out_tangent_values = [as_primal_tree(outputs_dict[out_id]) for out_id in jvp_graph.outputs]
-    out_tan: PrimalTree = out_tangent_values[0] if len(out_tangent_values) == 1 else tuple(out_tangent_values)
-
-    return ((val, aux), out_tan) if has_aux else (val, out_tan)
+    return raise_compiler_boundary(jvp_result(fun, primals, tangents, has_aux=has_aux))
 
 
 def _attach_cotangent_inputs(forward_graph: LogicalGraph) -> tuple[str, dict[str, str], list[str]]:
@@ -227,21 +255,26 @@ def _inline_vjp_into_active_trace(
     return flat_grads
 
 
-def vjp(
+def vjp_result(
     fun: DifferentiableFn,
     *primals: PrimalTree | OpValue,
     has_aux: bool = False,
-) -> tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]]:
-    """Compute the reverse-mode vector-Jacobian product (VJP) pullback of `fun` at `primals`.
+) -> Result[
+    CompilerDomainError,
+    tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]],
+]:
+    """Compute reverse-mode VJP pullback of ``fun`` returning ``Result[CompilerDomainError, ...]``.
 
     Args:
         fun (DifferentiableFn): Differentiable function.
         *primals (PrimalTree | OpValue): Primal input arguments.
-        has_aux (bool): Whether `fun` returns `(output, aux)`.
+        has_aux (bool): Whether ``fun`` returns ``(output, aux)``.
 
     Returns:
-        tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]]:
-            `(primal_out, vjp_fn)` or `((primal_out, aux), vjp_fn)`.
+        Result[
+            CompilerDomainError,
+            tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]],
+        ]: ``Ok((primal_out, vjp_fn))`` or ``Err(CompilerDomainError)``.
     """
     from ml_switcheroo_compiler.transforms.autodiff import grad as graph_grad
     from ml_switcheroo_compiler.tree_util import tree_flatten, tree_unflatten
@@ -262,30 +295,31 @@ def vjp(
         del kwargs
         unflat_args = tree_unflatten(tree_def, list(flat_args))
         seq_args = tuple(unflat_args) if isinstance(unflat_args, Iterable) else (unflat_args,)
-        _callable_fn_2: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_2)
-        return as_primal_tree(_callable_fn_2(*seq_args))
+        callable_fn = require_variadic_callable(fn_callable, "grad.vjp", "vjp[fun_flat]")
+        return as_primal_tree(callable_fn(*seq_args))
 
-    with ConfigContext(eager_mode=True):
-        _callable_fn_3: OpValue = fn_callable
-        assert is_variadic_callable(_callable_fn_3)
-        out_eager = _callable_fn_3(*primals)
-        raw_val, raw_aux = _unpack_pair(out_eager) if has_aux else (out_eager, None)
-        val = as_primal_tree(raw_val)
-        aux: PrimalAuxValue = raw_aux if isinstance(raw_aux, str) else as_primal_tree(raw_aux)
+    try:
+        with ConfigContext(eager_mode=True):
+            callable_fn = require_variadic_callable(fn_callable, "grad.vjp", "vjp[eager]")
+            out_eager = callable_fn(*primals)
+            raw_val, raw_aux = _unpack_pair(out_eager) if has_aux else (out_eager, None)
+            val = as_primal_tree(raw_val)
+            aux: PrimalAuxValue = raw_aux if isinstance(raw_aux, str) else as_primal_tree(raw_aux)
 
-    fun_primal = _get_fun_primal(fun_flat, has_aux)
-    tensor_primals = _convert_to_tensors(flat_primals)
-    forward_graph = _build_traced_logical_graph(fun_primal, tensor_primals, "vjp")
-    primal_input_ids = list(forward_graph.inputs[: len(tensor_primals)])
-    output_node_id, cotangent_mapping, cotangent_ids_list = _attach_cotangent_inputs(forward_graph)
+        fun_primal = _get_fun_primal(fun_flat, has_aux)
+        tensor_primals = _convert_to_tensors(flat_primals)
+        forward_graph = _build_traced_logical_graph(fun_primal, tensor_primals, "vjp")
+        primal_input_ids = list(forward_graph.inputs[: len(tensor_primals)])
+        output_node_id, cotangent_mapping, cotangent_ids_list = _attach_cotangent_inputs(forward_graph)
 
-    grad_graph = graph_grad(
-        forward_graph,
-        primal_input_ids,
-        output_node_id,
-        cotangent_id=cotangent_mapping,
-    )
+        grad_graph = graph_grad(
+            forward_graph,
+            primal_input_ids,
+            output_node_id,
+            cotangent_id=cotangent_mapping,
+        )
+    except CompilerError as exc:
+        return Err(exc.domain_error)
 
     def vjp_fn(*cot_args: OpValue, **cot_kwargs: OpValue) -> tuple[PrimalTree, ...]:
         """Evaluate the pullback function on upstream cotangent.
@@ -326,7 +360,29 @@ def vjp(
         seq_unflat = tuple(unflat) if isinstance(unflat, Iterable) else (unflat,)
         return tuple(as_primal_tree(x) for x in seq_unflat)
 
-    return ((val, aux), vjp_fn) if has_aux else (val, vjp_fn)
+    return Ok(((val, aux), vjp_fn) if has_aux else (val, vjp_fn))
+
+
+def vjp(
+    fun: DifferentiableFn,
+    *primals: PrimalTree | OpValue,
+    has_aux: bool = False,
+) -> tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]]:
+    """Compute the reverse-mode vector-Jacobian product (VJP) pullback of `fun` at `primals`.
+
+    Args:
+        fun (DifferentiableFn): Differentiable function.
+        *primals (PrimalTree | OpValue): Primal input arguments.
+        has_aux (bool): Whether `fun` returns `(output, aux)`.
+
+    Returns:
+        tuple[PrimalTree | tuple[PrimalTree, PrimalAuxValue], TypedVariadicCallable[tuple[PrimalTree, ...]]]:
+            `(primal_out, vjp_fn)` or `((primal_out, aux), vjp_fn)`.
+
+    Raises:
+        CompilerError: If reverse-mode VJP construction fails.
+    """
+    return raise_compiler_boundary(vjp_result(fun, *primals, has_aux=has_aux))
 
 
 __all__ = [

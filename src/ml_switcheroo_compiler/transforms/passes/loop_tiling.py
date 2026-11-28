@@ -9,6 +9,7 @@ import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 
 
 @typing.runtime_checkable
@@ -50,7 +51,7 @@ def _get_tiling_config() -> dict[str, AttributeValue]:
         return {}
 
     backend = get_active_backend()
-    backend_name = str(backend.__name__).lower()
+    backend_name = str(describe_callable_name(backend)).lower()
 
     profile_name = "default_wgsl" if ("wgsl" in backend_name or "webgpu" in backend_name) else "default_wasm"
     raw_profiles = heuristics.get("tiling_profiles", {})

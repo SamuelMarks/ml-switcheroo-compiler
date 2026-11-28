@@ -78,9 +78,9 @@ def _invert_homography(np_mod: BackendModuleProtocol | types.ModuleType | None, 
     """
     h_fwd_t = coerce_array(np_mod, h_fwd)
     if h_fwd_t.ndim == 2:
-        return adapt_backend_module(np_mod).require_symbol("linalg").inv(h_fwd_t)
+        return adapt_backend_module(np_mod).require_op("linalg.inv")(h_fwd_t)
     return adapt_backend_module(np_mod).require_symbol("stack")(
-        [adapt_backend_module(np_mod).require_symbol("linalg").inv(h_fwd_t[b]) for b in range(h_fwd_t.shape[0])],
+        [adapt_backend_module(np_mod).require_op("linalg.inv")(h_fwd_t[b]) for b in range(h_fwd_t.shape[0])],
         axis=0,
     )
 

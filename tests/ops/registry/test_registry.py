@@ -6,6 +6,7 @@ import typing
 
 import pytest
 
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.ops.base import OpDef
 from ml_switcheroo_compiler.ops.registry import (
     get_frontend,
@@ -146,7 +147,7 @@ def test_registry_files_load() -> None:
     fake_yaml_data: dict[str, dict[str, dict[str, str]]] = {"variants": {"numpy": {"eager": "add"}}}
     _YAML_REGISTRY["FakeYamlOp"] = fake_yaml_data
     fake_op_cls = get_op("FakeYamlOp")
-    assert fake_op_cls.__name__ == "FakeYamlOp"
+    assert describe_callable_name(fake_op_cls) == "FakeYamlOp"
     fake_op_inst = fake_op_cls()
     assert isinstance(fake_op_inst, _YamlDataProto)
     assert fake_op_inst.get_yaml_data() == fake_yaml_data

@@ -11,7 +11,13 @@ from ml_switcheroo_ir import LogicalGraph
 from ml_switcheroo_compiler.backends.registry import BackendRegistry
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
-from ml_switcheroo_compiler.core.shape import IRAttrValue, OpValue, VariadicCallableProtocol, is_variadic_callable
+from ml_switcheroo_compiler.core.errors import require_not_none
+from ml_switcheroo_compiler.core.shape import (
+    IRAttrValue,
+    OpValue,
+    VariadicCallableProtocol,
+    require_variadic_callable,
+)
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, _extract_dtype_str
 from ml_switcheroo_compiler.tracing.builder import TracingNodeBuilder
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
@@ -226,8 +232,7 @@ def _fallback_eager(
     was_eager = config.eager_mode
     config.eager_mode = True
     try:
-        _callable_fn_1: OpValue = fn
-        assert is_variadic_callable(_callable_fn_1)
+        _callable_fn_1 = require_variadic_callable(fn, "export.aot", "_run_eager_fallback")
         return _callable_fn_1(*args, **kw)
     finally:
         config.eager_mode = was_eager
@@ -244,6 +249,8 @@ def _build_signature_key(fn: OpValue, backend: str, args: OpValue) -> str:
     Returns:
         str: Signature cache key string.
     """
+    from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
+
     sig_parts = []
     args_iter: Iterable[OpValue] = args if isinstance(args, Iterable) else ()
     for a in args_iter:
@@ -251,11 +258,17 @@ def _build_signature_key(fn: OpValue, backend: str, args: OpValue) -> str:
         if _is_tensor_arg(raw_a):
             sig_parts.append(f"T({raw_a.shape},{raw_a.dtype})")
         else:
-            sig_parts.append(f"S({type(a).__name__})")
-    raw_fn: OpValue = fn
-    code_sig = raw_fn.__code__ if _is_code_callable(raw_fn) else None
-    fn_name = str(raw_fn.__name__) if _is_code_callable(raw_fn) else ""
-    return f"{fn_name}_{id(fn)}_{id(code_sig)}_{backend}_" + "_".join(sig_parts)
+            sig_parts.append(f"S({describe_type_name(a)})")
+    fn_name = describe_callable_name(fn)
+    sig_str = ""
+    if callable(fn) and not isinstance(fn, type):
+        import inspect
+
+        try:
+            sig_str = str(inspect.signature(fn))
+        except (TypeError, ValueError):
+            sig_str = ""
+    return f"{fn_name}_{id(fn)}_{sig_str}_{backend}_" + "_".join(sig_parts)
 
 
 def _prepare_proxy_args(args: tuple[OpValue, ...]) -> list[OpValue]:
@@ -301,8 +314,7 @@ def _capture_outputs(out: OpValue) -> None:
     Args:
         out (OpValue): Traced function return value or sequence of tensors.
     """
-    active_graph = global_tracing_state.active_graph
-    assert active_graph is not None
+    active_graph = require_not_none(global_tracing_state.active_graph, "export.aot", "active_graph")
     if isinstance(out, Tensor):
         out_id, _ = TracingNodeBuilder.extract_from_tensor(out)
         out_node_id = TracingNodeBuilder.create_tracing_logical_node("Output", [out_id], {}, out.shape)
@@ -385,8 +397,7 @@ def _trace_function_graph(
     proxy_args = _prepare_proxy_args(args)
 
     try:
-        _callable_fn_2: OpValue = fn
-        assert is_variadic_callable(_callable_fn_2)
+        _callable_fn_2 = require_variadic_callable(fn, "export.aot", "_trace_and_optimize")
         out = _callable_fn_2(*proxy_args, **kw)
         _capture_outputs(out)
     except (
@@ -432,9 +443,11 @@ def _try_static_compile_aot(
     if not _is_compile_aot_obj(raw_gen_cls):
         return None
     try:
+        from ml_switcheroo_compiler.core.errors import describe_callable_name
+
         is_base_gen_sub = isinstance(generator_cls, type) and issubclass(generator_cls, BaseGenerator)
         aot_member = raw_gen_cls.compile_aot
-        if not is_base_gen_sub or inspect.ismethod(aot_member) or aot_member.__name__ != "_bound":
+        if not is_base_gen_sub or inspect.ismethod(aot_member) or describe_callable_name(aot_member) != "_bound":
             compiled_fn = aot_member(graph, **kwargs)
             if callable(compiled_fn):
                 res_fn: VariadicCallableProtocol = compiled_fn
@@ -483,8 +496,7 @@ def _build_generated_entrypoint(
                 OpValue: Evaluated model output.
             """
             entry_fn = namespace["apply_model"]
-            _callable_fn_3: OpValue = entry_fn
-            assert is_variadic_callable(_callable_fn_3)
+            _callable_fn_3 = require_variadic_callable(entry_fn, "export.aot", "apply_model")
             return _callable_fn_3({}, *w_args, **w_kw)
 
         return apply_wrapper
@@ -507,8 +519,7 @@ def _build_generated_entrypoint(
             del w_kw
             numpy_args = [a.data if isinstance(a, Tensor) else a for a in w_args]
             entry_fn = namespace["evaluate"]
-            _callable_fn_4: OpValue = entry_fn
-            assert is_variadic_callable(_callable_fn_4)
+            _callable_fn_4 = require_variadic_callable(entry_fn, "export.aot", "evaluate")
             return _callable_fn_4(numpy_args)
 
         return eval_wrapper
@@ -610,8 +621,7 @@ def _compile_with_generator_instance(
     strict = bool(kwargs.get("strict", False))
 
     try:
-        _callable_fn_5: OpValue = generator_cls
-        assert is_variadic_callable(_callable_fn_5)
+        _callable_fn_5 = require_variadic_callable(generator_cls, "export.aot", "generator_cls")
         generator = _callable_fn_5(graph)
     except (
         AttributeError,

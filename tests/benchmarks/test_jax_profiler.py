@@ -9,10 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from ml_switcheroo_ir import IRGraph, IRNode
 
-from tests.testing_utils import EagerTensorProtocol
-
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
+    from ml_switcheroo_compiler.backends.jax.profiler import JAXProfiler as _JAXProfilerType
 
 if "jax" in sys.modules:
     jax = sys.modules["jax"]
@@ -51,9 +49,9 @@ else:
 class _TestJaxProfilerExhaustiveState(typing.TypedDict, total=False):
     """Typed shared state for `_test_jax_profiler_exhaustive` split helpers."""
 
-    mock_dev_nostats: EagerTensorProtocol
-    mock_val: EagerTensorProtocol
-    profiler: EagerTensorProtocol
+    mock_dev_nostats: MagicMock
+    mock_val: MagicMock
+    profiler: _JAXProfilerType
 
 
 def _test_jax_profiler_exhaustive_part_1(_state: _TestJaxProfilerExhaustiveState) -> None:

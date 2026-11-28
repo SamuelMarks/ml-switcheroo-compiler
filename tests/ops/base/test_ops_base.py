@@ -22,7 +22,6 @@ from ml_switcheroo_compiler.ops.base import dispatch_eager, emit_ir_node
 from ml_switcheroo_compiler.ops.registry import _OP_REGISTRY, OpDef, get_op, register_op
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
-from tests.testing_utils import adapt_backend_module
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg, EagerTensorProtocol
@@ -515,7 +514,8 @@ def _test_opdef_call_tracing_sub_2(_state: _TestOpdefCallTracingState) -> None:
             assert t_out.device is dev
             assert t_out.shape == (3,)
             assert t_out.dtype == DType.Float32
-            nodes = list(adapt_backend_module(global_tracing_state.active_graph).require_symbol("nodes").values())
+            assert global_tracing_state.active_graph is not None
+            nodes = list(global_tracing_state.active_graph.nodes.values())
             assert len(nodes) == 1
             assert nodes[0].op_type == "TestTraceOp"
             assert nodes[0].inputs == ["in1"]

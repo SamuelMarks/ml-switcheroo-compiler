@@ -271,6 +271,17 @@ def test_load_yaml_config_fallback_and_unmapped_binop() -> None:
     endpoints = extract_endpoints_from_ast("a @ b")
     assert endpoints == []
 
+    from ml_switcheroo_compiler.backends.snapshot_grounding import SnapshotGroundingEngine
+    from scripts.validate_backend_mappings import _resolve_ecosystem_endpoint
+
+    eng = SnapshotGroundingEngine()
+    assert _resolve_ecosystem_endpoint(
+        "jax.numpy.linalg.matrix_power",
+        "jax",
+        ["jax", "numpy", "linalg", "matrix_power"],
+        eng,
+    )
+
 
 def test_main_block(capsys: pytest.CaptureFixture[str]) -> None:
     """Test execution of script as __main__.

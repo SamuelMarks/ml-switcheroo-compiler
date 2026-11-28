@@ -79,7 +79,13 @@ def _mock_mod_import(mod_obj: BackendArg) -> TypedVariadicCallable[BackendArg]:
 def test_get_exports_from_submodule() -> None:
     """Test retrieving exports from a submodule."""
     with patch("importlib.import_module") as mock_import:
-        mock_import.return_value.__all__ = ["A", "B"]
+
+        class MockAllMod(MockTestStub):
+            """Mock module with explicit __all__."""
+
+            __all__ = ["A", "B"]
+
+        mock_import.return_value = MockAllMod()
         assert ge._get_exports_from_submodule("foo") == ["A", "B"]
     with patch("importlib.import_module") as mock_import:
 
@@ -751,12 +757,85 @@ def test_ast_defines_non_module_symbol_and_submodule_shadowing(tmp_path: Path, m
     assert ge._ast_defines_non_module_symbol(str(mod_file), "annotated_val") is True
     assert ge._ast_defines_non_module_symbol(str(mod_file), "unshadowed_sub") is False
 
-    pkg_mod = types.ModuleType("fake_pkg_export_test")
-    pkg_mod.__file__ = str(mod_file)
+    import importlib.util
+
+    pkg_spec = importlib.util.spec_from_file_location("fake_pkg_export_test", str(mod_file))
+    assert pkg_spec is not None
+    pkg_mod = importlib.util.module_from_spec(pkg_spec)
+    monkeypatch.setitem(sys.modules, "fake_pkg_export_test", pkg_mod)
     monkeypatch.setitem(sys.modules, "fake_pkg_export_test.unshadowed_sub", types.ModuleType("unshadowed_sub"))
     monkeypatch.setitem(sys.modules, "fake_pkg_export_test.shadowed_fn", types.ModuleType("shadowed_fn"))
     assert ge._is_submodule_member(pkg_mod, "unshadowed_sub") is True
     assert ge._is_submodule_member(pkg_mod, "shadowed_fn") is False
+    monkeypatch.setattr(pkg_mod, "typing", typing, raising=False)
+    assert ge._is_submodule_member(pkg_mod, "typing") is True
+
+
+def test_module_source_and_ast_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify AST and module-source helper branches in ``scripts/generate_exports.py``.
+
+    Args:
+        tmp_path (Path): Temporary directory fixture.
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    import importlib.util
+    import sys
+
+    from ml_switcheroo_ir import Invalid
+
+    import scripts.verify_typeclasses as vt
+    from ml_switcheroo_compiler.core.errors import BackendCapabilityFault, CapabilityKind
+
+    bare_mod = types.ModuleType("nonexistent_bare_mod_xyz")
+    assert ge._module_source_path(bare_mod) is None
+    assert ge._module_source_path(123) is None
+    with patch("scripts.generate_exports.describe_module_name", return_value=""):
+        assert ge._module_source_path(bare_mod) is None
+    with patch("importlib.util.find_spec", side_effect=ValueError("bad spec")):
+        assert ge._module_source_path(bare_mod) is None
+
+    py_path = tmp_path / "sample_mod.py"
+    py_path.write_text('__all__ = ["b", "a"]\n', encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("sample_mod_ge", str(py_path))
+    assert spec is not None
+    real_mod = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "sample_mod_ge", real_mod)
+
+    with patch("scripts.generate_exports._module_source_path", return_value=str(py_path)):
+        assert ge._lookup_all_exports(real_mod) == ["a", "b"]
+        with patch("builtins.open", side_effect=OSError("disk err")):
+            assert ge._extract_mod_ast(real_mod) is None
+
+    assert ge._extract_mod_ast(real_mod, source_override="def broken(:\n") is None
+    assert ge._lookup_all_exports(bare_mod) is None
+
+    for snippet, expected in (
+        ("x = 1\n", None),
+        ('__all__: list[str] = ["c"]\n', ["c"]),
+        ("__all__: list[str]\n", None),
+        ("__all__ = x + y\n", []),
+        ("__all__ = 123\n", []),
+    ):
+        py_path.write_text(snippet, encoding="utf-8")
+        with patch("scripts.generate_exports._module_source_path", return_value=str(py_path)):
+            assert ge._lookup_all_exports(real_mod) == expected
+
+    discovered_ann = ge._discover_public_names(
+        bare_mod,
+        source_override="'doc'\nimport math\npub_ann: int = 1\ndef pub_fn() -> int:\n    return 1\n",
+    )
+    assert "pub_ann" in discovered_ann and "pub_fn" in discovered_ann and "math" in discovered_ann
+    assert ge._discover_public_names(bare_mod, source_override="def broken(:\n") == set()
+
+    fault = BackendCapabilityFault(
+        backend="ref",
+        missing_capability=CapabilityKind.CORE_EAGER,
+        op_type=None,
+        reason="law fail",
+    )
+    with patch("scripts.verify_typeclasses.verify_core_eager_algebraic_laws", return_value=Invalid((fault,))):
+        invalid_res = vt._verify_reference_core_eager_laws()
+        assert isinstance(invalid_res, Invalid) and len(invalid_res.errors) == 1
 
 
 def test_main_block(capsys: pytest.CaptureFixture[str]) -> None:

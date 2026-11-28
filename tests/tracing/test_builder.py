@@ -109,10 +109,10 @@ def test_builder_extract_constant() -> None:
     old_state = global_tracing_state
     pytest.MonkeyPatch().setattr(bmod, "global_tracing_state", FakeTracingState(), raising=False)
 
-    class ProxyT:
-        """Test class ProxyT."""
+    class ProxyTensor:
+        """Test class ProxyTensor."""
 
-        def __init__(self, id: str, shape: tuple[int, ...]) -> None:
+        def __init__(self, id: BackendArg, shape: BackendArg) -> None:
             """Test function __init__.
 
             Args:
@@ -121,10 +121,6 @@ def test_builder_extract_constant() -> None:
             """
             self.id = id
             self.shape = shape
-
-    ProxyT.__name__ = "ProxyTensor"
-    proxy_inst = ProxyT("proxy_id", (2,))
-    type(proxy_inst).__name__ = "ProxyTensor"
 
     class RealTensor:
         """Test class RealTensor."""
@@ -146,7 +142,7 @@ def test_builder_extract_constant() -> None:
             """
             return tuple(int(d) for d in extract_test_shape(self.data) if isinstance(d, int))
 
-    val: list[ProxyT | RealTensor] = [ProxyT("id_1", (1,)), RealTensor(123)]
+    val: list[ProxyTensor | RealTensor] = [ProxyTensor("id_1", (1,)), RealTensor(123)]
     (id1, shape1) = TracingNodeBuilder.extract_from_constant(val)
     assert isinstance(id1, list)
     assert id1[0] == "id_1"

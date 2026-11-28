@@ -8,13 +8,14 @@ from collections.abc import Mapping, Sequence
 
 from ml_switcheroo_ir import AttributeValue, LogicalNode
 
-from ml_switcheroo_compiler.backends.eager_registry import ShapeProtocol
 from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     IRAttrValue,
     OpValue,
     ShapeDim,
+    ShapeProtocol,
     ShapeTuple,
     is_backend_buffer,
     is_traced_data,
@@ -147,7 +148,7 @@ class TracingNodeBuilder:
         Returns:
             tuple[str | list[str], ShapeTuple | list[ShapeTuple]]: A tuple containing the node ID and its shape.
         """
-        if isinstance(a, (list, tuple)) and any(type(x).__name__ in ("ProxyTensor", "Tensor") for x in a):
+        if isinstance(a, (list, tuple)) and any(describe_type_name(x) in ("ProxyTensor", "Tensor") for x in a):
             ids: list[str] = []
             shapes: list[ShapeTuple] = []
             for x in a:

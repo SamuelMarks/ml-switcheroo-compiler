@@ -15,7 +15,6 @@ from ml_switcheroo_compiler.ir.core import ensure_attrs
 from tests.testing_utils import (
     BackendArg,
     EagerBoundCallable,
-    EagerTensorProtocol,
     MockGraphStub,
     MockNodeStub,
     NumpyTestArray,
@@ -552,11 +551,11 @@ def test_cpp_generate_no_graph() -> None:
 
 
 @patch("subprocess.run")
-def test_cpp_compile_load_failure(mock_run: EagerTensorProtocol) -> None:
+def test_cpp_compile_load_failure(mock_run: MagicMock) -> None:
     """Test function test_cpp_compile_load_failure.
 
     Args:
-        mock_run: Test parameter `mock_run`.
+        mock_run (MagicMock): Test parameter `mock_run`.
     """
     gen = CppGenerator(IRGraph())
     mock_run.return_value = MagicMock()
@@ -802,7 +801,7 @@ class _TestLlvmCppExecutionVerificationState(typing.TypedDict, total=False):
     runner: LLVMCPPRunner
     var: NumpyTestArray
     x_ln: NumpyTestArray
-    x_sl: EagerTensorProtocol
+    x_sl: NumpyTestArray
     y_ln: NumpyTestArray
 
 

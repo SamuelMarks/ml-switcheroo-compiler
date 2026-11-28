@@ -8,12 +8,11 @@ from collections.abc import Callable, Mapping, Sequence
 from ml_switcheroo_ir import LogicalGraph
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
-from ml_switcheroo_compiler.core.errors import AutodiffError
+from ml_switcheroo_compiler.core.errors import AutodiffError, describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     TypedVariadicCallable,
     VariadicCallableProtocol,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.interpreter.evaluator import InterpreterValue
@@ -141,8 +140,18 @@ def _as_mul_float(val: PrimalTree | OpValue | _MulFloatProtocol) -> _MulFloatPro
 
     Returns:
         _MulFloatProtocol: Verified multipliable operand.
+
+    Raises:
+        CompilerError: If ``val`` does not satisfy ``_MulFloatProtocol``.
     """
-    assert isinstance(val, _MulFloatProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    if not isinstance(val, _MulFloatProtocol):
+        raise_compiler_boundary(
+            Err(InvariantViolationFault(subsystem="grad.api", invariant="MulFloatProtocol", context=repr(type(val))))
+        )
     return val
 
 
@@ -159,7 +168,7 @@ def _as_sub_div(val: OpValue | _SubDivProtocol) -> _SubDivProtocol:
         TypeError: If ``val`` does not support subtraction.
     """
     if not isinstance(val, _SubDivProtocol):
-        raise TypeError(f"Output of type {type(val).__name__} does not support subtraction")
+        raise TypeError(f"Output of type {describe_type_name(val)} does not support subtraction")
     return val
 
 
@@ -171,8 +180,18 @@ def _as_div_float(val: OpValue | _DivFloatProtocol) -> _DivFloatProtocol:
 
     Returns:
         _DivFloatProtocol: Verified divisible difference.
+
+    Raises:
+        CompilerError: If ``val`` does not satisfy ``_DivFloatProtocol``.
     """
-    assert isinstance(val, _DivFloatProtocol)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    if not isinstance(val, _DivFloatProtocol):
+        raise_compiler_boundary(
+            Err(InvariantViolationFault(subsystem="grad.api", invariant="DivFloatProtocol", context=repr(type(val))))
+        )
     return val
 
 
@@ -327,7 +346,6 @@ def backward(tensor: Tensor | PrimalTree | OpValue, *args: OpValue, **kwargs: Op
         if grad_node_id in outputs_dict:
             grad_val = outputs_dict[grad_node_id]
             t = wrt_tensors[i]
-            assert isinstance(t, Tensor)
             t.grad = grad_val
 
 
@@ -549,9 +567,10 @@ def hook_gradient(tensor: PrimalTree, hook: DifferentiableFn) -> PrimalTree:
             tuple[PrimalTree]: 1-tuple containing the hooked gradient.
         """
         _ = res
-        _callable_fn_1: OpValue = hook
-        assert is_variadic_callable(_callable_fn_1)
-        out_g = _callable_fn_1(g_in)
+        from .utils import require_variadic_callable
+
+        callable_hook = require_variadic_callable(hook, "grad.api", "hook_gradient")
+        out_g = callable_hook(g_in)
         if out_g is None:
             return (g_in,)
         return (as_primal_tree(out_g),)
@@ -579,6 +598,7 @@ def jvp(
         AutodiffError: If symbolic or finite-difference differentiation fails in `jvp`.
     """
     from .jvp_vjp import jvp as _symbolic_jvp
+    from .utils import require_variadic_callable
 
     primals_tuple = tuple(primals)
     tangents_tuple = tuple(tangents)
@@ -590,9 +610,8 @@ def jvp(
             raise
         except (TypeError, ValueError, RuntimeError):
             pass
-    _callable_fn_2: OpValue = fun
-    assert is_variadic_callable(_callable_fn_2)
-    primal_out_raw = _callable_fn_2(*primals_tuple)
+    callable_fn = require_variadic_callable(fun, "grad.api", "jvp[finite_diff]")
+    primal_out_raw = callable_fn(*primals_tuple)
     primal_out = as_primal_tree(primal_out_raw)
 
     eps = 1e-5
@@ -607,9 +626,7 @@ def jvp(
                 raise AutodiffError(msg) from exc
         else:
             perturbed.append(p)
-    _callable_fn_3: OpValue = fun
-    assert is_variadic_callable(_callable_fn_3)
-    out_eps = _callable_fn_3(*perturbed)
+    out_eps = callable_fn(*perturbed)
     try:
         tangent_out: PrimalTree = _finite_diff_quotient(out_eps, primal_out_raw, eps)
     except (TypeError, ValueError, RuntimeError, ArithmeticError) as exc:

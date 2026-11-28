@@ -10,25 +10,25 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 
 import pydantic
-from ml_switcheroo_ir import LogicalGraph, LogicalNode, TensorSpec
+from ml_switcheroo_ir import LogicalGraph, LogicalNode, Result, TensorSpec
 
 from ml_switcheroo_compiler.backends.registry import BackendRegistry, get_active_backend
 from ml_switcheroo_compiler.core.config import ConfigContext, config
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, describe_type_name
 from ml_switcheroo_compiler.core.shape import (
     IRAttrValue,
     OpValue,
     VariadicCallableProtocol,
     is_traced_data,
-    is_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, increment_trace_count
-from ml_switcheroo_compiler.transforms import (
-    PassManager,
+from ml_switcheroo_compiler.transforms.pass_manager import PassManager
+from ml_switcheroo_compiler.transforms.passes import (
     common_subexpression_elimination_pass,
     constant_folding_pass,
     dead_code_elimination_pass,
@@ -356,13 +356,12 @@ def _trace_and_compile_jit(
                 else:
                     traced_leaves.append(leaf)
             unflat = tree_unflatten(dyn_treedef, traced_leaves)
-            assert isinstance(unflat, tuple) and len(unflat) == 2
-            traced_pos, traced_kw = unflat[0], unflat[1]
-            assert isinstance(traced_pos, list) and isinstance(traced_kw, dict)
+            from .utils import require_unflattened_args_kwargs, require_variadic_callable
+
+            traced_pos, traced_kw = require_unflattened_args_kwargs(unflat, "grad.jit")
             call_pos, call_kw = _merge_call_args(total_pos, static_pos, traced_pos, static_kw, traced_kw)
-            _callable_fn: OpValue = fun
-            assert is_variadic_callable(_callable_fn)
-            raw_out = _callable_fn(*call_pos, **call_kw)
+            callable_fn = require_variadic_callable(fun, "grad.jit", "_trace_and_compile_jit")
+            raw_out = callable_fn(*call_pos, **call_kw)
             out_leaves_raw, out_treedef = tree_flatten(raw_out)
         finally:
             captured = global_tracing_state.stop_tracing()
@@ -457,12 +456,12 @@ def _build_jit_cache_key(
     leaf_sigs = tuple(
         ("T", leaf.shape, str(leaf.dtype), str(leaf.device))
         if isinstance(leaf, Tensor)
-        else ("S", type(leaf).__name__, repr(leaf))
+        else ("S", describe_type_name(leaf), repr(leaf))
         for leaf in dyn_leaves
     )
     static_sig = (
-        tuple((idx, type(v).__name__, repr(v)) for idx, v in static_pos),
-        tuple((k, type(static_kw[k]).__name__, repr(static_kw[k])) for k in sorted(static_kw)),
+        tuple((idx, describe_type_name(v), repr(v)) for idx, v in static_pos),
+        tuple((k, describe_type_name(static_kw[k]), repr(static_kw[k])) for k in sorted(static_kw)),
     )
     return repr((id(fun), static_sig, repr(dyn_treedef), leaf_sigs, target_backend, cfg.device, cfg.keep_unused))
 
@@ -494,46 +493,57 @@ def jit(
 
         Returns:
             PrimalTree: Result of evaluating `fun(*args, **kwargs)`.
+
+        Raises:
+            CompilerError: If JIT tracing, compilation, or execution fails.
         """
-        _callable_fn_1: OpValue = fun
-        assert is_variadic_callable(_callable_fn_1)
-        if global_tracing_state.is_tracing:
-            return as_primal_tree(_callable_fn_1(*args, **kwargs))
-        if is_jit_disabled() or cfg.inline:
-            with ConfigContext(eager_mode=True):
-                return as_primal_tree(_callable_fn_1(*args, **kwargs))
+        from ml_switcheroo_ir import Err, Ok
 
-        static_pos, dyn_pos, static_kw, dyn_kw = _partition_call_args(args, kwargs, cfg)
-        dyn_leaves, dyn_treedef = tree_flatten((dyn_pos, dyn_kw))
-        if not any(isinstance(leaf, Tensor) for leaf in dyn_leaves):
-            return as_primal_tree(_callable_fn_1(*args, **kwargs))
+        from ml_switcheroo_compiler.core.errors import CompilerError, raise_compiler_boundary
 
-        target_backend = (
-            cfg.backend
-            if cfg.backend is not None
-            else str(config.backend or get_active_backend().backend_name or "numpy")
-        )
-        cache_key = _build_jit_cache_key(fun, static_pos, static_kw, dyn_leaves, dyn_treedef, cfg, target_backend)
-        with _JIT_CACHE_LOCK:
-            cached = _JIT_CACHE.get(cache_key)
-            if cached is not None:
-                _JIT_CACHE.move_to_end(cache_key)
-        if cached is None:
-            cached = _trace_and_compile_jit(
-                fun,
-                len(args),
-                static_pos,
-                static_kw,
-                dyn_leaves,
-                dyn_treedef,
-                cfg,
-                target_backend,
+        from .utils import require_variadic_callable
+
+        try:
+            callable_fn = require_variadic_callable(fun, "grad.jit", "jit.__call__")
+            if global_tracing_state.is_tracing:
+                return raise_compiler_boundary(Ok(as_primal_tree(callable_fn(*args, **kwargs))))
+            if is_jit_disabled() or cfg.inline:
+                with ConfigContext(eager_mode=True):
+                    return raise_compiler_boundary(Ok(as_primal_tree(callable_fn(*args, **kwargs))))
+
+            static_pos, dyn_pos, static_kw, dyn_kw = _partition_call_args(args, kwargs, cfg)
+            dyn_leaves, dyn_treedef = tree_flatten((dyn_pos, dyn_kw))
+            if not any(isinstance(leaf, Tensor) for leaf in dyn_leaves):
+                return raise_compiler_boundary(Ok(as_primal_tree(callable_fn(*args, **kwargs))))
+
+            target_backend = (
+                cfg.backend
+                if cfg.backend is not None
+                else str(config.backend or get_active_backend().backend_name or "numpy")
             )
+            cache_key = _build_jit_cache_key(fun, static_pos, static_kw, dyn_leaves, dyn_treedef, cfg, target_backend)
             with _JIT_CACHE_LOCK:
-                _JIT_CACHE[cache_key] = cached
-                while len(_JIT_CACHE) > _MAX_JIT_CACHE_ENTRIES:
-                    _JIT_CACHE.popitem(last=False)
-        return _execute_compiled_jit(cached, dyn_leaves)
+                cached = _JIT_CACHE.get(cache_key)
+                if cached is not None:
+                    _JIT_CACHE.move_to_end(cache_key)
+            if cached is None:
+                cached = _trace_and_compile_jit(
+                    fun,
+                    len(args),
+                    static_pos,
+                    static_kw,
+                    dyn_leaves,
+                    dyn_treedef,
+                    cfg,
+                    target_backend,
+                )
+                with _JIT_CACHE_LOCK:
+                    _JIT_CACHE[cache_key] = cached
+                    while len(_JIT_CACHE) > _MAX_JIT_CACHE_ENTRIES:
+                        _JIT_CACHE.popitem(last=False)
+            return raise_compiler_boundary(Ok(_execute_compiled_jit(cached, dyn_leaves)))
+        except CompilerError as exc:
+            return raise_compiler_boundary(Err(exc.domain_error))
 
     return wrapped
 
@@ -581,6 +591,58 @@ def _leaf_to_symbolic_tracer(leaf: OpValue, idx: int) -> OpValue:
     return Tensor(ProxyTensor(id=inp_id, shape=shape, dtype=dtype_str), t_cfg)
 
 
+def eval_shape_result(
+    fun: DifferentiableFn,
+    *args: OpValue,
+    **kwargs: OpValue,
+) -> Result[CompilerDomainError, PrimalTree]:
+    """Infer output shapes/dtypes symbolically returning ``Result[CompilerDomainError, PrimalTree]``.
+
+    Args:
+        fun (DifferentiableFn): Function to trace symbolically.
+        *args (OpValue): Positional input descriptors or values.
+        **kwargs (OpValue): Keyword input descriptors or values.
+
+    Returns:
+        Result[CompilerDomainError, PrimalTree]: ``Ok(spec_pytree)`` or ``Err(CompilerDomainError)``.
+    """
+    from ml_switcheroo_ir import Err, Ok
+
+    from ml_switcheroo_compiler.core.errors import CompilerError
+
+    from .utils import require_unflattened_args_kwargs, require_variadic_callable
+
+    try:
+        callable_fn = require_variadic_callable(fun, "grad.jit", "eval_shape")
+        in_leaves, in_treedef = tree_flatten((list(args), dict(kwargs)))
+        if not any(_is_symbolic_shape_descriptor(leaf) for leaf in in_leaves):
+            return Ok(as_primal_tree(callable_fn(*args, **kwargs)))
+
+        with ConfigContext(eager_mode=False):
+            global_tracing_state.start_tracing(name="EvalShape")
+            try:
+                sym_leaves = [_leaf_to_symbolic_tracer(leaf, idx) for idx, leaf in enumerate(in_leaves)]
+                unflat = tree_unflatten(in_treedef, sym_leaves)
+                sym_args, sym_kwargs = require_unflattened_args_kwargs(unflat, "grad.jit.eval_shape")
+                raw_out = callable_fn(*sym_args, **sym_kwargs)
+                out_leaves, out_treedef = tree_flatten(raw_out)
+            finally:
+                global_tracing_state.stop_tracing()
+
+        spec_leaves: list[OpValue] = [
+            TensorSpec(
+                shape=tuple(int(d) if isinstance(d, int) else str(d) for d in leaf.shape),
+                dtype=leaf.dtype.value,
+            )
+            if isinstance(leaf, Tensor)
+            else leaf
+            for leaf in out_leaves
+        ]
+        return Ok(as_primal_tree(tree_unflatten(out_treedef, spec_leaves)))
+    except CompilerError as exc:
+        return Err(exc.domain_error)
+
+
 def eval_shape(
     fun: DifferentiableFn,
     *args: OpValue,
@@ -594,42 +656,19 @@ def eval_shape(
     with no tensor descriptors, `fun(*args, **kwargs)` is evaluated directly.
 
     Args:
-        fun (DifferentiableFn): Function whose output shapes and dtypes are queried.
-        *args (OpValue): Positional arguments or abstract shape/dtype descriptors (`TensorSpec`/`TensorConfig`).
-        **kwargs (OpValue): Keyword arguments or abstract shape/dtype descriptors.
+        fun (DifferentiableFn): Function to trace symbolically.
+        *args (OpValue): Positional input descriptors or values.
+        **kwargs (OpValue): Keyword input descriptors or values.
 
     Returns:
         PrimalTree: PyTree of `TensorSpec` descriptors (symbolic mode) or direct scalar result.
+
+    Raises:
+        CompilerError: If symbolic tracing or PyTree reconstruction fails.
     """
-    _callable_fn_1: OpValue = fun
-    assert is_variadic_callable(_callable_fn_1)
-    in_leaves, in_treedef = tree_flatten((list(args), dict(kwargs)))
-    if not any(_is_symbolic_shape_descriptor(leaf) for leaf in in_leaves):
-        return as_primal_tree(_callable_fn_1(*args, **kwargs))
+    from ml_switcheroo_compiler.core.errors import raise_compiler_boundary
 
-    with ConfigContext(eager_mode=False):
-        global_tracing_state.start_tracing(name="EvalShape")
-        try:
-            sym_leaves = [_leaf_to_symbolic_tracer(leaf, idx) for idx, leaf in enumerate(in_leaves)]
-            unflat = tree_unflatten(in_treedef, sym_leaves)
-            assert isinstance(unflat, tuple) and len(unflat) == 2
-            sym_args, sym_kwargs = unflat[0], unflat[1]
-            assert isinstance(sym_args, list) and isinstance(sym_kwargs, dict)
-            raw_out = _callable_fn_1(*sym_args, **sym_kwargs)
-            out_leaves, out_treedef = tree_flatten(raw_out)
-        finally:
-            global_tracing_state.stop_tracing()
-
-    spec_leaves: list[OpValue] = [
-        TensorSpec(
-            shape=tuple(int(d) if isinstance(d, int) else str(d) for d in leaf.shape),
-            dtype=leaf.dtype.value,
-        )
-        if isinstance(leaf, Tensor)
-        else leaf
-        for leaf in out_leaves
-    ]
-    return as_primal_tree(tree_unflatten(out_treedef, spec_leaves))
+    return raise_compiler_boundary(eval_shape_result(fun, *args, **kwargs))
 
 
 __all__ = [

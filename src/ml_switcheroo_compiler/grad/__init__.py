@@ -31,7 +31,7 @@ from .jit import (
     jit,
 )
 from .jvp_vjp import (
-    CustomJVPFunction,  # noqa: F401
+    CustomJVPFunction,
     custom_jvp,
     hessian,
     hvp,
@@ -69,6 +69,7 @@ from .utils import (
 )
 
 __all__ = [
+    "CustomJVPFunction",
     "CustomVJPFunction",
     "DEFAULT_GRAD_EPSILON",
     "DifferentiableOpDictionary",

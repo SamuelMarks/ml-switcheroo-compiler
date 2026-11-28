@@ -7,15 +7,16 @@ import random
 from collections.abc import Iterator, Sequence, Sized
 from enum import Enum
 
-from ml_switcheroo_compiler.backends.registry import ShapeProtocol
 from ml_switcheroo_compiler.core.config import ConfigContext
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import require_instance
 from ml_switcheroo_compiler.core.shape import (
     IRAttrValue,
     OpValue,
     ShapeDim,
+    ShapeProtocol,
     extract_int_shape,
-    is_variadic_callable,
+    require_variadic_callable,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 
@@ -29,8 +30,7 @@ def _ensure_dataset_tensor(val: OpValue) -> Tensor:
     Returns:
         Tensor: Narrowed Tensor instance.
     """
-    assert isinstance(val, Tensor)
-    return val
+    return require_instance(val, Tensor, "core.dataset", "_ensure_dataset_tensor")
 
 
 def _extract_dataset_shape(seq: Sequence[ShapeDim]) -> tuple[int, ...]:
@@ -493,8 +493,7 @@ class Dataset:
                 batch_tuple: tuple[Tensor, ...] = tuple(batch_tensors)
 
             if self._map_func is not None:
-                _callable_fn_1: OpValue = self._map_func
-                assert is_variadic_callable(_callable_fn_1)
+                _callable_fn_1 = require_variadic_callable(self._map_func, "core.dataset", "_map_func")
                 mapped: OpValue = _callable_fn_1(*batch_tensors)
                 yield (
                     tuple(_ensure_dataset_tensor(x) for x in mapped)

@@ -82,7 +82,7 @@ def _np_tensor_scatter_add(
             adapt_backend_module(backend_module).require_symbol("array")(indices), -1, 0
         )
     )
-    adapt_backend_module(backend_module).require_symbol("add").at(
+    adapt_backend_module(backend_module).require_op("add.at")(
         res, idx, adapt_backend_module(backend_module).require_symbol("array")(updates)
     )
     return _ensure_arr(res)
@@ -112,7 +112,7 @@ def _np_tensor_scatter_max(
             adapt_backend_module(backend_module).require_symbol("array")(indices), -1, 0
         )
     )
-    adapt_backend_module(backend_module).require_symbol("maximum").at(
+    adapt_backend_module(backend_module).require_op("maximum.at")(
         res, idx, adapt_backend_module(backend_module).require_symbol("array")(updates)
     )
     return _ensure_arr(res)
@@ -142,7 +142,7 @@ def _np_tensor_scatter_min(
             adapt_backend_module(backend_module).require_symbol("array")(indices), -1, 0
         )
     )
-    adapt_backend_module(backend_module).require_symbol("minimum").at(
+    adapt_backend_module(backend_module).require_op("minimum.at")(
         res, idx, adapt_backend_module(backend_module).require_symbol("array")(updates)
     )
     return _ensure_arr(res)

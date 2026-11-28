@@ -60,10 +60,12 @@ def _conv_fixed_rank(
     Returns:
         OpValue: Convolved output tensor.
     """
+    from ml_switcheroo_compiler.core.errors import require_instance
+
     if config_obj is None:
         config_obj = _build_conv_config(kwargs, dimension_numbers)
-    assert isinstance(config_obj, ConvConfig)
-    return conv_general_dilated(lhs, rhs, config_obj)
+    checked_cfg = require_instance(config_obj, ConvConfig, "ops.nn.conv", "_conv_fixed_rank")
+    return conv_general_dilated(lhs, rhs, checked_cfg)
 
 
 def _conv_transpose_op(
@@ -144,10 +146,12 @@ def depthwise_conv1d(
     Returns:
         OpValue: 1D depthwise convolution output tensor.
     """
+    from ml_switcheroo_compiler.core.errors import require_instance
+
     dimension_numbers = ((0, 2, 1), (2, 1, 0), (0, 2, 1))
     rhs_reshaped, resolved_cfg = _prepare_depthwise_conv(lhs, rhs, 1, dimension_numbers, config_obj, **kwargs)
-    assert isinstance(resolved_cfg, ConvConfig)
-    return conv_general_dilated(lhs, ensure_tensor(rhs_reshaped), resolved_cfg)
+    checked_cfg = require_instance(resolved_cfg, ConvConfig, "ops.nn.conv", "depthwise_conv1d")
+    return conv_general_dilated(lhs, ensure_tensor(rhs_reshaped), checked_cfg)
 
 
 def separable_conv1d(
@@ -233,10 +237,12 @@ def depthwise_conv2d(
     Returns:
         OpValue: 2D depthwise convolution output tensor.
     """
+    from ml_switcheroo_compiler.core.errors import require_instance
+
     dimension_numbers = ((0, 3, 1, 2), (3, 2, 0, 1), (0, 3, 1, 2))
     rhs_reshaped, resolved_cfg = _prepare_depthwise_conv(lhs, rhs, 2, dimension_numbers, config_obj, **kwargs)
-    assert isinstance(resolved_cfg, ConvConfig)
-    return conv_general_dilated(lhs, ensure_tensor(rhs_reshaped), resolved_cfg)
+    checked_cfg = require_instance(resolved_cfg, ConvConfig, "ops.nn.conv", "depthwise_conv2d")
+    return conv_general_dilated(lhs, ensure_tensor(rhs_reshaped), checked_cfg)
 
 
 def separable_conv2d(

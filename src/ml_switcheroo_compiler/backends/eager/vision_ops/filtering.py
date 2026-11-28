@@ -5,8 +5,7 @@ from __future__ import annotations
 import types
 import typing
 
-from ml_switcheroo_compiler.backends.eager import median_filter_eager
-from ml_switcheroo_compiler.backends.eager.signal import gaussian_blur_eager
+from ml_switcheroo_compiler.backends.eager.signal import gaussian_blur_eager, median_filter_eager
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,

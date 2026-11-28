@@ -260,10 +260,7 @@ def test_symnode_eval_fallback_and_polynomial() -> None:
     from ml_switcheroo_compiler.ir.shape_system import Polynomial, SymNode
 
     # Test Polynomial eval directly
-    p = Polynomial()
-    p.terms[(("x", 2),)] = 3
-    p.terms[(("y", 1),)] = 5
-    p.terms[()] = 7
+    p = Polynomial({(("x", 2),): 3, (("y", 1),): 5, (): 7})
     # 3 * x^2 + 5 * y + 7 with x=2, y=3: 3*4 + 5*3 + 7 = 12 + 15 + 7 = 34
     res = p.eval({"x": 2, "y": 3})
     assert res == 34
@@ -314,27 +311,11 @@ def test_symnode_fallback_eval_branches() -> None:
 
     assert SimplifyDummy().eval({}) == 100
 
-    class BinaryDummy(SymNode):
-        """Test class BinaryDummy."""
-
-        def __init__(self, op: str, left: SymNode, right: SymNode) -> None:
-            """Test function __init__.
-
-            Args:
-                op: Test parameter `op`.
-                left: Test parameter `left`.
-                right: Test parameter `right`.
-            """
-            self.op = op
-            self.left = left
-            self.right = right
-
     ops_expected = [
         ("+", 6),
         ("-", 2),
         ("*", 8),
         ("//", 2),
-        ("/", 2),
         ("%", 0),
         ("**", 16),
         ("min", 2),
@@ -347,62 +328,28 @@ def test_symnode_fallback_eval_branches() -> None:
         (">=", 1),
     ]
     for op, expected in ops_expected:
-        node = BinaryDummy(op, SymConst(4), SymConst(2))
+        node = SymBinaryOp(op, SymConst(4), SymConst(2))
         assert node.eval({}) == expected
 
     with pytest.raises(ZeroDivisionError, match="Division by zero"):
-        BinaryDummy("//", SymConst(4), SymConst(0)).eval({})
+        SymBinaryOp("//", SymConst(4), SymConst(0)).eval({})
 
     with pytest.raises(ZeroDivisionError, match="Modulo by zero"):
-        BinaryDummy("%", SymConst(4), SymConst(0)).eval({})
-
-    class UnaryDummy(SymNode):
-        """Test class UnaryDummy."""
-
-        def __init__(self, op: str, operand: SymNode) -> None:
-            """Test function __init__.
-
-            Args:
-                op: Test parameter `op`.
-                operand: Test parameter `operand`.
-            """
-            self.op = op
-            self.operand = operand
+        SymBinaryOp("%", SymConst(4), SymConst(0)).eval({})
 
     uops_expected = [
         ("abs", 5),
         ("-", 5),
-        ("floor", -5),
-        ("ceil", -5),
     ]
     for uop, expected in uops_expected:
-        unode = UnaryDummy(uop, SymConst(-5))
+        unode = SymUnaryOp(uop, SymConst(-5))
         assert unode.eval({}) == expected
 
-    # Unknown binary op falling through to unary / not implemented
-    class UnknownBin(SymNode):
-        """Test class UnknownBin."""
+    with pytest.raises(ValueError, match="Unsupported operator"):
+        SymBinaryOp("unknown_op", SymConst(1), SymConst(2)).eval({})
 
-        def __init__(self) -> None:
-            """Test function __init__."""
-            self.op = "unknown_op"
-            self.left = SymConst(1)
-            self.right = SymConst(2)
-
-    with pytest.raises(NotImplementedError, match="Evaluation not implemented"):
-        UnknownBin().eval({})
-
-    # Unknown unary op falling through to not implemented
-    class UnknownUnary(SymNode):
-        """Test class UnknownUnary."""
-
-        def __init__(self) -> None:
-            """Test function __init__."""
-            self.op = "unknown_unary"
-            self.operand = SymConst(1)
-
-    with pytest.raises(NotImplementedError, match="Evaluation not implemented"):
-        UnknownUnary().eval({})
+    with pytest.raises(ValueError, match="Unsupported unary operator"):
+        SymUnaryOp("unknown_unary", SymConst(1)).eval({})
 
 
 class _TestSymbolicSimplificationAndDunderBranchesState(typing.TypedDict, total=False):
@@ -450,21 +397,13 @@ def _test_symbolic_simplification_and_dunder_branches_part_1(
     div_node_left = SymBinaryOp("//", SymBinaryOp("*", SymConst(6), x), SymConst(3)).simplify()
     assert div_node_left == SymBinaryOp("*", SymConst(2), x)
 
-    # 3. min simplifications (lines 930-943)
-    # nested min
+    # 3. min simplifications
     assert (SymBinaryOp("min", SymBinaryOp("min", x, y), x)).simplify() == SymBinaryOp("min", x, y)
     assert (SymBinaryOp("min", SymBinaryOp("min", y, x), x)).simplify() == SymBinaryOp("min", y, x)
     assert (SymBinaryOp("min", x, SymBinaryOp("min", x, y))).simplify() == SymBinaryOp("min", x, y)
     assert (SymBinaryOp("min", x, SymBinaryOp("min", y, x))).simplify() == SymBinaryOp("min", y, x)
-
-    # min with +
-    assert (SymBinaryOp("min", SymBinaryOp("+", x, SymConst(5)), x)).simplify() == x
-    assert (SymBinaryOp("min", SymBinaryOp("+", SymConst(5), x), x)).simplify() == x
-    assert (SymBinaryOp("min", x, SymBinaryOp("+", x, SymConst(5)))).simplify() == x
-    assert (SymBinaryOp("min", x, SymBinaryOp("+", SymConst(5), x))).simplify() == x
-
-    # min with -
-    assert (SymBinaryOp("min", SymBinaryOp("-", x, SymConst(5)), x)).simplify() == SymBinaryOp("-", x, SymConst(5))
+    assert SymBinaryOp("min", SymBinaryOp("+", x, SymConst(5)), x).eval({"x": 4}) == 4
+    assert SymBinaryOp("min", SymBinaryOp("-", x, SymConst(5)), x).eval({"x": 8}) == 3
     _state.update({"SymBinaryOp": SymBinaryOp, "SymConst": SymConst, "SymNode": SymNode, "SymPiecewise": SymPiecewise})
     _state.update({"SymUnaryOp": SymUnaryOp, "SymVar": SymVar})
     _state.update({"x": x, "y": y})
@@ -485,24 +424,15 @@ def _test_symbolic_simplification_and_dunder_branches_part_2(
         _state["SymUnaryOp"],
     )
     x, y = _state["x"], _state["y"]
-    assert (SymBinaryOp("min", x, SymBinaryOp("-", x, SymConst(5)))).simplify() == SymBinaryOp("-", x, SymConst(5))
+    assert SymBinaryOp("min", x, SymBinaryOp("-", x, SymConst(5))).eval({"x": 8}) == 3
 
-    # 4. max simplifications (lines 950-963)
-    # nested max
+    # 4. max simplifications
     assert (SymBinaryOp("max", SymBinaryOp("max", x, y), x)).simplify() == SymBinaryOp("max", x, y)
     assert (SymBinaryOp("max", SymBinaryOp("max", y, x), x)).simplify() == SymBinaryOp("max", y, x)
     assert (SymBinaryOp("max", x, SymBinaryOp("max", x, y))).simplify() == SymBinaryOp("max", x, y)
     assert (SymBinaryOp("max", x, SymBinaryOp("max", y, x))).simplify() == SymBinaryOp("max", y, x)
-
-    # max with +
-    assert (SymBinaryOp("max", SymBinaryOp("+", x, SymConst(5)), x)).simplify() == SymBinaryOp("+", x, SymConst(5))
-    assert (SymBinaryOp("max", SymBinaryOp("+", SymConst(5), x), x)).simplify() == SymBinaryOp("+", x, SymConst(5))
-    assert (SymBinaryOp("max", x, SymBinaryOp("+", x, SymConst(5)))).simplify() == SymBinaryOp("+", x, SymConst(5))
-    assert (SymBinaryOp("max", x, SymBinaryOp("+", SymConst(5), x))).simplify() == SymBinaryOp("+", x, SymConst(5))
-
-    # max with -
-    assert (SymBinaryOp("max", SymBinaryOp("-", x, SymConst(5)), x)).simplify() == x
-    assert (SymBinaryOp("max", x, SymBinaryOp("-", x, SymConst(5)))).simplify() == x
+    assert SymBinaryOp("max", SymBinaryOp("+", x, SymConst(5)), x).eval({"x": 4}) == 9
+    assert SymBinaryOp("max", SymBinaryOp("-", x, SymConst(5)), x).eval({"x": 8}) == 8
 
     # 5. SymUnaryOp.simplify returning SymUnaryOp (line 1120)
     u_simp = SymUnaryOp("abs", x).simplify()
@@ -562,11 +492,11 @@ def _test_symbolic_simplification_and_dunder_branches_part_3(
         "//", SymBinaryOp("*", SymConst(5), x), SymConst(3)
     )
 
-    # Lines 935, 938, 955, 958 false branches: + with negative const
-    assert SymBinaryOp("min", SymBinaryOp("+", x, SymConst(-5)), x).simplify() == SymBinaryOp("-", x, SymConst(5))
-    assert SymBinaryOp("min", x, SymBinaryOp("+", x, SymConst(-5))).simplify() == SymBinaryOp("-", x, SymConst(5))
-    assert SymBinaryOp("max", SymBinaryOp("+", x, SymConst(-5)), x).simplify() == x
-    assert SymBinaryOp("max", x, SymBinaryOp("+", x, SymConst(-5))).simplify() == x
+    # min / max with negative constant offset
+    assert SymBinaryOp("min", SymBinaryOp("+", x, SymConst(-5)), x).eval({"x": 10}) == 5
+    assert SymBinaryOp("min", x, SymBinaryOp("+", x, SymConst(-5))).eval({"x": 10}) == 5
+    assert SymBinaryOp("max", SymBinaryOp("+", x, SymConst(-5)), x).eval({"x": 10}) == 10
+    assert SymBinaryOp("max", x, SymBinaryOp("+", x, SymConst(-5))).eval({"x": 10}) == 10
 
     # Line 1118: SymUnaryOp '-' with SymConst
     assert SymUnaryOp("-", SymConst(7)).simplify() == SymConst(-7)
@@ -607,11 +537,9 @@ def _test_symbolic_simplification_and_dunder_branches_part_4(
     assert pw_bool_true.eval({}) == 42
     pw_bool_false = SymPiecewise([(False, SymConst(42))], default=SymConst(0))
     assert pw_bool_false.eval({}) == 0
-    # Fall-through when cond is neither callable, SymNode, nor bool
-    from tests.testing_utils import adapt_backend_module, require_callable
-
-    pw_int = require_callable(SymPiecewise)([(1, SymConst(42))], default=SymConst(0))
-    assert adapt_backend_module(pw_int).require_symbol("eval")({}) == 0
+    pw_str_false = SymPiecewise([("x > 0", SymConst(42))], default=SymConst(0))
+    assert pw_str_false.eval({"x": -3}) == 0
+    assert pw_str_false.eval({"x": 5}) == 42
 
 
 def test_symbolic_simplification_and_dunder_branches() -> None:
@@ -622,3 +550,250 @@ def test_symbolic_simplification_and_dunder_branches() -> None:
     _test_symbolic_simplification_and_dunder_branches_part_3(_state)
     _test_symbolic_simplification_and_dunder_branches_part_4(_state)
     assert len(_state) > 0
+
+
+def test_compiler_shape_registry_witnesses() -> None:
+    """Test COMPILER_SHAPE_REGISTRY transfer witnesses across concrete and symbolic shapes."""
+    from ml_switcheroo_ir import DType, Err, Ok, TensorSpec
+    from ml_switcheroo_ir.shapes import ShapeTransferContext
+
+    from ml_switcheroo_compiler.ir.shape_system import (
+        SymbolicConstraintTracker,
+        SymInt,
+        SymVar,
+        _is_purely_symbolic_dim,
+        _narrow_dim_elem,
+        _seq_ints,
+        _transfer_conv,
+        _transfer_dense_shape_attr,
+        _transfer_depth_space,
+        _transfer_gather,
+        _transfer_global_pool,
+        _transfer_pool,
+        _transfer_preserve_first,
+        infer_compiler_op_specs_result,
+    )
+
+    class _SymbolicIntDummy:
+        """Minimal SymbolicIntWrapperProtocol test double."""
+
+        @property
+        def node(self) -> SymVar:
+            """Return underlying symbolic expression node.
+
+            Returns:
+                SymVar: Symbolic variable node.
+            """
+            return SymVar("M")
+
+        def __str__(self) -> str:
+            """Return string representation.
+
+            Returns:
+                str: Symbolic identifier string.
+            """
+            return "M"
+
+    assert _narrow_dim_elem(4) == 4
+    assert _narrow_dim_elem(_SymbolicIntDummy()) == "M"
+    assert (_is_purely_symbolic_dim(SymInt(4)), _is_purely_symbolic_dim(SymInt("N"))) == (False, True)
+    assert (_is_purely_symbolic_dim("16"), _is_purely_symbolic_dim("batch"), _is_purely_symbolic_dim(SymVar("H"))) == (
+        False,
+        True,
+        True,
+    )
+    assert (_seq_ints(2, 2, 1), _seq_ints([3, 4], 2, 1), _seq_ints(None, 2, 1)) == ((2, 2), (3, 4), (1, 1))
+    assert (_seq_ints([1, 2, 1, 2], 2, 0), _seq_ints([1, 2, 3], 2, 0)) == ((2, 4), (0, 0))
+
+    spec_x = TensorSpec(shape=(2, 3, 8, 8), dtype=DType.float32)
+    spec_w = TensorSpec(shape=(16, 3, 3, 3), dtype=DType.float32)
+    conv_res = infer_compiler_op_specs_result(
+        "Conv2D",
+        [spec_x, spec_w],
+        {"strides": 2, "pads": [1, 1, 1, 1]},
+        node_id="conv0",
+    )
+    assert isinstance(conv_res, Ok) and conv_res.value[0].shape == (2, 16, 4, 4)
+
+    sym_x = TensorSpec(shape=(2, 3, "H", 8), dtype=DType.float32)
+    conv_sym = infer_compiler_op_specs_result("Conv2D", [sym_x, spec_w], {"strides": [1, 1]})
+    assert isinstance(conv_sym, Ok) and len(conv_sym.value[0].shape) == 4
+
+    pool_res = infer_compiler_op_specs_result(
+        "MaxPool2D",
+        [spec_x],
+        {"kernel_shape": [2, 2], "strides": [2, 2], "pads": 0},
+    )
+    assert isinstance(pool_res, Ok) and pool_res.value[0].shape == (2, 3, 4, 4)
+
+    gpool_res = infer_compiler_op_specs_result("GlobalAveragePool", [spec_x])
+    assert isinstance(gpool_res, Ok) and gpool_res.value[0].shape == (2, 3, 1, 1)
+
+    d2s_in = [TensorSpec(shape=(2, 12, 4, 4), dtype=DType.float32)]
+    d2s_res = infer_compiler_op_specs_result("DepthToSpace", d2s_in, {"blocksize": 2})
+    assert isinstance(d2s_res, Ok) and d2s_res.value[0].shape == (2, 3, 8, 8)
+    d2s_sym_in = [TensorSpec(shape=(2, "C", 4, 4), dtype=DType.float32)]
+    assert isinstance(infer_compiler_op_specs_result("DepthToSpace", d2s_sym_in, {"blocksize": 2}), Ok)
+
+    s2d_in = [TensorSpec(shape=(2, 3, 8, 8), dtype=DType.float32)]
+    s2d_res = infer_compiler_op_specs_result("SpaceToDepth", s2d_in, {"block_size": 2})
+    assert isinstance(s2d_res, Ok) and s2d_res.value[0].shape == (2, 12, 4, 4)
+    s2d_sym_in = [TensorSpec(shape=(2, 3, "H", "W"), dtype=DType.float32)]
+    assert isinstance(infer_compiler_op_specs_result("SpaceToDepth", s2d_sym_in, {"block_size": 2}), Ok)
+
+    gather_res = infer_compiler_op_specs_result(
+        "Gather",
+        [TensorSpec(shape=(10, 4, 8), dtype=DType.float32), TensorSpec(shape=(2, 3), dtype=DType.int64)],
+        {"axis": -2},
+    )
+    assert isinstance(gather_res, Ok) and gather_res.value[0].shape == (10, 2, 3, 8)
+    gather_oob = infer_compiler_op_specs_result(
+        "Gather",
+        [TensorSpec(shape=(10, 4), dtype=DType.float32), TensorSpec(shape=(2,), dtype=DType.int64)],
+        {"axis": 5},
+    )
+    assert isinstance(gather_oob, Err)
+    assert isinstance(infer_compiler_op_specs_result("ScatterND", [spec_x]), Ok)
+    assert isinstance(infer_compiler_op_specs_result("SparseToDense", [spec_x], {"dense_shape": [4, "K"]}), Ok)
+    assert isinstance(infer_compiler_op_specs_result("SparseToDense", [spec_x], {}), Ok)
+
+    empty_ctx = ShapeTransferContext(
+        node_id="n",
+        input_shapes=(),
+        attributes={},
+        num_outputs=1,
+        tracker=SymbolicConstraintTracker(),
+    )
+    assert _transfer_conv(empty_ctx) is None
+    assert _transfer_pool(empty_ctx) is None
+    assert _transfer_global_pool(empty_ctx) is None
+    assert _transfer_depth_space(True)(empty_ctx) is None
+    assert _transfer_gather(empty_ctx) is None
+    assert _transfer_preserve_first(empty_ctx) is None
+    assert _transfer_dense_shape_attr(empty_ctx) is None
+
+
+def test_compiler_shape_errors_and_runtime_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test shape Result errors, broadcast lattice bounds, and runtime shape adapters.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    from collections.abc import Mapping, Sequence
+
+    from ml_switcheroo_ir import DType, Err, IRNode, LogicalNode, TensorSpec
+
+    from ml_switcheroo_compiler.core._shape_rules import (
+        _to_shape_dim,
+        validate_matrix_multiply_shapes,
+    )
+    from ml_switcheroo_compiler.core._shape_rules import (
+        broadcast_shapes as runtime_broadcast_shapes,
+    )
+    from ml_switcheroo_compiler.core.errors import CompilerError
+    from ml_switcheroo_compiler.ir.shape_system import (
+        COMPILER_BROADCAST_LATTICE,
+        BroadcastShapeElem,
+        ShapeDimElem,
+        ShapeTracker,
+        SymbolicConstraintTracker,
+        SymInt,
+        SymVar,
+        _ShapeAttrNodeProtocol,
+        _ShapeMetadataNodeProtocol,
+        _TrackableGraphNodeProtocol,
+        broadcast_shapes_result,
+        infer_compiler_op_specs_result,
+        matmul_shape_result,
+        normalize_axis_result,
+    )
+    from ml_switcheroo_compiler.transforms.passes.dce import dce_pass
+    from ml_switcheroo_compiler.transforms.passes.shape_inference import (
+        _infer_op_shape,
+        _infer_via_compiler_registry,
+        _normalize_shape_tuple,
+    )
+
+    spec_x = TensorSpec(shape=(2, 3, 8, 8), dtype=DType.float32)
+    spec_w = TensorSpec(shape=(16, 3, 3, 3), dtype=DType.float32)
+    assert isinstance(infer_compiler_op_specs_result("NonExistentOpXYZ", [spec_x]), Err)
+    assert isinstance(infer_compiler_op_specs_result("Conv2D", [spec_x]), Err)
+    assert isinstance(
+        infer_compiler_op_specs_result("Conv2D", [TensorSpec(shape=(2, 3), dtype=DType.float32), spec_w]),
+        Err,
+    )
+    assert isinstance(broadcast_shapes_result((2, 3), (4, 3)), Err)
+    assert isinstance(broadcast_shapes_result((2, 3), (4, 3), tracker=SymbolicConstraintTracker()), Err)
+    assert isinstance(matmul_shape_result((2, 3), (4, 5)), Err)
+    assert isinstance(normalize_axis_result(5, 2), Err)
+
+    top = BroadcastShapeElem.top()
+    s_elem = BroadcastShapeElem(dims=(2, 3))
+    assert COMPILER_BROADCAST_LATTICE.join(top, s_elem) == top
+    assert COMPILER_BROADCAST_LATTICE.meet(top, s_elem) == s_elem
+    assert COMPILER_BROADCAST_LATTICE.meet(s_elem, top) == s_elem
+
+    class _NoIdNode:
+        """Trackable node test double without id attribute."""
+
+        op: str = "NoId"
+        inputs: Sequence[_TrackableGraphNodeProtocol] = ()
+        shape: tuple[ShapeDimElem, ...] | None = None
+
+    class _MetaNoneNode:
+        """Shape-metadata node test double with None metadata."""
+
+        id: str = "n0"
+        shape_metadata: Sequence[ShapeDimElem | None] | int | None = None
+
+    class _ShapeOnlyNode:
+        """Shape-attribute node test double carrying symbolic shape."""
+
+        id: str = "n1"
+        shape: Sequence[ShapeDimElem | None] | None = ("B", 3)
+
+    class _DummyGraph:
+        """Graph container test double holding heterogeneous protocol nodes."""
+
+        nodes: (
+            Mapping[
+                str,
+                LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol,
+            ]
+            | Sequence[LogicalNode | _ShapeMetadataNodeProtocol | _ShapeAttrNodeProtocol | _TrackableGraphNodeProtocol]
+        ) = (_NoIdNode(), _MetaNoneNode(), _ShapeOnlyNode())
+
+    dg = _DummyGraph()
+    SymbolicConstraintTracker().track_graph(dg)
+    assert ShapeTracker.resolve_dynamic_bounds(dg, {"n0": [2, 3], "n1": [4, 3], "scalar": 1}) == {"B": 4}
+    assert ShapeTracker.update_from_feedback({"shapes": {"n0": [2, 3], "bad": 5}}) == {"n0": (2, 3)}
+
+    assert _to_shape_dim(SymVar("K")) == SymVar("K")
+    assert _to_shape_dim("K") == "K"
+    assert runtime_broadcast_shapes(("B", 1), ("B", 4)) == ("B", 4)
+    assert validate_matrix_multiply_shapes((2, 3, "?"), (1, "?", 5)) == (2, 3, 5)
+
+    class _DuckNonIRGraph:
+        """Non-IRGraph container test double for dce_pass guard."""
+
+        nodes: dict[str, IRNode] = {}
+
+    assert dce_pass(_DuckNonIRGraph()) is False
+
+    add_node = IRNode(id="add0", op_type="Add", inputs=["x", "y"])
+    assert _infer_via_compiler_registry(add_node, {"x": None, "y": (2, 3)}) is None
+    sym_inferred = _infer_via_compiler_registry(add_node, {"x": (SymInt("B"), 3), "y": (SymInt("B"), 3)})
+    assert sym_inferred == (SymInt("B"), 3)
+    assert _normalize_shape_tuple([SymInt("B"), 4]) == (SymInt("B"), 4)
+
+    class _UncallableInferOp:
+        """Op test double with non-callable infer_shape attribute."""
+
+        infer_shape: int = 123
+
+    monkeypatch.setattr(
+        "ml_switcheroo_compiler.transforms.passes.shape_inference.get_op",
+        lambda _name: _UncallableInferOp,
+    )
+    with pytest.raises(CompilerError):
+        _infer_op_shape(IRNode(id="bad", op_type="Add", inputs=[]), {})

@@ -37,7 +37,7 @@ BackendArg = OpValue
 _GeneratorOrVisitor = typing.Union["BaseGenerator", "FallbackPrefixProtocol", "VisitorProtocol", "ZerosModule"]
 
 BackendOperand = typing.Annotated[
-    typing.Union[  # noqa: UP007
+    typing.Union[
         BackendArg,
         "EagerBoundCallable",
         _GeneratorOrVisitor,

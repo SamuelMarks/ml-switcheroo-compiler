@@ -142,12 +142,11 @@ def test_tensor_conversion() -> None:
             """
             return [1]
 
-    t3 = DummyTensor((1,), DType.Float32, "cpu", True, data=BadData())
-    pass
+    NamedTensorCls: type[DummyTensor] = type("Tensor", (DummyTensor,), {})
+    t3 = NamedTensorCls((1,), DType.Float32, "cpu", True, data=BadData())
 
     t3._data = np.array([42.0])
     pytest.MonkeyPatch().setattr(t3, "eval", lambda: t3, raising=False)
-    type(t3).__name__ = "Tensor"
     assert t3.item() == 42.0
 
 
@@ -364,8 +363,10 @@ def test_tensor_mixins_array_with_id() -> None:
         mock_backend.array.return_value = np.zeros((1,))
         mock_get_backend.return_value = mock_backend
 
+        from ml_switcheroo_compiler.core.errors import describe_type_name
+
         arr = t.to_backend_array()
-        assert type(arr).__name__ == "MagicMock"
+        assert describe_type_name(arr) == "MagicMock"
 
 
 def test_tensor_mixins_bool() -> None:

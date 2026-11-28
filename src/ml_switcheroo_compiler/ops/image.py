@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from ml_switcheroo_compiler.ops.vision import (
-    adjust_brightness,  # noqa: F401
+    adjust_brightness as adjust_brightness,
+)
+from ml_switcheroo_compiler.ops.vision import (
     adjust_contrast,
     adjust_hue,
     adjust_saturation,

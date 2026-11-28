@@ -19,6 +19,7 @@ from ml_switcheroo_compiler.backends.numpy.eager.indexing import gather_eager
 from ml_switcheroo_compiler.backends.pytorch.generator import PyTorchCodeGenerator
 from ml_switcheroo_compiler.core.config import ConfigContext
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.distributed.host_collectives import reduce_scatter
 from ml_switcheroo_compiler.ops.control_flow.eager import _map_fn_eager_get_length
@@ -106,16 +107,16 @@ def _build_fallback_backend_stubs() -> tuple[types.ModuleType, dict[str, types.M
         ),
         raising=False,
     )
+    from tests.testing_utils import make_package_stub
+
     stub_sys: dict[str, types.ModuleType] = {}
     if importlib.util.find_spec("dask") is None:
-        fake_dask = types.ModuleType("dask")
-        fake_dask.__path__ = []
+        fake_dask = make_package_stub("dask", is_package=True)
         mp.setattr(fake_dask, "array", fake_da, raising=False)
         stub_sys["dask"] = fake_dask
         stub_sys["dask.array"] = fake_da
     if importlib.util.find_spec("mlx") is None:
-        fake_mlx = types.ModuleType("mlx")
-        fake_mlx.__path__ = []
+        fake_mlx = make_package_stub("mlx", is_package=True)
         fake_mx_core = types.ModuleType("mlx.core")
         mp.setattr(fake_mlx, "core", fake_mx_core, raising=False)
         stub_sys["mlx"] = fake_mlx
@@ -129,7 +130,7 @@ def test_backend_generator_array_and_execution_delegates() -> None:
     """Verify CuPy, Dask, MLX, PyTorch, Numba, CUDA, and WASM runtime delegates."""
     import ml_switcheroo_compiler.ops.generated as gen_pkg
 
-    assert gen_pkg.__name__ == "ml_switcheroo_compiler.ops.generated"
+    assert describe_callable_name(gen_pkg) == "ml_switcheroo_compiler.ops.generated"
 
     tpl_cfg = _as_tpl_opt({"body": "out[idx] = in0[idx];"})
     assert isinstance(tpl_cfg, HardwareTemplateConfig)
@@ -177,8 +178,8 @@ def test_backend_generator_array_and_execution_delegates() -> None:
         da_sum = DaskGenerator.execute_op("Add", da_a, da_b)
         np.testing.assert_allclose(np.asarray(da_sum), np.array([6.0, 8.0]))
 
-        assert MLXCodeGenerator.get_module().__name__ == "mlx.core"
-        assert PyTorchCodeGenerator.get_module().__name__ == "torch"
+        assert describe_callable_name(MLXCodeGenerator.get_module()) == "mlx.core"
+        assert describe_callable_name(PyTorchCodeGenerator.get_module()) == "torch"
 
     with ConfigContext(backend="numpy", eager_mode=True):
         nb_abs = require_callable(numba_kernels.abs)([-3.0, 4.0])

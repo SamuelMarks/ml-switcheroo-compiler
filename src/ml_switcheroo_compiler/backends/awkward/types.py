@@ -407,8 +407,9 @@ def to_numpy(data: BackendArg) -> BackendArg:
             logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
     cand_data: BackendArg | _DunderArrayProtocol = data
     if isinstance(cand_data, _DunderArrayProtocol):
-        arr_fn = cand_data.__array__
-        return arr_fn()
+        from ml_switcheroo_compiler.backends.registry import get_active_backend
+
+        return get_active_backend().asarray(data)
     import awkward as ak
 
     return require_callable(ak.to_numpy)(require_callable(ak.Array)(data))

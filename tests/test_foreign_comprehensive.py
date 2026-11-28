@@ -167,12 +167,23 @@ def _test_foreign_call_introspection_branches_part_2(_state: _TestForeignCallInt
 
     assert adapt_backend_module(fc).require_symbol("infer_shape")(WithSubgraph()) == (11, 11)
 
-    # typing.get_type_hints failure fallback
-    def failing_typing_hints() -> None:
-        """Mock."""
-        pass
+    if typing.TYPE_CHECKING:
 
-    failing_typing_hints.__annotations__ = {"return": "invalid_type_string_that_typing_cannot_resolve"}
+        class invalid_type_string_that_typing_cannot_resolve:
+            """Typing-only placeholder class."""
+
+    # typing.get_type_hints failure fallback
+    def failing_typing_hints() -> invalid_type_string_that_typing_cannot_resolve:
+        """Mock.
+
+        Returns:
+            invalid_type_string_that_typing_cannot_resolve: Placeholder return value.
+
+        Raises:
+            NotImplementedError: Stub body never executed directly.
+        """
+        raise NotImplementedError
+
     assert adapt_backend_module(fc).require_symbol("infer_shape")(failing_typing_hints) == ()
 
     # callable without any return hints
@@ -275,8 +286,6 @@ def test_foreign_call_inspect_signature() -> None:
                 tuple[int, int]: Computed output value from `__call__`.
             """
             return (0, 0)
-
-    MyCallable.__call__.__annotations__["return"] = tuple[int, int]
 
     # typing.get_type_hints doesn't work directly on objects usually without accessing __call__
     assert fc.infer_shape(MyCallable()) == (int, int)

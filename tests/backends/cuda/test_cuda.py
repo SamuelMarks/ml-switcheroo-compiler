@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import typing
 from unittest.mock import MagicMock, patch
@@ -14,10 +15,10 @@ from ml_switcheroo_compiler.backends.cuda.cuda import CudaCodeGenerator, CUDARun
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 from ml_switcheroo_compiler.core.shape import OpValue
-from tests.testing_utils import EagerTensorProtocol, MockTestStub, adapt_backend_module, require_callable
+from tests.testing_utils import MockTestStub, adapt_backend_module, require_callable
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg, EagerTensorProtocol
+    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 
 class _CtypesValueHolderProto(typing.Protocol):
@@ -361,7 +362,7 @@ def test_cuda_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "listdir", lambda p: ["ignore.txt", "invalid.yaml"])
 
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value=["not_a_dict"]):
             gen = CudaCodeGenerator(IRGraph())
             assert gen.config.templates == {}
@@ -370,7 +371,7 @@ def test_cuda_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os.path, "isdir", lambda p: False)
     monkeypatch.setattr(os.path, "exists", lambda p: True)
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
-        mock_open.return_value.__enter__.return_value = "file"
+        mock_open.return_value = contextlib.nullcontext("file")
         with patch("yaml.safe_load", return_value={"other_key": 123}):
             gen2 = CudaCodeGenerator(IRGraph())
             assert gen2.config.templates == {}
@@ -683,10 +684,10 @@ class _TestCudaAdditionalBranchesState(typing.TypedDict, total=False):
 
     cuda_lines: list[str]
     gen: CudaCodeGenerator
-    mock_cuda: EagerTensorProtocol
-    mock_cupy: EagerTensorProtocol
-    mock_cupy_str: EagerTensorProtocol
-    mock_lib: EagerTensorProtocol
+    mock_cuda: MagicMock
+    mock_cupy: MagicMock
+    mock_cupy_str: MagicMock
+    mock_lib: MagicMock
     node_fused_ghost: LogicalNode
     runner: CUDARunner
     runner_sync: CUDARunner
@@ -1144,8 +1145,8 @@ class _TestCudaStreamsAndEventsState(typing.TypedDict, total=False):
     elapsed: float
     event_end: ctypes.c_void_p | None
     event_start: ctypes.c_void_p | None
-    mock_cupy: EagerTensorProtocol
-    mock_lib: EagerTensorProtocol
+    mock_cupy: MagicMock
+    mock_lib: MagicMock
     runner: CUDARunner
     runner_cupy: CUDARunner
     stream: ctypes.c_void_p | None

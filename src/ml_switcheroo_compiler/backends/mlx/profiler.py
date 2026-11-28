@@ -128,12 +128,14 @@ def _prepare_mlx_inputs(
     """
     if mx is None:
         return []
+    from ml_switcheroo_compiler.core.errors import describe_module_name, describe_type_name
+
     mx_mod = mx
     mx_array_cls: BackendArg = adapt_backend_module(mx).get_symbol("array", None)
     mlx_inputs: list[BackendArg] = []
     for val in inputs.values():
         if (isinstance(mx_array_cls, type) and isinstance(val, mx_array_cls)) or (
-            type(val).__name__ == "array" and "mlx" in str(type(val).__module__)
+            describe_type_name(val) == "array" and "mlx" in describe_module_name(val)
         ):
             mlx_inputs.append(val)
         else:
@@ -158,11 +160,13 @@ class MLXProfiler:
         Returns:
             list[object]: Ordered list of MLX array objects.
         """
+        from ml_switcheroo_compiler.core.errors import describe_module_name, describe_type_name
+
         mlx_inputs_dict: dict[str, BackendArg] = {}
         for k, val in inputs.items():
             mx_array_cls: BackendArg = adapt_backend_module(mx).get_symbol("array", None)
             if (isinstance(mx_array_cls, type) and isinstance(val, mx_array_cls)) or (
-                type(val).__name__ == "array" and "mlx" in str(type(val).__module__)
+                describe_type_name(val) == "array" and "mlx" in describe_module_name(val)
             ):
                 mlx_inputs_dict[k] = val
             else:

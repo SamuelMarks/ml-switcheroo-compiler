@@ -74,13 +74,20 @@ def test_normalize_k() -> None:
     class FakeArray(MockTestStub):
         """Test class FakeArray."""
 
-        def __array__(self) -> BackendArg:
+        def __array__(self, dtype: BackendArg = None, copy: BackendArg = None) -> BackendArg:
             """Test function __array__.
+
+            Args:
+                dtype: Test parameter `dtype`.
+                copy: Test parameter `copy`.
 
             Returns:
                 BackendArg: Computed output value from `__array__`.
             """
-            return 7
+            import numpy as _np
+
+            del dtype, copy
+            return _np.array(7)
 
     assert _normalize_k(FakeArray()) == 7
     assert _normalize_k("abc") == "abc"

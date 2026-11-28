@@ -145,7 +145,7 @@ def test_eager_vmap_nested() -> None:
         res = require_callable(v_outer)(x)
 
         expected = x_data * 2
-        np.testing.assert_allclose(ensure_ndarray(res.data), expected)
+        np.testing.assert_allclose(ensure_ndarray(extract_test_data(res)), expected)
 
 
 def test_eager_vmap_grad() -> None:
@@ -173,7 +173,7 @@ def test_eager_vmap_grad() -> None:
 
         # d/dt(t^2) = 2*t
         expected = 2.0 * x_data
-        np.testing.assert_allclose(ensure_ndarray(res.data), expected, rtol=1e-4)
+        np.testing.assert_allclose(ensure_ndarray(extract_test_data(res)), expected, rtol=1e-4)
 
 
 def test_eager_grad_vmap() -> None:

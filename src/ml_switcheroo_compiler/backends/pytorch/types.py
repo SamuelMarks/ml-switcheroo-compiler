@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
-import sys
 import types
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_float
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 
-_has_torch = sys.modules.get("torch") is not None or (
-    "torch" not in sys.modules and importlib.util.find_spec("torch") is not None
-)
-torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch") if _has_torch else None
+try:
+    torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch")
+except ImportError:
+    torch = None
 
 
 def zeros(cls: type | None, shape: tuple[int, ...]) -> BackendArg:

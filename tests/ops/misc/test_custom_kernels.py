@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import typing
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -19,18 +18,14 @@ from ml_switcheroo_compiler.ops.kernels import (
     metal_kernel,
     precompiled_cuda_kernel,
 )
-from tests.testing_utils import EagerTensorProtocol
-
-if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
 
 
 @patch("ml_switcheroo_compiler.ops.kernels._emit_shape_node")
-def test_cuda_kernel_tracing(mock_emit: EagerTensorProtocol) -> None:
+def test_cuda_kernel_tracing(mock_emit: MagicMock) -> None:
     """Test the cuda kernel tracing behavior.
 
     Args:
-        mock_emit (EagerTensorProtocol): The mock_emit parameter.
+        mock_emit (MagicMock): The mock_emit parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.
@@ -52,11 +47,11 @@ def test_cuda_kernel_tracing(mock_emit: EagerTensorProtocol) -> None:
 
 
 @patch("ml_switcheroo_compiler.ops.kernels._emit_shape_node")
-def test_metal_kernel_tracing(mock_emit: EagerTensorProtocol) -> None:
+def test_metal_kernel_tracing(mock_emit: MagicMock) -> None:
     """Test the metal kernel tracing behavior.
 
     Args:
-        mock_emit (EagerTensorProtocol): The mock_emit parameter.
+        mock_emit (MagicMock): The mock_emit parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.
@@ -78,11 +73,11 @@ def test_metal_kernel_tracing(mock_emit: EagerTensorProtocol) -> None:
 
 
 @patch("ml_switcheroo_compiler.ops.kernels._emit_shape_node")
-def test_precompiled_cuda_kernel_tracing(mock_emit: EagerTensorProtocol) -> None:
+def test_precompiled_cuda_kernel_tracing(mock_emit: MagicMock) -> None:
     """Test the precompiled cuda kernel tracing behavior.
 
     Args:
-        mock_emit (EagerTensorProtocol): The mock_emit parameter.
+        mock_emit (MagicMock): The mock_emit parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.
@@ -104,11 +99,11 @@ def test_precompiled_cuda_kernel_tracing(mock_emit: EagerTensorProtocol) -> None
 
 
 @patch("ml_switcheroo_compiler.backends.numpy.generator.NumpyGenerator.execute_op")
-def test_cuda_kernel_eager(mock_execute_op: EagerTensorProtocol) -> None:
+def test_cuda_kernel_eager(mock_execute_op: MagicMock) -> None:
     """Test the cuda kernel eager behavior.
 
     Args:
-        mock_execute_op (EagerTensorProtocol): The mock_execute_op parameter.
+        mock_execute_op (MagicMock): The mock_execute_op parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.
@@ -128,11 +123,11 @@ def test_cuda_kernel_eager(mock_execute_op: EagerTensorProtocol) -> None:
 
 
 @patch("ml_switcheroo_compiler.backends.numpy.generator.NumpyGenerator.execute_op")
-def test_metal_kernel_eager(mock_execute_op: EagerTensorProtocol) -> None:
+def test_metal_kernel_eager(mock_execute_op: MagicMock) -> None:
     """Test the metal kernel eager behavior.
 
     Args:
-        mock_execute_op (EagerTensorProtocol): The mock_execute_op parameter.
+        mock_execute_op (MagicMock): The mock_execute_op parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.
@@ -152,11 +147,11 @@ def test_metal_kernel_eager(mock_execute_op: EagerTensorProtocol) -> None:
 
 
 @patch("ml_switcheroo_compiler.backends.numpy.generator.NumpyGenerator.execute_op")
-def test_precompiled_cuda_kernel_eager(mock_execute_op: EagerTensorProtocol) -> None:
+def test_precompiled_cuda_kernel_eager(mock_execute_op: MagicMock) -> None:
     """Test the precompiled cuda kernel eager behavior.
 
     Args:
-        mock_execute_op (EagerTensorProtocol): The mock_execute_op parameter.
+        mock_execute_op (MagicMock): The mock_execute_op parameter.
 
     Returns:
         OpValue: The inferred shape or computed result.

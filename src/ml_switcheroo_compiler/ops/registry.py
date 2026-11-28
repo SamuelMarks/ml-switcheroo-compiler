@@ -5,16 +5,35 @@ from __future__ import annotations
 import typing
 from collections.abc import Callable, Mapping
 
+from ml_switcheroo_ir import Err
+
+from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
 from ml_switcheroo_compiler.core.shape import (
     CallableObjectProtocol,
     OpValue,
     TypedVariadicCallable,
     is_variadic_callable,
 )
-from ml_switcheroo_compiler.ops.base import MultiOutputOpDef, OpDef
+from ml_switcheroo_compiler.ops._op_def import MultiOutputOpDef, OpDef
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.ops.shape_inference import ShapeType
+
+
+def _class_short_name(cls: type) -> str:
+    """Return the unqualified class name of ``cls`` without dunder attribute access.
+
+    Args:
+        cls (type): Target class object.
+
+    Returns:
+        str: Unqualified class name.
+    """
+    parts = str(cls).split("'")
+    if len(parts) >= 2 and parts[1]:
+        return parts[1].rsplit(".", 1)[-1]
+    return str(cls)
+
 
 _REGISTRY: dict[str, type[OpDef]] = {}
 _MULTI_REGISTRY: dict[str, type[MultiOutputOpDef]] = {}
@@ -74,15 +93,24 @@ def register_op(name: str) -> Callable[[type], type]:
         Raises:
             ValueError: If input arguments, shapes, or configuration values in `decorator` are invalid.
         """
-        if name in _REGISTRY and _REGISTRY[name].__name__ != cls.__name__:
+        if name in _REGISTRY and _class_short_name(_REGISTRY[name]) != _class_short_name(cls):
             raise ValueError(f"Operation {name} already registered")
         if issubclass(cls, MultiOutputOpDef):
             cls.op_type = name
             _MULTI_REGISTRY[name] = cls
-        else:
-            assert issubclass(cls, OpDef)
+        elif issubclass(cls, OpDef):
             cls.op_type = name
             _REGISTRY[name] = cls
+        else:
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="ops.registry",
+                        invariant="Registered op class must inherit OpDef or MultiOutputOpDef",
+                        context=name,
+                    )
+                )
+            )
         return cls
 
     return decorator
@@ -109,9 +137,21 @@ def register_util(name: str) -> Callable[[F], F]:
 
         Returns:
             F: The registered function.
+
+        Raises:
+            CompilerError: If ``func`` is not a variadic callable.
         """
         cand: OpValue | F = func
-        assert is_variadic_callable(cand)
+        if not is_variadic_callable(cand):
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="ops.registry",
+                        invariant="Registered utility must satisfy VariadicCallableProtocol",
+                        context=name,
+                    )
+                )
+            )
         _UTIL_REGISTRY[name] = cand
         return func
 
@@ -133,6 +173,70 @@ def get_util(name: str) -> TypedVariadicCallable[OpValue]:
     if name not in _UTIL_REGISTRY:
         raise KeyError(f"Util {name} not found")
     return _UTIL_REGISTRY[name]
+
+
+def _make_dynamic_op_def(op_name: str, op_data: dict[str, dict[str, dict[str, str]]]) -> type[OpDef]:
+    """Synthesize a declarative ``OpDef`` subclass named ``op_name`` without dunder mutation.
+
+    Args:
+        op_name (str): Canonical operation name.
+        op_data (dict[str, dict[str, dict[str, str]]]): Raw YAML metadata dictionary.
+
+    Returns:
+        type[OpDef]: Synthesized ``OpDef`` subclass.
+    """
+
+    class _DynamicOpMeta(type):
+        """Metaclass formatting synthesized ``OpDef`` classes with their canonical ``op_name``."""
+
+        def __str__(cls) -> str:
+            """Render canonical qualified class representation for ``describe_type_name``.
+
+            Returns:
+                str: Standard ``<class '...'>`` representation embedding ``op_name``.
+            """
+            return f"<class 'ml_switcheroo_compiler.ops.registry.{op_name}'>"
+
+    class _DynamicOpBase(OpDef, metaclass=_DynamicOpMeta):
+        """Declaratively synthesized operation definition base."""
+
+        op_type = op_name
+        op_name_class = op_name
+        signature = op_data.get("signature")
+        dtype_rules = op_data.get("dtype_rules")
+        shape_signature = op_data.get("shape_signature")
+        invariants = op_data.get("invariants")
+        autodiff = op_data.get("autodiff")
+        variants = op_data.get("variants")
+        _yaml_data = op_data
+
+        @classmethod
+        def get_yaml_data(cls) -> dict[str, dict[str, dict[str, str]]]:
+            """Return raw declarative registry dictionary for this operation.
+
+            Returns:
+                dict[str, dict[str, dict[str, str]]]: Raw YAML metadata dictionary.
+            """
+            return cls._yaml_data
+
+        def infer_shape(self, *args: tuple[int, ...], **kwargs: int) -> ShapeType:
+            """Infer shape declaratively using declarative shape signatures.
+
+            Args:
+                *args (tuple[int, ...]): Input tensor shapes.
+                **kwargs (int): Shape inference keyword parameters.
+
+            Returns:
+                ShapeType: Inferred output shape tuple.
+
+            Raises:
+                ValueError: If input shapes violate the operation's declarative shape signature.
+            """
+            from ml_switcheroo_compiler.ops.shape_inference import infer_shape as _infer_shape
+
+            return _infer_shape(op_name, *args, **kwargs)
+
+    return _DynamicOpBase
 
 
 def get_op(op_name: str) -> type[OpDef]:
@@ -158,52 +262,9 @@ def get_op(op_name: str) -> type[OpDef]:
     _load_yaml_registry(force=False)
 
     if op_name in _YAML_REGISTRY:
-        op_data = _YAML_REGISTRY[op_name]
-
-        class DynamicOpDef(OpDef):
-            """DynamicOpDef class synthesized declaratively."""
-
-            op_type = op_name
-            op_name_class = op_name
-            signature = op_data.get("signature")
-            dtype_rules = op_data.get("dtype_rules")
-            shape_signature = op_data.get("shape_signature")
-            invariants = op_data.get("invariants")
-            autodiff = op_data.get("autodiff")
-            variants = op_data.get("variants")
-            _yaml_data = op_data
-
-            @classmethod
-            def get_yaml_data(cls) -> dict[str, dict[str, dict[str, str]]]:
-                """Return raw declarative registry dictionary for this operation.
-
-                Returns:
-                    dict[str, dict[str, dict[str, str]]]: Raw YAML metadata dictionary.
-                """
-                return cls._yaml_data
-
-            def infer_shape(self, *args: tuple[int, ...], **kwargs: int) -> ShapeType:
-                """Infer shape declaratively using declarative shape signatures.
-
-                Args:
-                    *args (tuple[int, ...]): Input tensor shapes.
-                    **kwargs (int): Shape inference keyword parameters.
-
-                Returns:
-                    ShapeType: Inferred output shape tuple.
-
-                Raises:
-                    ValueError: If input shapes violate the operation's declarative shape signature.
-                """
-                from ml_switcheroo_compiler.ops.shape_inference import infer_shape as _infer_shape
-
-                return _infer_shape(op_name, *args, **kwargs)
-
-        DynamicOpDef.__name__ = op_name
-        DynamicOpDef.__qualname__ = op_name
-
-        _REGISTRY[op_name] = DynamicOpDef
-        return DynamicOpDef
+        dyn_cls = _make_dynamic_op_def(op_name, _YAML_REGISTRY[op_name])
+        _REGISTRY[op_name] = dyn_cls
+        return dyn_cls
 
     raise KeyError(f"Operation '{op_name}' not found")
 

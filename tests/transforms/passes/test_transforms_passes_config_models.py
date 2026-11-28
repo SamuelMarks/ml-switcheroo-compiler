@@ -9,6 +9,7 @@ from ml_switcheroo_ir import LogicalGraph, LogicalNode
 
 import ml_switcheroo_compiler.backends.generator_mixins as gen_mixins
 import ml_switcheroo_compiler.transforms.passes.config_models as passes_cfg
+from tests.testing_utils import get_module_file
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -324,7 +325,7 @@ def _test_transforms_passes_config_models_part_2(_state: _TestTransformsPassesCo
     assert loaded_protocol.protocol_version != ""
     assert len(loaded_protocol.supported_runtimes) > 0
 
-    default_proto_path = os.path.join(os.path.dirname(passes_cfg.__file__), "shape_learning_protocol.yaml")
+    default_proto_path = os.path.join(os.path.dirname(get_module_file(passes_cfg)), "shape_learning_protocol.yaml")
     loaded_custom_proto = passes_cfg.load_shape_learning_protocol(default_proto_path)
     assert loaded_custom_proto.protocol_version == loaded_protocol.protocol_version
 
@@ -377,7 +378,9 @@ def _test_transforms_passes_config_models_part_3(_state: _TestTransformsPassesCo
     loaded_mesh = passes_cfg.load_mesh_partitioning()
     assert len(loaded_mesh.default_mesh.shape) > 0
 
-    default_mesh_path = os.path.join(os.path.dirname(passes_cfg.__file__), "spmd_mappings", "mesh_partitioning.yaml")
+    default_mesh_path = os.path.join(
+        os.path.dirname(get_module_file(passes_cfg)), "spmd_mappings", "mesh_partitioning.yaml"
+    )
     loaded_custom_mesh = passes_cfg.load_mesh_partitioning(default_mesh_path)
     assert loaded_custom_mesh.default_mesh.shape == loaded_mesh.default_mesh.shape
 

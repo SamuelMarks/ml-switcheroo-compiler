@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib
 import typing
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -429,13 +428,42 @@ def test_numpy_eager_coverage() -> None:
         "Digitize",
         "Searchsorted",
     ]
-    x = MagicMock()
-    x.shape = (2, 3)
-    x.dtype = np.dtype("float32")
-    x.device = "cpu"
-    x.ndim = 2
-    x.__len__.side_effect = TypeError
-    x.__sub__.side_effect = TypeError
+
+    class _NonSubLenStub:
+        """Array-like stub raising TypeError on ``len()`` and subtraction."""
+
+        shape = (2, 3)
+        dtype = np.dtype("float32")
+        device = "cpu"
+        ndim = 2
+
+        def __len__(self) -> int:
+            """Raise TypeError on len().
+
+            Returns:
+                int: Unreachable length.
+
+            Raises:
+                TypeError: Always raised.
+            """
+            raise TypeError("unsized")
+
+        def __sub__(self, other: BackendArg) -> BackendArg:
+            """Raise TypeError on subtraction.
+
+            Args:
+                other (BackendArg): RHS operand.
+
+            Returns:
+                BackendArg: Unreachable difference.
+
+            Raises:
+                TypeError: Always raised.
+            """
+            del other
+            raise TypeError("unsupported sub")
+
+    x = _NonSubLenStub()
     for op in ops:
         try:
             execute_op(None, op, x, x)

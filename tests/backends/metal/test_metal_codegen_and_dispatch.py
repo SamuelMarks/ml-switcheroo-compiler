@@ -20,7 +20,6 @@ from ml_switcheroo_compiler.backends.metal.metal import (
     _resolve_metal_grid_sizes,
 )
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
-from tests.testing_utils import EagerTensorProtocol
 
 
 class _MockTensor:
@@ -455,13 +454,13 @@ class _TestMetalRunnerExecuteGraphState(typing.TypedDict, total=False):
 
     graph: IRGraph
     inputs: dict[str, ArrayBufferType]
-    mock_cmd: EagerTensorProtocol
-    mock_dev: EagerTensorProtocol
-    mock_enc: EagerTensorProtocol
-    mock_func: EagerTensorProtocol
-    mock_lib: EagerTensorProtocol
-    mock_metal: EagerTensorProtocol
-    mock_queue: EagerTensorProtocol
+    mock_cmd: MagicMock
+    mock_dev: MagicMock
+    mock_enc: MagicMock
+    mock_func: MagicMock
+    mock_lib: MagicMock
+    mock_metal: MagicMock
+    mock_queue: MagicMock
     runner: MetalRunner
 
 

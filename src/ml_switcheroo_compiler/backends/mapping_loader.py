@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import typing
 from collections.abc import Sequence
@@ -10,9 +9,10 @@ from collections.abc import Sequence
 import yaml
 from pydantic import BaseModel, Field
 
-from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+from ml_switcheroo_compiler.backends.eager_registry import require_callable
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand as AttributeValue
+from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
-from ml_switcheroo_compiler.core.shape import OpValue as AttributeValue
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -139,14 +139,23 @@ def _resolve_custom_code(custom_code: str, backend_module: AttributeValue | None
     Returns:
         AttributeValue | None: Evaluated callable or None.
     """
+    import ast
+
     local_env: dict[str, AttributeValue] = {"backend_module": backend_module}
+    try:
+        parsed_expr = ast.parse(custom_code, mode="eval")
+    except SyntaxError:
+        return None
     if backend_module:
-        for k in dir(backend_module):
-            if not k.startswith("__"):
-                try:
-                    local_env[k] = adapt_backend_module(backend_module).resolve_symbol(k)[1]
-                except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
-                    logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+        ref_names = {
+            n.id
+            for n in ast.walk(parsed_expr)
+            if isinstance(n, ast.Name) and not n.id.startswith("__") and n.id != "backend_module"
+        }
+        for k in ref_names:
+            found, resolved_val = read_bound_member(backend_module, k)
+            if found:
+                local_env[k] = resolved_val
     try:
         from ml_switcheroo_compiler.backends._safe_expr_eval import evaluate_safe_expression
 
@@ -170,13 +179,15 @@ def _resolve_by_import(api_str: str) -> AttributeValue | None:
 
     parts: list[str] = api_str.split(".")
     try:
-        curr: AttributeValue = BackendRegistry.load_scoped_module(parts[0])
+        curr: AttributeValue | ModuleType = BackendRegistry.load_scoped_module(parts[0])
         for idx, part in enumerate(parts[1:], start=1):
-            if isinstance(curr, ModuleType) and adapt_backend_module(curr).has_symbol(part):
-                curr = adapt_backend_module(curr).require_symbol(part)
-            else:
-                curr = BackendRegistry.load_scoped_module(".".join(parts[: idx + 1]))
-        return curr
+            if isinstance(curr, ModuleType):
+                found_sym, sym_val = read_bound_member(curr, part)
+                if found_sym:
+                    curr = sym_val
+                    continue
+            curr = BackendRegistry.load_scoped_module(".".join(parts[: idx + 1]))
+        return None if isinstance(curr, ModuleType) and len(parts) > 1 and parts[-1] not in api_str else curr
     except (ImportError, KeyError, AttributeError, TypeError, ValueError):
         return None
 
@@ -189,8 +200,10 @@ def _resolve_from_backend_module(api_str: str, backend_module: AttributeValue) -
         backend_module (AttributeValue): Backend module.
 
     Returns:
-        Optional[object]: Resolved function or None.
+        AttributeValue | None: Resolved function or None.
     """
+    from types import ModuleType
+
     parts: list[str] = api_str.split(".")
     if len(parts) > 2 and parts[0] == "dask" and parts[1] == "array":
         sub_parts: list[str] = parts[2:]
@@ -214,13 +227,13 @@ def _resolve_from_backend_module(api_str: str, backend_module: AttributeValue) -
         sub_parts = parts[1:]
     else:
         sub_parts = parts
-    curr: AttributeValue = backend_module
+    curr: AttributeValue | ModuleType = backend_module
     for p in sub_parts:
-        found, next_curr = adapt_backend_module(curr).resolve_symbol(p)
+        found, next_curr = read_bound_member(curr, p)
         if found:
             curr = next_curr
         else:
-            has_last, last_val = adapt_backend_module(backend_module).resolve_symbol(parts[-1])
+            has_last, last_val = read_bound_member(backend_module, parts[-1])
             return last_val if has_last else None
     return curr
 
@@ -276,6 +289,63 @@ def translate_kwargs(
     return translated
 
 
+def _prepare_mapped_kwargs(
+    op_spec: OpMappingSchema | AttributeValue,
+    kwargs: dict[str, AttributeValue | BackendArg],
+) -> dict[str, AttributeValue]:
+    """Translate and populate default keyword arguments for `op_spec`.
+
+    Args:
+        op_spec (OpMappingSchema | AttributeValue): Operation mapping schema or test stub.
+        kwargs (dict[str, AttributeValue | BackendArg]): Caller keyword arguments.
+
+    Returns:
+        dict[str, AttributeValue]: Translated keyword arguments with defaults applied.
+    """
+    raw_kt = (
+        op_spec.kwarg_translations
+        if isinstance(op_spec, OpMappingSchema)
+        else read_bound_member(op_spec, "kwarg_translations")[1]
+    )
+    kwarg_trans: dict[str, str] = {str(k): str(v) for k, v in raw_kt.items()} if isinstance(raw_kt, dict) else {}
+    raw_km = op_spec.kwarg_map if isinstance(op_spec, OpMappingSchema) else read_bound_member(op_spec, "kwarg_map")[1]
+    if isinstance(raw_km, dict):
+        for src_k, dst_k in raw_km.items():
+            if dst_k and str(src_k) not in kwarg_trans:
+                kwarg_trans[str(src_k)] = str(dst_k)
+    translated_kwargs = translate_kwargs(kwarg_trans, kwargs)
+    raw_dk = (
+        op_spec.default_kwargs
+        if isinstance(op_spec, OpMappingSchema)
+        else read_bound_member(op_spec, "default_kwargs")[1]
+    )
+    if isinstance(raw_dk, dict):
+        for def_k, def_v in raw_dk.items():
+            if str(def_k) not in translated_kwargs:
+                translated_kwargs[str(def_k)] = def_v
+    return translated_kwargs
+
+
+def _extract_op_dispatch_meta(
+    op_spec: OpMappingSchema | AttributeValue,
+) -> tuple[str, str | None, bool]:
+    """Extract `(target_api, custom_code, is_method)` from an operation schema or test stub.
+
+    Args:
+        op_spec (OpMappingSchema | AttributeValue): Operation mapping schema or test stub.
+
+    Returns:
+        tuple[str, str | None, bool]: Resolved target API string, optional custom code, and method flag.
+    """
+    if isinstance(op_spec, OpMappingSchema):
+        return op_spec.target_api, op_spec.custom_code, op_spec.is_method
+    target_api = str(read_bound_member(op_spec, "target_api")[1] or "")
+    custom_code_raw = read_bound_member(op_spec, "custom_code")[1]
+    custom_code = custom_code_raw if isinstance(custom_code_raw, str) else None
+    is_method = bool(read_bound_member(op_spec, "is_method")[1])
+    return target_api, custom_code, is_method
+
+
 def dispatch_eager_op(
     backend_name: str,
     op_type: str,
@@ -303,31 +373,17 @@ def dispatch_eager_op(
         raise BackendNotSupportedError(f"Operation '{op_type}' is not supported by {backend_name} eager backend.")
 
     op_spec = schema.operations[op_type]
-    func = resolve_target_api(op_spec.target_api, op_spec.custom_code, backend_module)
+    target_api, custom_code, is_method = _extract_op_dispatch_meta(op_spec)
+    func = resolve_target_api(target_api, custom_code, backend_module)
     if func is None or not callable(func):
         raise BackendNotSupportedError(
-            f"Operation '{op_type}' target API '{op_spec.target_api}' could not be resolved for {backend_name}."
+            f"Operation '{op_type}' target API '{target_api}' could not be resolved for {backend_name}."
         )
 
-    raw_kt = adapt_backend_module(op_spec).get_symbol("kwarg_translations", {})
-    kwarg_trans: dict[str, str] = {str(k): str(v) for k, v in raw_kt.items()} if isinstance(raw_kt, dict) else {}
-    raw_km = adapt_backend_module(op_spec).get_symbol("kwarg_map", {})
-    kwarg_map: dict[str, str | None] = (
-        {str(k): (str(v) if bool(v) else None) for k, v in raw_km.items()} if isinstance(raw_km, dict) else {}
-    )
-    for src_k, dst_k in kwarg_map.items():
-        if dst_k and src_k not in kwarg_trans:
-            kwarg_trans[src_k] = dst_k
-    translated_kwargs = translate_kwargs(kwarg_trans, kwargs)
-    raw_dk = adapt_backend_module(op_spec).get_symbol("default_kwargs", {})
-    default_kwargs = raw_dk if isinstance(raw_dk, dict) else {}
-    for def_k, def_v in default_kwargs.items():
-        if def_k not in translated_kwargs:
-            translated_kwargs[def_k] = def_v
-
-    if bool(adapt_backend_module(op_spec).get_symbol("is_method", False)) and len(args) > 0:
-        has_method, method = adapt_backend_module(args[0]).resolve_symbol(op_spec.target_api, None)
+    translated_kwargs = _prepare_mapped_kwargs(op_spec, kwargs)
+    if is_method and len(args) > 0:
+        has_method, method = read_bound_member(args[0], target_api)
         if has_method and callable(method):
-            return method(*args[1:], **translated_kwargs)
+            return require_callable(method)(*args[1:], **translated_kwargs)
 
-    return func(*args, **translated_kwargs)
+    return require_callable(func)(*args, **translated_kwargs)

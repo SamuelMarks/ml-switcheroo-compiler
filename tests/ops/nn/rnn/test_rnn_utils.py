@@ -16,6 +16,7 @@ from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.device import Device as CoreDevice
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.dtype import DType as CoreDType
+from ml_switcheroo_compiler.core.errors import describe_callable_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.core.tensor import Tensor as CoreTensor
 from ml_switcheroo_compiler.core.tensor import TensorConfig as CoreTensorConfig
@@ -381,7 +382,7 @@ def test_rnn_brute() -> None:
 
 def test_rnn_import() -> None:
     """Test function test_rnn_import."""
-    assert rnn_module.rnn_step.__name__ == "simple_rnn_cell"
+    assert describe_callable_name(rnn_module.rnn_step) == "simple_rnn_cell"
 
 
 def test_rnn_cell_coverage() -> None:

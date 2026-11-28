@@ -6,8 +6,8 @@ import types
 import typing
 from collections.abc import Sequence
 
-from ml_switcheroo_compiler.backends.eager import nms_eager
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
+from ml_switcheroo_compiler.backends.eager.vision_filtering import nms_eager
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     EagerBoundCallable,

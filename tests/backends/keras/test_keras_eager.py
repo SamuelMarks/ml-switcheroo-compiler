@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import sys
 import types
 import typing
@@ -35,7 +34,7 @@ def test_get_keras_module_branches() -> None:
     # Case 2: keras not in sys.modules and import fails
     from collections.abc import Mapping, Sequence
 
-    orig_import = builtins.__import__
+    orig_import = __import__
 
     def failing_import(
         name: str,

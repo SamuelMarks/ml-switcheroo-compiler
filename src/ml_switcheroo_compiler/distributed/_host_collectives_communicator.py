@@ -69,7 +69,24 @@ def _as_sliceable_buffer(val: TensorLike | _SliceableBufferProtocol) -> _Sliceab
     Returns:
         _SliceableBufferProtocol: Verified sliceable buffer.
     """
-    assert isinstance(val, _SliceableBufferProtocol) and not isinstance(val, ModuleType)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(val, _SliceableBufferProtocol) or isinstance(val, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="distributed.host_collectives",
+                    invariant="_SliceableBufferProtocol",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 

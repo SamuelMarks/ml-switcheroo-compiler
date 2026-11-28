@@ -4,12 +4,30 @@ from __future__ import annotations
 
 import collections
 import threading
+import types
 import typing
 import weakref
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from ml_switcheroo_ir import LogicalGraph
+from ml_switcheroo_ir import (
+    AcyclicSortedPhase,
+    Err,
+    GraphCycleDiagnosticError,
+    LogicalGraph,
+    NodeId,
+    Ok,
+    ProvenGraph,
+    Result,
+    TensorSpec,
+    prove_acyclic_sorted,
+)
 
+from ml_switcheroo_compiler.core.errors import (
+    CompilerDomainError,
+    FrontendLiftFault,
+    IrUpstreamFault,
+    describe_type_name,
+)
 from ml_switcheroo_compiler.core.mixins import (
     TensorArithmeticMixin,
     TensorBitwiseMixin,
@@ -17,13 +35,42 @@ from ml_switcheroo_compiler.core.mixins import (
 )
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_ir import IRNode, NodeDict, TensorSpec
+    from ml_switcheroo_ir import IRNode, NodeDict
 
     from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim, ShapeTuple
+    from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.tracing.state import global_tracing_state as global_tracing_state
 from ml_switcheroo_compiler.tracing.tracer_mixins import ProxyMathOverloadsMixin
 
 T = typing.TypeVar("T", bound="ProxyTensor")
+
+
+@typing.runtime_checkable
+class OnDeviceTraceTensorProtocol(typing.Protocol):
+    """Canonical structural protocol for symbolic trace tensors (``ProxyTensor`` / ``OnDeviceTraceTensor``)."""
+
+    id: str
+    shape: tuple[ShapeDim, ...]
+    dtype: str
+
+
+class TraceableCallableProtocol(typing.Protocol):
+    """Protocol for symbolic callables traced over positional ``ProxyTensor`` arguments."""
+
+    def __call__(
+        self,
+        *args: ProxyTensor,
+    ) -> OnDeviceTraceTensorProtocol | Tensor | Sequence[OnDeviceTraceTensorProtocol | Tensor]:
+        """Execute symbolic trace body over positional ``ProxyTensor`` arguments.
+
+        Args:
+            *args (ProxyTensor): Symbolic input trace tensors.
+
+        Returns:
+            OnDeviceTraceTensorProtocol | Tensor | Sequence[OnDeviceTraceTensorProtocol | Tensor]:
+                Output trace tensor(s).
+        """
+        ...
 
 
 @typing.runtime_checkable
@@ -171,12 +218,148 @@ class ProxyTensor(ProxyMathOverloadsMixin, TensorArithmeticMixin, TensorBitwiseM
                     active_g.inputs.append(self.id)
                     if isinstance(active_g, _ActiveGraphSpecsProtocol):
                         from ml_switcheroo_ir import DType as IRDType
-                        from ml_switcheroo_ir import TensorSpec
 
-                        ir_dt: IRDType | str = (
-                            IRDType(self.dtype) if self.dtype in IRDType._value2member_map_ else str(self.dtype)
-                        )
+                        ir_dt: IRDType
+                        try:
+                            ir_dt = IRDType.from_str(str(self.dtype))
+                        except ValueError:
+                            ir_dt = IRDType.float32
                         spec_shape = tuple(
                             d if isinstance(d, int) else (str(d) if d is not None else "?") for d in self.shape
                         )
                         active_g.input_specs[self.id] = TensorSpec(shape=spec_shape, dtype=ir_dt)
+
+
+OnDeviceTraceTensor = ProxyTensor
+
+
+class TracerSession:
+    """Deterministic context manager scoping an isolated ``TracerTape`` session."""
+
+    def __init__(self, name: str = "TracedGraph") -> None:
+        """Initialize a scoped ``TracerSession``.
+
+        Args:
+            name (str): Name assigned to the traced ``LogicalGraph``.
+        """
+        self._name = name
+        self._tape = TracerTape()
+        self.graph: LogicalGraph = LogicalGraph(name=name)
+
+    def __enter__(self) -> TracerSession:
+        """Enter tracing context and initialize ``self.graph``.
+
+        Returns:
+            TracerSession: Active tracing session handle.
+        """
+        self.graph = self._tape.start_tracing(self._name)
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: types.TracebackType | None,
+    ) -> None:
+        """Exit tracing context and finalize ``self.graph``.
+
+        Args:
+            exc_type (type[BaseException] | None): Optional exception type.
+            exc_val (BaseException | None): Optional exception value.
+            exc_tb (types.TracebackType | None): Optional traceback object.
+        """
+        _ = exc_type, exc_val, exc_tb
+        finalized = self._tape.stop_tracing()
+        if finalized is not None:
+            self.graph = finalized
+
+
+def _resolve_traced_output_id(item: OnDeviceTraceTensorProtocol | Tensor) -> Result[CompilerDomainError, str]:
+    """Extract the recorded graph node ID from a ``ProxyTensor`` or traced ``Tensor``.
+
+    Args:
+        item (OnDeviceTraceTensorProtocol | Tensor): Output ``ProxyTensor`` or ``Tensor`` wrapping a ``ProxyTensor``.
+
+    Returns:
+        Result[CompilerDomainError, str]: ``Ok(node_id)`` or ``Err(FrontendLiftFault)``.
+    """
+    if isinstance(item, OnDeviceTraceTensorProtocol):
+        return Ok(item.id)
+    if isinstance(item._data, OnDeviceTraceTensorProtocol):
+        return Ok(item._data.id)
+    return Err(
+        FrontendLiftFault(
+            source_span=None,
+            node_type=describe_type_name(item),
+            reason="Traced callable returned an un-traced concrete tensor without a symbolic ProxyTensor.",
+        )
+    )
+
+
+def trace_callable_to_proven_graph(
+    fn: TraceableCallableProtocol,
+    input_specs: Mapping[str, TensorSpec],
+    name: str = "TracedGraph",
+) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+    """Trace ``fn`` over ``OnDeviceTraceTensor`` inputs into a proven ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        fn (TraceableCallableProtocol):
+            Symbolic callable consuming positional ``ProxyTensor`` / ``OnDeviceTraceTensor`` arguments.
+        input_specs (Mapping[str, TensorSpec]): Ordered mapping from input node IDs to ``TensorSpec``s.
+        name (str): Name assigned to the traced graph.
+
+    Returns:
+        Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+            ``Ok(ProvenGraph[AcyclicSortedPhase])`` or ``Err(CompilerDomainError)``.
+    """
+    from ml_switcheroo_ir import LogicalNode
+
+    with TracerSession(name=name) as session:
+        proxy_args: list[ProxyTensor] = []
+        for inp_id, spec in input_specs.items():
+            dt_str = spec.dtype.value
+            dims: list[ShapeDim] = [d if isinstance(d, (int, str)) else str(d) for d in spec.shape]
+            session.graph.nodes[inp_id] = LogicalNode(id=inp_id, op_type="Input", inputs=[])
+            proxy_args.append(ProxyTensor(inp_id, dims, dtype=dt_str))
+        try:
+            raw_out = fn(*proxy_args)
+        except Exception as exc:
+            return Err(FrontendLiftFault(source_span=None, node_type=name, reason=str(exc)))
+        out_items: list[OnDeviceTraceTensorProtocol | Tensor] = (
+            list(raw_out) if isinstance(raw_out, Sequence) else [raw_out]
+        )
+        out_ids: list[str] = []
+        for item in out_items:
+            id_res = _resolve_traced_output_id(item)
+            if isinstance(id_res, Err):
+                return id_res
+            out_ids.append(id_res.value)
+        session.graph.outputs = out_ids
+    traced = session.graph
+    proven_res = prove_acyclic_sorted(traced)
+    if isinstance(proven_res, Err):
+        return Err(
+            IrUpstreamFault(
+                GraphCycleDiagnosticError(
+                    cycle_nodes=tuple(NodeId(nid) for nid in traced.nodes),
+                    message=str(proven_res.error),
+                )
+            )
+        )
+    return proven_res
+
+
+__all__ = [
+    "OnDeviceTraceTensor",
+    "OnDeviceTraceTensorProtocol",
+    "ProxyTensor",
+    "TraceableCallableProtocol",
+    "TracerSession",
+    "TracerTape",
+    "get_trace_count",
+    "global_tracing_state",
+    "increment_trace_count",
+    "reset_trace_count",
+    "trace_callable_to_proven_graph",
+]

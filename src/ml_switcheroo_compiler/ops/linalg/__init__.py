@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 # auto-generate-all
 # exclude_exports: OpDef, register_op, annotations, EagerTensorProtocol
 # exclude_exports: ShapeProtocol, OpValue, coerce_int, extract_shape
@@ -14,6 +13,7 @@ from ml_switcheroo_compiler.ops.linalg.conv import ConvGeneralDilated, ConvTrans
 from ml_switcheroo_compiler.ops.linalg.dot import (
     Dot,
     DotGeneral,
+    Pdot,
 )
 from ml_switcheroo_compiler.ops.linalg.einsum import (
     Einsum,
@@ -197,8 +197,6 @@ class CustomRoot(OpDef):
             return tuple(extract_shape(args[0]))
         return ()
 
-
-from .dot import Pdot as Pdot
 
 __all__ = [
     "ConvGeneralDilated",

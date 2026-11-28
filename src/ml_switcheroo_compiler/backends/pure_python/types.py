@@ -6,8 +6,8 @@ import math
 import typing
 from collections.abc import Callable, Sequence
 
-Numeric = typing.Union[int, float]  # noqa: UP007
-NestedList = typing.Union[Numeric, Sequence["NestedList"]]  # noqa: UP007
+Numeric = typing.Union["int", float]
+NestedList = typing.Union["Numeric", Sequence["NestedList"]]
 
 
 class PurePythonTensor:

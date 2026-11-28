@@ -335,11 +335,13 @@ def _test_pyarrow_compute_chunked_and_tables_part_1(_state: _TestPyarrowComputeC
 
     sliced = pa_pkg.slice_record_batch(batch, offset=1, length=2)
     assert adapt_backend_module(sliced).require_symbol("num_rows") == 2
-    assert adapt_backend_module(sliced).require_symbol("column")(0).to_pylist() == [20, 30]
+    col0 = adapt_backend_module(sliced).require_symbol("column")(0)
+    assert adapt_backend_module(col0).require_symbol("to_pylist")() == [20, 30]
 
     sliced_cls = pa_pkg.PyArrowComputeGenerator.slice_record_batch(batch, offset=2, length=1)
     assert adapt_backend_module(sliced_cls).require_symbol("num_rows") == 1
-    assert adapt_backend_module(sliced_cls).require_symbol("column")(1).to_pylist() == [300]
+    col1 = adapt_backend_module(sliced_cls).require_symbol("column")(1)
+    assert adapt_backend_module(col1).require_symbol("to_pylist")() == [300]
 
     # Table conversions
     tbl_from_batch = pa_pkg.to_table(batch)

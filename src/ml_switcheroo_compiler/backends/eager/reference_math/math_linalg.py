@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -90,7 +89,7 @@ def _np_linalg_cholesky_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").cholesky(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.cholesky")(*args, **kwargs)
 
 
 @global_eager_registry.register("Det")
@@ -107,7 +106,7 @@ def _np_linalg_det_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").det(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.det")(*args, **kwargs)
 
 
 @global_eager_registry.register("Svd")
@@ -124,7 +123,7 @@ def _np_linalg_svd_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").svd(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.svd")(*args, **kwargs)
 
 
 @global_eager_registry.register("Inv")
@@ -141,7 +140,7 @@ def _np_linalg_inv_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").inv(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.inv")(*args, **kwargs)
 
 
 @global_eager_registry.register("Pinv")
@@ -158,7 +157,7 @@ def _np_linalg_pinv_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("linalg").pinv(*args, **kwargs)
+    return adapt_backend_module(backend_module).require_op("linalg.pinv")(*args, **kwargs)
 
 
 @global_eager_registry.register("CustomLinearSolve")
@@ -226,7 +225,7 @@ def _np_vecdot(
     if adapt_backend_module(backend_module).has_symbol("linalg") and adapt_backend_module(
         adapt_backend_module(backend_module).require_symbol("linalg")
     ).has_symbol("vecdot"):
-        _typed_ret_1: BackendArg = adapt_backend_module(backend_module).require_symbol("linalg").vecdot(x, y, axis=axis)
+        _typed_ret_1: BackendArg = adapt_backend_module(backend_module).require_op("linalg.vecdot")(x, y, axis=axis)
         return _typed_ret_1
     if adapt_backend_module(backend_module).has_symbol("vecdot"):
         _typed_ret_2: BackendArg = adapt_backend_module(backend_module).require_symbol("vecdot")(x, y, axis=axis)

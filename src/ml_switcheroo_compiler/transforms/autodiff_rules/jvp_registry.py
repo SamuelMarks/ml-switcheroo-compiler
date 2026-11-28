@@ -1,9 +1,4 @@
-# ruff: noqa: E402
-"""Provide a registry for Jacobian-Vector Product (JVP) rules used in forward-mode automatic differentiation.
-
-This module allows registering and retrieving JVP functions for various mathematical
-operations.
-"""
+"""Provide a registry for Jacobian-Vector Product (JVP) rules backed by ``DifferentiableOpDictionary`` witnesses."""
 
 from __future__ import annotations
 
@@ -12,12 +7,19 @@ import typing
 from collections.abc import Callable, Sequence
 
 import yaml
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 from pydantic import BaseModel, Field
 
-from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
+from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_op_name
+from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary, GraphJvpRuleProtocol
+from ml_switcheroo_compiler.transforms.autodiff_rules.common import (
+    UnconnectedGradients,
+    get_registered_op_witness,
+    register_differentiable_op_witness,
+)
 
 
+@typing.runtime_checkable
 class JVPRuleCallable(typing.Protocol):
     """Protocol for Jacobian-Vector Product (JVP) rule callables."""
 
@@ -61,7 +63,7 @@ def load_primitive_jvp_rules(path: str | None = None) -> dict[str, JVPRuleModel]
     """Load and validate declarative primitive JVP rules via Pydantic model.
 
     Args:
-        path (Optional[str]): Path to primitive JVPs YAML file.
+        path (str | None): Path to primitive JVPs YAML file.
 
     Returns:
         dict[str, JVPRuleModel]: Parsed and validated JVP rule specifications.
@@ -88,55 +90,121 @@ def load_primitive_jvp_rules(path: str | None = None) -> dict[str, JVPRuleModel]
     return loaded_rules
 
 
-# Registry mapping op_name to JVP function
 _JVP_REGISTRY: dict[str, JVPRuleCallable] = {}
 
 
-def register_jvp(op_name: str) -> Callable[[JVPRuleCallable], JVPRuleCallable]:
-    """Register a Jacobian-Vector Product (JVP) rule for a specific mathematical operation.
+def _adapt_jvp_witness(func: JVPRuleCallable) -> GraphJvpRuleProtocol:
+    """Adapt ``JVPRuleCallable`` into a ``GraphJvpRuleProtocol`` witness.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        func (JVPRuleCallable): Registered JVP rule callable.
+
+    Returns:
+        GraphJvpRuleProtocol: Protocol-typed JVP rule witness.
+    """
+    if isinstance(func, GraphJvpRuleProtocol):
+        return func
+    from ml_switcheroo_compiler.core.errors import InvariantViolationFault, raise_compiler_boundary
+
+    raise_compiler_boundary(
+        Err(
+            InvariantViolationFault(
+                subsystem="autodiff.jvp_registry", invariant="GraphJvpRuleProtocol", context=repr(func)
+            )
+        )
+    )
+
+
+def register_jvp(op_name: str) -> Callable[[JVPRuleCallable], JVPRuleCallable]:
+    """Register a Jacobian-Vector Product (JVP) rule and update its ``DifferentiableOpDictionary`` witness.
+
+    Args:
+        op_name (str): Canonical IR operation name.
 
     Returns:
         Callable[[JVPRuleCallable], JVPRuleCallable]: Decorator function.
     """
 
     def decorator(func: JVPRuleCallable) -> JVPRuleCallable:
-        """Execute decorator for compiler processing.
+        """Register ``func`` in ``_JVP_REGISTRY`` and ``_DIFFERENTIABLE_OP_WITNESSES``.
 
         Args:
-            func (JVPRuleCallable): Input `func` argument (func).
+            func (JVPRuleCallable): JVP rule callable.
 
         Returns:
-            JVPRuleCallable: Computed `JVPRuleCallable` output.
+            JVPRuleCallable: Unmodified JVP rule callable.
 
         Raises:
-            ValueError: If input arguments, shapes, or configuration values in `decorator` are invalid.
+            ValueError: If a JVP rule is already registered for ``op_name``.
         """
         if op_name in _JVP_REGISTRY:
             msg = f"JVP for operation '{op_name}' is already registered."
             raise ValueError(msg)
         _JVP_REGISTRY[op_name] = func
+        register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(func))
         return func
 
     return decorator
 
 
-from ml_switcheroo_compiler.transforms.autodiff_rules.autodiff_provider import get_jvp_from_data
+def get_jvp_from_data(op_name: str) -> JVPRuleCallable | None:
+    """Delegate JVP lookup to ``autodiff_provider.get_jvp_from_data`` without circular top-level imports.
+
+    Args:
+        op_name (str): Canonical IR operation name.
+
+    Returns:
+        JVPRuleCallable | None: Data-driven JVP rule callable or ``None``.
+    """
+    from ml_switcheroo_compiler.transforms.autodiff_rules import autodiff_provider
+
+    return autodiff_provider.get_jvp_from_data(op_name)
+
+
+def get_jvp_dictionary(op_name: str) -> Result[AutodiffFault, DifferentiableOpDictionary]:
+    """Resolve the frozen ``DifferentiableOpDictionary`` witness carrying a JVP rule for ``op_name``.
+
+    Args:
+        op_name (str): Canonical IR operation name.
+
+    Returns:
+        Result[AutodiffFault, DifferentiableOpDictionary]: ``Ok(witness)`` when resolved, else ``Err(AutodiffFault)``.
+    """
+    if op_name in _JVP_REGISTRY:
+        reg_fn = _JVP_REGISTRY[op_name]
+        existing = get_registered_op_witness(op_name)
+        witness = (
+            existing
+            if existing is not None and existing.jvp_rule is reg_fn
+            else register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(reg_fn))
+        )
+        return Ok(witness)
+    data_jvp = get_jvp_from_data(op_name)
+    if data_jvp is not None:
+        return Ok(DifferentiableOpDictionary.from_graph_rules(op_name, jvp_rule=_adapt_jvp_witness(data_jvp)))
+    if op_name in _JVP_REGISTRY:
+        return Ok(register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(_JVP_REGISTRY[op_name])))
+    return Err(
+        AutodiffFault(
+            mode="jvp",
+            op_type=_opt_op_name(op_name),
+            node_id=None,
+            reason=f"No JVP rule registered for operation: {op_name}",
+        )
+    )
 
 
 def get_jvp(op_name: str) -> JVPRuleCallable:
-    """Get the JVP rule.
+    """Retrieve the forward-mode JVP rule callable for ``op_name``.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        op_name (str): Canonical IR operation name.
 
     Returns:
-        Callable: Computed `Callable` output.
+        JVPRuleCallable: Registered or data-driven JVP rule callable.
 
     Raises:
-        ValueError: If invalid inputs or unsupported runtime conditions trigger `ValueError`.
+        ValueError: If no JVP rule is registered for ``op_name``.
     """
     if op_name in _JVP_REGISTRY:
         return _JVP_REGISTRY[op_name]
@@ -149,14 +217,12 @@ def get_jvp(op_name: str) -> JVPRuleCallable:
 
 
 def has_jvp(op_name: str) -> bool:
-    """Check if a rule is registered.
+    """Return ``True`` if a forward-mode JVP rule is available for ``op_name``.
 
     Args:
-        op_name (str): Input `op_name` argument (op name).
+        op_name (str): Canonical IR operation name.
 
     Returns:
-        bool: Computed `bool` output.
+        bool: ``True`` if a JVP rule exists.
     """
-    if op_name in _JVP_REGISTRY:
-        return True
-    return get_jvp_from_data(op_name) is not None
+    return op_name in _JVP_REGISTRY or get_jvp_from_data(op_name) is not None or op_name in _JVP_REGISTRY

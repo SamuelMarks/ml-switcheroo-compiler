@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg  # noqa: F401
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_general import _get_np_arg as _get_np_arg
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -14,6 +13,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     global_eager_registry,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 @global_eager_registry.register("Clz")
@@ -142,5 +142,5 @@ def _np_bitwise_count(
     arr_mod = _resolve_eager_mod(backend_module)
     x = arr_mod.asarray(args[0])
     return arr_mod.array(
-        [bin(bool(n) if type(n).__name__ in ("bool", "bool_") else n).count("1") for n in x.flat]
+        [bin(bool(n) if describe_type_name(n) in ("bool", "bool_") else n).count("1") for n in x.flat]
     ).reshape(x.shape)

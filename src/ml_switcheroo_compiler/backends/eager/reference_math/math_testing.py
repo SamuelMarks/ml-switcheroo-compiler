@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -352,10 +351,13 @@ def _np_assertop(
         **kwargs (BackendArg): Keyword args.
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        BackendArg: Scalar status array.
+
+    Raises:
+        AssertionError: If ``condition`` evaluates to ``False``.
     """
     arr_mod = _resolve_eager_mod(backend_module)
     condition = args[0] if len(args) > 0 else kwargs.get("condition", None)
-    if condition is not None:
-        assert arr_mod.all(arr_mod.asarray(condition))
+    if condition is not None and not bool(arr_mod.all(arr_mod.asarray(condition))):
+        raise AssertionError("Tensor Assert condition evaluated to False")
     return arr_mod.array([0.0])

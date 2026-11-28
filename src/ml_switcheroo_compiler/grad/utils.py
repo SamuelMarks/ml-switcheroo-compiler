@@ -7,11 +7,18 @@ import uuid
 from collections.abc import Mapping, Sequence
 from types import ModuleType
 
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 
 from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
+from ml_switcheroo_compiler.core.errors import (
+    AutodiffFault,
+    CompilerDomainError,
+    CompilerError,
+    InvariantViolationFault,
+    raise_compiler_boundary,
+)
 from ml_switcheroo_compiler.core.shape import (
     CallableLike,
     CallableObjectProtocol,
@@ -35,23 +42,79 @@ from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
 from .options import GradOptions
 
-PrimalTree = typing.Union[  # noqa: UP007
+PrimalTree = typing.Union[
+    "None",
     Tensor,
     ShapeProtocol,
     Scalar,
-    None,
     Sequence["PrimalTree"],
     Mapping[str, "PrimalTree"],
 ]
-PrimalAuxValue = typing.Union[PrimalTree, str]  # noqa: UP007
-PrimalReturn = typing.Union[PrimalTree, tuple[PrimalTree, PrimalAuxValue]]  # noqa: UP007
-DifferentiableFn = typing.Union[  # noqa: UP007
+PrimalAuxValue = typing.Union["str", PrimalTree]
+PrimalReturn = typing.Union["None", PrimalTree, tuple[PrimalTree, PrimalAuxValue]]
+DifferentiableFn = typing.Union[
+    "type",
     CallableLike[PrimalReturn],
     CallableLike[OpValue],
     TypedVariadicCallable[PrimalReturn],
     VariadicCallableProtocol,
     CallableObjectProtocol,
 ]
+
+
+def require_variadic_callable(
+    fn: OpValue | DifferentiableFn,
+    subsystem: str = "grad",
+    context: str = "callable",
+) -> VariadicCallableProtocol:
+    """Narrow ``fn`` to ``VariadicCallableProtocol`` or raise a ``CompilerDomainError`` boundary fault.
+
+    Args:
+        fn (OpValue | DifferentiableFn): Candidate callable object.
+        subsystem (str): Originating compiler subsystem name.
+        context (str): Diagnostic context string.
+
+    Returns:
+        VariadicCallableProtocol: Verified variadic callable.
+
+    Raises:
+        CompilerError: If ``fn`` is not a ``VariadicCallableProtocol``.
+    """
+    raw: OpValue = fn
+    if not is_variadic_callable(raw):
+        raise_compiler_boundary(
+            Err(InvariantViolationFault(subsystem=subsystem, invariant="variadic_callable", context=context))
+        )
+    return raw
+
+
+def require_unflattened_args_kwargs(
+    unflat: OpValue,
+    subsystem: str = "grad.jit",
+) -> tuple[list[OpValue], dict[str, OpValue]]:
+    """Validate and unpack ``(pos_args, kw_args)`` reconstructed from PyTree unflattening.
+
+    Args:
+        unflat (OpValue): Reconstructed PyTree container.
+        subsystem (str): Originating compiler subsystem name.
+
+    Returns:
+        tuple[list[OpValue], dict[str, OpValue]]: Verified ``(pos_args, kw_args)`` pair.
+
+    Raises:
+        CompilerError: If ``unflat`` is not a ``(list, dict)`` 2-tuple.
+    """
+    if isinstance(unflat, tuple) and len(unflat) == 2 and isinstance(unflat[0], list) and isinstance(unflat[1], dict):
+        return unflat[0], unflat[1]
+    raise_compiler_boundary(
+        Err(
+            InvariantViolationFault(
+                subsystem=subsystem,
+                invariant="unflattened_args_kwargs_pair",
+                context=repr(type(unflat)),
+            )
+        )
+    )
 
 
 def as_primal_tree(val: OpValue | PrimalTree) -> PrimalTree:
@@ -62,6 +125,9 @@ def as_primal_tree(val: OpValue | PrimalTree) -> PrimalTree:
 
     Returns:
         PrimalTree: Validated primal PyTree value.
+
+    Raises:
+        CompilerError: If backend array coercion does not yield a valid primal leaf.
     """
     if val is None or isinstance(val, (Tensor, int, float, bool, complex, ShapeProtocol)):
         return val
@@ -72,7 +138,16 @@ def as_primal_tree(val: OpValue | PrimalTree) -> PrimalTree:
     if isinstance(val, Mapping):
         return {str(k): as_primal_tree(v) for k, v in val.items()}
     arr = get_active_backend().asarray(val)
-    assert isinstance(arr, (ShapeProtocol, int, float, bool, complex))
+    if not isinstance(arr, (ShapeProtocol, int, float, bool, complex)):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="grad.utils",
+                    invariant="primal_leaf_array",
+                    context=repr(type(arr)),
+                )
+            )
+        )
     return arr
 
 
@@ -145,8 +220,20 @@ def _ensure_grad_tensor(val: OpValue | GradArrayProtocol) -> GradArrayProtocol:
 
     Returns:
         GradArrayProtocol: Verified backend array.
+
+    Raises:
+        CompilerError: If ``val`` does not satisfy ``GradArrayProtocol``.
     """
-    assert isinstance(val, GradArrayProtocol) and not isinstance(val, ModuleType)
+    if not isinstance(val, GradArrayProtocol) or isinstance(val, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="grad.utils",
+                    invariant="GradArrayProtocol",
+                    context=repr(type(val)),
+                )
+            )
+        )
     return val
 
 
@@ -431,13 +518,42 @@ def value_and_grad_wrt_vars(
         Returns:
             tuple[PrimalTree, dict[str, PrimalTree]]: Primal output value and variable gradient dictionary.
         """
-        _callable_fn_1: OpValue = fun
-        assert is_variadic_callable(_callable_fn_1)
-        val = as_primal_tree(_callable_fn_1(*args, **kwargs))
+        callable_fn = require_variadic_callable(fun, "grad.utils", "value_and_grad_wrt_vars")
+        val = as_primal_tree(callable_fn(*args, **kwargs))
         grads: dict[str, PrimalTree] = {}
         return (val, grads)
 
     return wrapped
+
+
+def _check_scalar_result(tensor: OpValue | PrimalTree) -> Result[CompilerDomainError, None]:
+    """Validate that ``tensor`` has a scalar (unit-element) shape returning ``Result``.
+
+    Args:
+        tensor (OpValue | PrimalTree): Tensor to validate.
+
+    Returns:
+        Result[CompilerDomainError, None]: ``Ok(None)`` when scalar, else ``Err(AutodiffFault)``.
+    """
+    raw: OpValue = tensor
+    shape: Sequence[int | str | SymNode | SymInt | None] = raw.shape if _has_shape_field(raw) else ()
+    prod = 1
+    for s in shape:
+        try:
+            prod *= int(str(s))
+        except (ValueError, TypeError):
+            prod = 2
+
+    if prod != 1:
+        return Err(
+            AutodiffFault(
+                mode="grad",
+                op_type=None,
+                node_id=None,
+                reason="backward() can only be called on scalar tensors.",
+            )
+        )
+    return Ok(None)
 
 
 def _check_scalar(tensor: OpValue | PrimalTree) -> None:
@@ -449,19 +565,7 @@ def _check_scalar(tensor: OpValue | PrimalTree) -> None:
     Raises:
         SwitcherooError: If `tensor` is not a scalar tensor.
     """
-    from ml_switcheroo_compiler.core.errors import SwitcherooError
-
-    raw: OpValue = tensor
-    shape: Sequence[int | str | SymNode | SymInt | None] = raw.shape if _has_shape_field(raw) else ()
-    prod = 1
-    for s in shape:
-        try:
-            prod *= int(str(s))
-        except (ValueError, TypeError):
-            prod = 2
-
-    if prod != 1:
-        raise SwitcherooError("backward() can only be called on scalar tensors.")
+    raise_compiler_boundary(_check_scalar_result(tensor))
 
 
 def _find_wrt_tensors(
@@ -606,9 +710,8 @@ def _get_fun_primal(fun: DifferentiableFn, has_aux: bool) -> TypedVariadicCallab
             Returns:
                 PrimalTree: Primary output value.
             """
-            _callable_fn_2: OpValue = fun
-            assert is_variadic_callable(_callable_fn_2)
-            out_val = _callable_fn_2(*args, **kwargs)
+            callable_fn = require_variadic_callable(fun, "grad.utils", "_get_fun_primal[has_aux]")
+            out_val = callable_fn(*args, **kwargs)
             first = out_val[0] if isinstance(out_val, tuple) else out_val
             return as_primal_tree(first)
 
@@ -624,9 +727,8 @@ def _get_fun_primal(fun: DifferentiableFn, has_aux: bool) -> TypedVariadicCallab
         Returns:
             PrimalTree: Evaluated result.
         """
-        _callable_fn_3: OpValue = fun
-        assert is_variadic_callable(_callable_fn_3)
-        return as_primal_tree(_callable_fn_3(*args, **kwargs))
+        callable_fn = require_variadic_callable(fun, "grad.utils", "_get_fun_primal[direct]")
+        return as_primal_tree(callable_fn(*args, **kwargs))
 
     return fun_direct
 
@@ -659,33 +761,32 @@ def _to_original_type(val: PrimalTree | OpValue, orig: PrimalTree | OpValue) -> 
     return as_primal_tree(val)
 
 
-def _compute_grad_and_value(
+def _compute_grad_and_value_result(
     fun: DifferentiableFn,
     options: GradOptions,
     raw_args: tuple[OpValue, ...],
-) -> tuple[OpValue, PrimalTree]:
-    """Compute both the primal output and selected argument gradients of `fun` at `raw_args`.
+) -> Result[CompilerDomainError, tuple[OpValue, PrimalTree]]:
+    """Compute primal output and selected argument gradients returning ``Result[CompilerDomainError, ...]``.
 
     Args:
         fun (DifferentiableFn): Function to differentiate.
-        options (GradOptions): Differentiation configuration (`argnums`, `has_aux`).
+        options (GradOptions): Differentiation configuration (``argnums``, ``has_aux``).
         raw_args (tuple[OpValue, ...]): Tuple of primal arguments.
 
     Returns:
-        tuple[OpValue, PrimalTree]: Tuple of `(primal_value, gradients)`.
+        Result[CompilerDomainError, tuple[OpValue, PrimalTree]]: ``Ok((primal_value, gradients))`` or ``Err``.
     """
-    from .jvp_vjp import _unpack_pair, vjp
+    from . import jvp_vjp as _jvp_vjp_mod
 
     args: tuple[PrimalTree, ...] = tuple(
         a if isinstance(a, Tensor) else as_primal_tree(extract_data(a)) for a in raw_args
     )
-    val, vjp_fn_raw = _unpack_pair(vjp(fun, *args, has_aux=options.has_aux))
-    vjp_fn = vjp_fn_raw
-
-    if options.has_aux:
-        primal_val, _ = _unpack_pair(val)
-    else:
-        primal_val = val
+    try:
+        vjp_pair = _jvp_vjp_mod.vjp(fun, *args, has_aux=options.has_aux)
+    except CompilerError as exc:
+        return Err(exc.domain_error)
+    val, vjp_fn_raw = _jvp_vjp_mod._unpack_pair(vjp_pair)
+    primal_val, _ = _jvp_vjp_mod._unpack_pair(val) if options.has_aux else (val, None)
 
     if global_tracing_state.is_tracing and global_tracing_state.active_graph is not None:
         c_id = f"cot_{uuid.uuid4().hex[:6]}"
@@ -703,11 +804,14 @@ def _compute_grad_and_value(
     else:
         primal_arr = get_active_backend().asarray(_unwrap_data(primal_val))
         cotangent = as_primal_tree(get_active_backend().execute_op("Ones_like", primal_arr))
-    _callable_fn_4: OpValue = vjp_fn
-    assert is_variadic_callable(_callable_fn_4)
-    grads = _callable_fn_4(cotangent)
-    grads_seq = tuple(grads) if isinstance(grads, (list, tuple)) else (grads,)
 
+    try:
+        callable_vjp = require_variadic_callable(vjp_fn_raw, "grad.utils", "_compute_grad_and_value[vjp_fn]")
+        grads = callable_vjp(cotangent)
+    except CompilerError as exc:
+        return Err(exc.domain_error)
+
+    grads_seq = tuple(grads) if isinstance(grads, (list, tuple)) else (grads,)
     argnums = options.argnums
     if isinstance(argnums, int):
         res_grad: PrimalTree = _to_original_type(grads_seq[argnums], args[argnums])
@@ -716,4 +820,25 @@ def _compute_grad_and_value(
     else:
         res_grad = _to_original_type(grads_seq[0], args[0])
 
-    return val, res_grad
+    return Ok((val, res_grad))
+
+
+def _compute_grad_and_value(
+    fun: DifferentiableFn,
+    options: GradOptions,
+    raw_args: tuple[OpValue, ...],
+) -> tuple[OpValue, PrimalTree]:
+    """Compute both the primal output and selected argument gradients of `fun` at `raw_args`.
+
+    Args:
+        fun (DifferentiableFn): Function to differentiate.
+        options (GradOptions): Differentiation configuration (`argnums`, `has_aux`).
+        raw_args (tuple[OpValue, ...]): Tuple of primal arguments.
+
+    Returns:
+        tuple[OpValue, PrimalTree]: Tuple of `(primal_value, gradients)`.
+
+    Raises:
+        CompilerError: If differentiation fails.
+    """
+    return raise_compiler_boundary(_compute_grad_and_value_result(fun, options, raw_args))

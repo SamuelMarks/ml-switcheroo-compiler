@@ -110,17 +110,16 @@ def test_unary_operations_and_piecewise() -> None:
     assert (-SymConst(5)).simplify() == SymConst(-5)
     assert abs(SymConst(-9)).simplify() == SymConst(9)
 
-    ceil_node = SymUnaryOp("ceil", SymConst(7))
-    assert ceil_node.eval({}) == 7
-    assert ceil_node.simplify() == SymConst(7)
-
-    floor_node = SymUnaryOp("floor", SymConst(7))
-    assert floor_node.eval({}) == 7
-    assert floor_node.simplify() == SymConst(7)
+    double_neg = SymUnaryOp("-", SymUnaryOp("-", x))
+    assert double_neg.simplify() == x
+    nested_abs = SymUnaryOp("abs", SymUnaryOp("abs", x))
+    assert nested_abs.simplify() == SymUnaryOp("abs", x)
+    with pytest.raises(ValueError, match="Unsupported unary operator"):
+        SymUnaryOp("ceil", SymConst(7)).eval({})
 
     assert str(neg_node) == "-(x)"
     assert str(abs_node) == "abs(x)"
-    assert repr(abs_node) == "SymUnaryOp(abs, SymVar('x'))"
+    assert repr(abs_node) == "SymUnaryOp('abs', SymVar('x'))"
     assert abs_node.free_vars() == {"x"}
 
     with pytest.raises(ValueError, match="Unsupported unary operator"):

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import os
 import types
-from collections.abc import Sequence  # noqa: F401
 
-from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy  # noqa: F401
+from ml_switcheroo_compiler.backends.eager.reference_math.math_nan import _xlogy as _xlogy
 from ml_switcheroo_compiler.backends.eager.utils import _resolve_eager_mod
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -16,6 +15,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 def _parse_scanop_args(
@@ -535,7 +535,7 @@ def _coerce_io_filename(raw_name: BackendArg) -> str:
         return raw_name.decode("utf-8")
     if isinstance(raw_name, (str, os.PathLike)):
         return os.fspath(raw_name)
-    raise TypeError(f"Expected str, bytes, or PathLike filename, got {type(raw_name).__name__}")
+    raise TypeError(f"Expected str, bytes, or PathLike filename, got {describe_type_name(raw_name)}")
 
 
 @global_eager_registry.register("ReadFile")

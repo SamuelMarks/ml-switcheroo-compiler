@@ -25,10 +25,13 @@ def is_mock_with_attrs(val: _ValT, *attrs: str) -> bool:
     """
     if not isinstance(val, NonCallableMock):
         return False
-    available = set(dir(val))
-    if any(attr in val._mock_children and attr not in available for attr in attrs):
+    from ml_switcheroo_compiler.core.errors import describe_type_name
+
+    children = val._mock_children
+    if any(describe_type_name(children.get(attr)) == "_SentinelObject" for attr in attrs):
         return False
-    if all(attr in available for attr in attrs):
-        return True
     mock_methods: Sequence[str] | None = val._mock_methods
-    return mock_methods is None
+    if mock_methods is None:
+        return True
+    allowed = set(mock_methods) | set(children.keys())
+    return all(attr in allowed for attr in attrs)

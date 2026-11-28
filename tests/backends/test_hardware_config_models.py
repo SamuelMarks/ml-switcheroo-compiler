@@ -19,6 +19,7 @@ from ml_switcheroo_compiler.backends.hardware_config_models import (
     KernelTemplateModel,
     MemoryLayoutRuleModel,
     compute_liveness,
+    load_hardware_execution_schema,
     load_hardware_templates,
     load_kernel_templates_manifest,
     load_launch_heuristics,
@@ -275,7 +276,6 @@ class _TestHardwareLaunchHelpersAndDispatchState(typing.TypedDict, total=False):
     empty_mm: LogicalNode
     g: LogicalGraph
     generate_nd_coordinate_offset_logic: EagerBoundCallable
-    load_hardware_execution_schema: EagerBoundCallable
     tpl: HardwareTemplateConfig
 
 
@@ -291,7 +291,6 @@ def _test_hardware_launch_helpers_and_dispatch_part_1(_state: _TestHardwareLaunc
         _load_yaml_file_into_config,
         calculate_hardware_launch_config,
         generate_nd_coordinate_offset_logic,
-        load_hardware_execution_schema,
     )
 
     g = IRGraph()
@@ -341,7 +340,6 @@ def _test_hardware_launch_helpers_and_dispatch_part_1(_state: _TestHardwareLaunc
             "generate_nd_coordinate_offset_logic": require_callable(generate_nd_coordinate_offset_logic),
         }
     )
-    _state.update({"load_hardware_execution_schema": require_callable(load_hardware_execution_schema)})
     _state.update({"tpl": tpl})
 
 
@@ -410,12 +408,10 @@ def _test_hardware_launch_helpers_and_dispatch_part_3(_state: _TestHardwareLaunc
         _calculate_contiguous_strides,
         _format_stride_terms,
         generate_nd_coordinate_offset_logic,
-        load_hardware_execution_schema,
     ) = (
         _state["_calculate_contiguous_strides"],
         _state["_format_stride_terms"],
         _state["generate_nd_coordinate_offset_logic"],
-        _state["load_hardware_execution_schema"],
     )
     assert _calculate_contiguous_strides([2, 3, 4]) == [12, 4, 1]
 
@@ -462,7 +458,6 @@ def _test_hardware_launch_helpers_and_dispatch_part_3(_state: _TestHardwareLaunc
             "generate_nd_coordinate_offset_logic": require_callable(generate_nd_coordinate_offset_logic),
         }
     )
-    _state.update({"load_hardware_execution_schema": require_callable(load_hardware_execution_schema)})
 
 
 def _test_hardware_launch_helpers_and_dispatch_part_4(_state: _TestHardwareLaunchHelpersAndDispatchState) -> None:
@@ -647,7 +642,6 @@ class _TestHardwareConfigModels100CoverageState(typing.TypedDict, total=False):
     cfg_cuda: HardwareTemplatesConfig
     g: LogicalGraph
     load_hardware_templates: EagerBoundCallable
-    load_kernel_templates_manifest: EagerBoundCallable
     loaded_cuda: HardwareTemplatesConfig
     patch: EagerBoundCallable
     pytest: types.ModuleType
@@ -671,7 +665,6 @@ def _test_hardware_config_models_100_coverage_part_1(_state: _TestHardwareConfig
         HardwareDeviceProfilesManifestModel,
         _merge_unified_kernel_templates,
         load_hardware_templates,
-        load_kernel_templates_manifest,
         resolve_hardware_launch_grid_and_args,
         validate_and_bound_shared_memory,
     )
@@ -718,7 +711,6 @@ def _test_hardware_config_models_100_coverage_part_1(_state: _TestHardwareConfig
     _state.update(
         {
             "load_hardware_templates": require_callable(load_hardware_templates),
-            "load_kernel_templates_manifest": require_callable(load_kernel_templates_manifest),
         }
     )
     _state.update(
@@ -888,10 +880,9 @@ def _test_hardware_config_models_100_coverage_part_4(_state: _TestHardwareConfig
     Args:
         _state: Shared test state dictionary.
     """
-    HardwareDeviceProfileModel, HardwareDeviceProfilesManifestModel, load_kernel_templates_manifest, loaded_cuda = (
+    HardwareDeviceProfileModel, HardwareDeviceProfilesManifestModel, loaded_cuda = (
         _state["HardwareDeviceProfileModel"],
         _state["HardwareDeviceProfilesManifestModel"],
-        _state["load_kernel_templates_manifest"],
         _state["loaded_cuda"],
     )
     pytest, validate_and_bound_shared_memory = _state["pytest"], _state["validate_and_bound_shared_memory"]

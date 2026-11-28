@@ -11,6 +11,7 @@ import pytest
 
 import ml_switcheroo_compiler.backends.numpy.eager.advanced_indexing as adv
 from ml_switcheroo_compiler.backends.eager_registry import EagerRegisteredCallable
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from tests.testing_utils import BackendOperand, NumpyTestArray, adapt_backend_module, require_callable
 
 
@@ -34,7 +35,8 @@ def _test_advanced_indexing_coverage_part_1(_state: _TestAdvancedIndexingCoverag
     ops = [
         fn
         for fn in numpy_eager_registry._registry.values()
-        if fn.__module__.startswith(adv.__name__) and fn.__name__.startswith("_")
+        if describe_module_name(fn).startswith(describe_callable_name(adv))
+        and describe_callable_name(fn).startswith("_")
     ]
     arg = np.array([1.0, 2.0])
     arg_indices = np.array([0, 1])
@@ -62,7 +64,7 @@ def _test_advanced_indexing_coverage_part_2(_state: _TestAdvancedIndexingCoverag
             if p.name == "backend_module":
                 args_to_pass.append(np)
             elif p.name in ("indices", "kth", "index"):
-                if "nd" in op.__name__:
+                if "nd" in describe_callable_name(op):
                     args_to_pass.append(arg_indices_nd)
                 else:
                     args_to_pass.append(arg_indices)

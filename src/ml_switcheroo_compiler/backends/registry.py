@@ -88,122 +88,170 @@ class COOTensor:
 
 def _load_numpy() -> None:
     """Load the NumPy backend."""
-    import ml_switcheroo_compiler.backends.numpy.generator  # noqa: F401
+    import ml_switcheroo_compiler.backends.numpy.generator as _mod
+
+    _ = _mod
 
 
 def _load_pytorch() -> None:
     """Load the PyTorch backend."""
-    import ml_switcheroo_compiler.backends.pytorch  # noqa: F401
+    import ml_switcheroo_compiler.backends.pytorch as _mod
+
+    _ = _mod
 
 
 def _load_jax() -> None:
     """Load the JAX backend."""
-    import ml_switcheroo_compiler.backends.jax  # noqa: F401
+    import ml_switcheroo_compiler.backends.jax as _mod
+
+    _ = _mod
 
 
 def _load_tensorflow() -> None:
     """Load the TensorFlow backend."""
-    import ml_switcheroo_compiler.backends.tensorflow  # noqa: F401
+    import ml_switcheroo_compiler.backends.tensorflow as _mod
+
+    _ = _mod
 
 
 def _load_mlx() -> None:
     """Load the MLX backend."""
-    import ml_switcheroo_compiler.backends.mlx  # noqa: F401
+    import ml_switcheroo_compiler.backends.mlx as _mod
+
+    _ = _mod
 
 
 def _load_dask() -> None:
     """Load the Dask backend."""
-    import ml_switcheroo_compiler.backends.dask  # noqa: F401
+    import ml_switcheroo_compiler.backends.dask as _mod
+
+    _ = _mod
 
 
 def _load_keras() -> None:
     """Load the Keras backend."""
-    import ml_switcheroo_compiler.backends.keras  # noqa: F401
+    import ml_switcheroo_compiler.backends.keras as _mod
+
+    _ = _mod
 
 
 def _load_cupy() -> None:
     """Load the CuPy backend."""
-    import ml_switcheroo_compiler.backends.cupy  # noqa: F401
+    import ml_switcheroo_compiler.backends.cupy as _mod
+
+    _ = _mod
 
 
 def _load_pure_python() -> None:
     """Load the Pure Python backend."""
-    import ml_switcheroo_compiler.backends.pure_python  # noqa: F401
+    import ml_switcheroo_compiler.backends.pure_python as _mod
+
+    _ = _mod
 
 
 def _load_llvm_cpp() -> None:
     """Load the llvm_cpp backend."""
-    import ml_switcheroo_compiler.backends.llvm_cpp  # noqa: F401
+    import ml_switcheroo_compiler.backends.llvm_cpp as _mod
+
+    _ = _mod
 
 
 def _load_edge_onnx() -> None:
     """Load the edge_onnx backend."""
-    import ml_switcheroo_compiler.backends.edge.onnx  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.onnx as _mod
+
+    _ = _mod
 
 
 def _load_edge_stablehlo() -> None:
     """Load the edge_stablehlo backend."""
-    import ml_switcheroo_compiler.backends.edge.stablehlo  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.stablehlo as _mod
+
+    _ = _mod
 
 
 def _load_edge_wgsl() -> None:
     """Load the edge_wgsl backend."""
-    import ml_switcheroo_compiler.backends.edge.webgpu  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.webgpu as _mod
+
+    _ = _mod
 
 
 def _load_edge_wasm_simd() -> None:
     """Load the edge_wasm_simd backend."""
-    import ml_switcheroo_compiler.backends.edge.wasm  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.wasm as _mod
+
+    _ = _mod
 
 
 def _load_numba() -> None:
     """Load the Numba backend."""
-    import ml_switcheroo_compiler.backends.numba  # noqa: F401
+    import ml_switcheroo_compiler.backends.numba as _mod
+
+    _ = _mod
 
 
 def _load_sparse() -> None:
     """Load the Sparse backend."""
-    import ml_switcheroo_compiler.backends.sparse  # noqa: F401
+    import ml_switcheroo_compiler.backends.sparse as _mod
+
+    _ = _mod
 
 
 def _load_dpnp() -> None:
     """Load the Data Parallel NumPy (dpnp) backend."""
-    import ml_switcheroo_compiler.backends.dpnp  # noqa: F401
+    import ml_switcheroo_compiler.backends.dpnp as _mod
+
+    _ = _mod
 
 
 def _load_awkward() -> None:
     """Load the Awkward Array backend."""
-    import ml_switcheroo_compiler.backends.awkward  # noqa: F401
+    import ml_switcheroo_compiler.backends.awkward as _mod
+
+    _ = _mod
 
 
 def _load_pyarrow_compute() -> None:
     """Load the Apache Arrow Compute backend."""
-    import ml_switcheroo_compiler.backends.pyarrow_compute  # noqa: F401
+    import ml_switcheroo_compiler.backends.pyarrow_compute as _mod
+
+    _ = _mod
 
 
 def _load_cuda() -> None:
     """Load the CUDA backend."""
-    import ml_switcheroo_compiler.backends.cuda.cuda  # noqa: F401
+    import ml_switcheroo_compiler.backends.cuda.cuda as _mod
+
+    _ = _mod
 
 
 def _load_rocm() -> None:
     """Load the ROCm backend."""
-    import ml_switcheroo_compiler.backends.rocm.rocm  # noqa: F401
+    import ml_switcheroo_compiler.backends.rocm.rocm as _mod
+
+    _ = _mod
 
 
 def _load_metal() -> None:
     """Load the Apple Metal backend."""
-    import ml_switcheroo_compiler.backends.metal.metal  # noqa: F401
+    import ml_switcheroo_compiler.backends.metal.metal as _mod
+
+    _ = _mod
 
 
 def _load_edge_webgl() -> None:
     """Load the WebGL backend."""
-    import ml_switcheroo_compiler.backends.edge.webgl  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.webgl as _mod
+
+    _ = _mod
 
 
 def _load_webgpu() -> None:
     """Load the WebGPU backend."""
-    import ml_switcheroo_compiler.backends.edge.webgpu  # noqa: F401
+    import ml_switcheroo_compiler.backends.edge.webgpu as _mod
+
+    _ = _mod
 
 
 _LOADERS = {
@@ -420,6 +468,47 @@ class BackendRegistry:
         if root == "zero" or root.startswith(("zero_", "zero-")):
             raise ImportError(f"Upward import of {module_name!r} is forbidden.")
         return importlib.import_module(module_name)
+
+    @classmethod
+    def try_load_optional_module(cls, module_name: str) -> ModuleType | BackendArg | None:
+        """Attempt to import ``module_name``, returning ``None`` when unavailable.
+
+        Args:
+            module_name (str): Dotted module path to import.
+
+        Returns:
+            ModuleType | BackendArg | None: Loaded module or ``None`` if ``ImportError`` occurs.
+        """
+        try:
+            return cls.load_scoped_module(module_name)
+        except ImportError:
+            return None
+
+    @classmethod
+    def is_doc_or_test_runtime(cls) -> bool:
+        """Return ``True`` when executing inside an active ``pytest`` or ``sphinx`` session.
+
+        Returns:
+            bool: ``True`` if ``pytest`` or ``sphinx`` runtime environment is active and discoverable.
+        """
+        import importlib.util
+        import os
+        import sys
+
+        argv0 = os.path.basename(sys.argv[0]).lower() if sys.argv else ""
+        pytest_hint = (
+            os.environ.get("PYTEST_CURRENT_TEST") is not None
+            or os.environ.get("PYTEST_XDIST_WORKER") is not None
+            or "pytest" in argv0
+            or "py.test" in argv0
+        )
+        try:
+            if pytest_hint and importlib.util.find_spec("pytest") is not None:
+                return True
+            sphinx_hint = os.environ.get("SPHINX_BUILD") is not None or "sphinx" in argv0
+            return bool(sphinx_hint and importlib.util.find_spec("sphinx") is not None)
+        except ValueError:
+            return True
 
 
 def get_active_backend() -> type[BaseGenerator]:

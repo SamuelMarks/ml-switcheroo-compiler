@@ -28,6 +28,7 @@ from tests.testing_utils import (
     EagerBoundCallable,
     MockTestStub,
     coerce_operand_list,
+    extract_test_data,
     extract_test_shape,
     require_callable,
 )
@@ -221,10 +222,10 @@ def _test_io_functions_part_3(_state: _TestIoFunctionsState) -> None:
         mock_backend.return_value.decode_base64.return_value = "dec64"
         mock_backend.return_value.parse_sequence_example.return_value = ("seq1", "seq2")
         mock_backend.return_value.execute_op.side_effect = NotImplementedError()
-        assert decode_jpeg("data").data == "jpeg"
-        assert decode_png("data").data == "png"
-        assert decode_gif("data").data == "gif"
-        assert decode_bmp("data").data == "bmp"
+        assert extract_test_data(decode_jpeg("data")) == "jpeg"
+        assert extract_test_data(decode_png("data")) == "png"
+        assert extract_test_data(decode_gif("data")) == "gif"
+        assert extract_test_data(decode_bmp("data")) == "bmp"
     _state.update(
         {
             "decode_bmp": require_callable(decode_bmp),

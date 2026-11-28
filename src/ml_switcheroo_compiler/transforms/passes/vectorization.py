@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 """Vectorization (vmap) middle-end transformation pass."""
 
 from __future__ import annotations

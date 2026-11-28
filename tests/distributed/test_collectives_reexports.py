@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 
 import ml_switcheroo_compiler.distributed.collectives as dist_collectives
+from tests.testing_utils import get_module_all, get_public_symbols
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -122,5 +123,5 @@ def test_distributed_collectives_reexports() -> None:
         "ring_reduce_scatter",
     ]
     for sym in expected_symbols:
-        assert sym in dir(dist_collectives), f"Missing symbol {sym}"
-    assert dist_collectives.__all__ == expected_symbols
+        assert sym in get_public_symbols(dist_collectives), f"Missing symbol {sym}"
+    assert get_module_all(dist_collectives) == expected_symbols

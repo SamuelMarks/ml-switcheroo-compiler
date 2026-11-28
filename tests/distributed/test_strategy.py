@@ -13,6 +13,7 @@ import pytest
 from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, NodeDict
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.distributed.config_models import (
     MeshMappingConfig,
     MicrobatchSplittingConfig,
@@ -62,25 +63,21 @@ def test_parameter_server_strategy() -> None:
     """Test function test_parameter_server_strategy."""
     strategy = ParameterServerStrategy()
     graph = _make_graph()
-    adapt_backend_module(graph).require_symbol("nodes")["const_node"] = IRNode(
-        id="const_node", op_type="Constant", inputs=[], attributes={}
-    )
-    adapt_backend_module(graph).require_symbol("nodes")["scalar_const"] = IRNode(
+    graph.nodes["const_node"] = IRNode(id="const_node", op_type="Constant", inputs=[], attributes={})
+    graph.nodes["scalar_const"] = IRNode(
         id="scalar_const", op_type="Constant", inputs=[], attributes={"is_scalar": True}
     )
-    adapt_backend_module(graph).require_symbol("nodes")["node_1"].inputs.extend(["const_node", "scalar_const"])
-    adapt_backend_module(graph).require_symbol("nodes")["add_after"] = IRNode(
-        id="add_after", op_type="Add", inputs=["grad_node"], attributes={}
-    )
+    graph.nodes["node_1"].inputs.extend(["const_node", "scalar_const"])
+    graph.nodes["add_after"] = IRNode(id="add_after", op_type="Add", inputs=["grad_node"], attributes={})
     strategy.push_gradients(graph)
     strategy.pull_weights(graph)
 
     # Verify scalar constant was NOT replaced by Recv
-    assert "scalar_const" in adapt_backend_module(graph).require_symbol("nodes")
-    assert "scalar_const_recv" not in adapt_backend_module(graph).require_symbol("nodes")
+    assert "scalar_const" in graph.nodes
+    assert "scalar_const_recv" not in graph.nodes
     # Verify parameter constant was replaced by Recv with correct attributes
-    assert "const_node_recv" in adapt_backend_module(graph).require_symbol("nodes")
-    assert adapt_backend_module(graph).require_symbol("nodes")["const_node_recv"].attributes["src_rank"] == 0
+    assert "const_node_recv" in graph.nodes
+    assert graph.nodes["const_node_recv"].attributes["src_rank"] == 0
 
     assert not strategy.push_gradients(IRGraph())
     # Empty graph -> modified is False, covering branch 87->90
@@ -125,10 +122,7 @@ def test_data_parallel_strategy() -> None:
     strategy = DataParallelStrategy(mesh_axis="dp")
     graph = _make_graph()
     assert strategy.sync_gradients(graph)
-    assert any(
-        n.op_type == "AllReduce" and n.attributes.get("mesh_axis") == "dp"
-        for n in adapt_backend_module(graph).require_symbol("nodes").values()
-    )
+    assert any(n.op_type == "AllReduce" and n.attributes.get("mesh_axis") == "dp" for n in graph.nodes.values())
 
     # Try with empty graph
     assert not strategy.sync_gradients(IRGraph())
@@ -211,7 +205,7 @@ def test_mesh_sharding_strategy() -> None:
     )
     strategy.lower_sharding(graph)
     strategy.lower_sharding(IRGraph())
-    assert type(graph).__name__ == "LogicalGraph"
+    assert describe_type_name(graph) == "LogicalGraph"
 
 
 def test_declarative_cluster_topology_and_cost_matrices() -> None:

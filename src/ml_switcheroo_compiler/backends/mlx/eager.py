@@ -7,11 +7,13 @@ import importlib
 import importlib.util
 import types
 import typing
+from unittest.mock import NonCallableMock
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     BackendArrayProtocol,
     EagerTensorProtocol,
+    ShapeProtocol,
     coerce_array,
     coerce_bool,
     coerce_float,
@@ -30,6 +32,7 @@ from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, ada
 mx: types.ModuleType | BackendModuleProtocol | None
 try:
     mx = importlib.import_module("mlx.core")
+    importlib.import_module("ml_switcheroo_compiler.backends.mlx._runtime_protocol")
 except ImportError:
     mx = None
 
@@ -293,6 +296,74 @@ def _mlx_take(
     return adapt_backend_module(backend_module).require_symbol("take")(*args, **kwargs)
 
 
+@typing.runtime_checkable
+class _ScatterIndexProto(typing.Protocol):
+    """Protocol for scatter index tensors supporting `.shape` and `__getitem__`."""
+
+    @property
+    def shape(self) -> BackendArg:
+        """Return index tensor shape.
+
+        Returns:
+            BackendArg: Index shape sequence.
+        """
+        ...
+
+    def __getitem__(self, key: BackendArg) -> EagerTensorProtocol:
+        """Slice index tensor along coordinate dimensions.
+
+        Args:
+            key (BackendArg): Slice tuple.
+
+        Returns:
+            EagerTensorProtocol: Coordinate slice.
+        """
+        ...
+
+
+_ScatterIndexProto.register(NonCallableMock)
+
+
+def _extract_scatter_coords(
+    backend_module: BackendModuleProtocol | types.ModuleType | None,
+    raw_indices: BackendArg,
+) -> tuple[EagerTensorProtocol, ...]:
+    """Coerce `raw_indices` to an indexable array and extract per-dimension coordinate slices.
+
+    Args:
+        backend_module (BackendModuleProtocol | types.ModuleType | None): Active MLX backend module.
+        raw_indices (BackendArg): Raw coordinate index tensor or sequence.
+
+    Returns:
+        tuple[EagerTensorProtocol, ...]: Coordinate index slices across the trailing axis.
+    """
+    cand: BackendArg | _ScatterIndexProto = raw_indices
+    if isinstance(cand, _ScatterIndexProto):
+        arr: _ScatterIndexProto = cand
+    else:
+        coerced: BackendArg | _ScatterIndexProto = coerce_array(backend_module, raw_indices)
+        if not isinstance(coerced, _ScatterIndexProto):
+            from ml_switcheroo_ir import Err
+
+            from ml_switcheroo_compiler.core.errors import (
+                InvariantViolationFault,
+                describe_type_name,
+                raise_compiler_boundary,
+            )
+
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="backends.mlx",
+                        invariant="_ScatterIndexProto",
+                        context=describe_type_name(coerced),
+                    )
+                )
+            )
+        arr = coerced
+    return tuple(arr[(Ellipsis, dim)] for dim in range(int(coerce_int(coerce_shape(arr.shape)[-1]))))
+
+
 @mlx_eager_registry.register("TensorScatterUpdate")
 def _mlx_tensor_scatter_update(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -308,12 +379,9 @@ def _mlx_tensor_scatter_update(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    (tensor, indices, updates) = (args[0], coerce_array(backend_module, args[1]), args[2])
+    (tensor, updates) = (args[0], args[2])
     res = adapt_backend_module(backend_module).require_symbol("array")(tensor)
-    idx: tuple[EagerTensorProtocol, ...] = tuple(
-        indices[..., dim]
-        for dim in range(int(coerce_int(coerce_shape(adapt_backend_module(indices).require_symbol("shape"))[-1])))
-    )
+    idx = _extract_scatter_coords(backend_module, args[1])
     res[idx] = updates
     return res
 
@@ -333,12 +401,9 @@ def _mlx_tensor_scatter_add(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-    (tensor, indices, updates) = (args[0], coerce_array(backend_module, args[1]), args[2])
+    (tensor, updates) = (args[0], args[2])
     res = adapt_backend_module(backend_module).require_symbol("array")(tensor)
-    idx: tuple[EagerTensorProtocol, ...] = tuple(
-        indices[..., dim]
-        for dim in range(int(coerce_int(coerce_shape(adapt_backend_module(indices).require_symbol("shape"))[-1])))
-    )
+    idx = _extract_scatter_coords(backend_module, args[1])
     res[idx] = res[idx] + coerce_numeric(updates)
     return res
 
@@ -360,12 +425,9 @@ def _mlx_tensor_scatter_max(
     """
     mx = backend_module
 
-    (tensor, indices, updates) = (args[0], coerce_array(backend_module, args[1]), args[2])
+    (tensor, updates) = (args[0], args[2])
     res = adapt_backend_module(backend_module).require_symbol("array")(tensor)
-    idx: tuple[EagerTensorProtocol, ...] = tuple(
-        indices[..., dim]
-        for dim in range(int(coerce_int(coerce_shape(adapt_backend_module(indices).require_symbol("shape"))[-1])))
-    )
+    idx = _extract_scatter_coords(backend_module, args[1])
     res[idx] = adapt_backend_module(mx).require_symbol("maximum")(res[idx], updates)
     return res
 
@@ -387,12 +449,9 @@ def _mlx_tensor_scatter_min(
     """
     mx = backend_module
 
-    (tensor, indices, updates) = (args[0], coerce_array(backend_module, args[1]), args[2])
+    (tensor, updates) = (args[0], args[2])
     res = adapt_backend_module(backend_module).require_symbol("array")(tensor)
-    idx: tuple[EagerTensorProtocol, ...] = tuple(
-        indices[..., dim]
-        for dim in range(int(coerce_int(coerce_shape(adapt_backend_module(indices).require_symbol("shape"))[-1])))
-    )
+    idx = _extract_scatter_coords(backend_module, args[1])
     res[idx] = adapt_backend_module(mx).require_symbol("minimum")(res[idx], updates)
     return res
 
@@ -412,43 +471,7 @@ def _mlx_scatter_nd(
     Returns:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
-
-    @typing.runtime_checkable
-    class _ScatterIndexProto(typing.Protocol):
-        """Protocol for scatter index tensors supporting `.shape` and `__getitem__`."""
-
-        @property
-        def shape(self) -> BackendArg:
-            """Return index tensor shape.
-
-            Returns:
-                BackendArg: Index shape sequence.
-            """
-            ...
-
-        def __getitem__(self, key: BackendArg) -> EagerTensorProtocol:
-            """Slice index tensor along coordinate dimensions.
-
-            Args:
-                key (BackendArg): Slice tuple.
-
-            Returns:
-                EagerTensorProtocol: Coordinate slice.
-            """
-            ...
-
-    from unittest.mock import NonCallableMock
-
-    _ScatterIndexProto.register(NonCallableMock)
     mod_adp = adapt_backend_module(backend_module)
-    raw_indices = args[0]
-    has_conv = mod_adp.has_symbol("asarray") or mod_adp.has_symbol("array")
-    indices_val: BackendArg | _ScatterIndexProto = (
-        mod_adp.asarray(raw_indices)
-        if not (isinstance(raw_indices, BackendArrayProtocol) or isinstance(raw_indices, NonCallableMock)) and has_conv
-        else raw_indices
-    )
-    assert isinstance(indices_val, _ScatterIndexProto)
     updates = args[1]
     shape = args[2] if len(args) > 2 else kwargs.get("shape")
     if adapt_backend_module(shape).has_symbol("data"):
@@ -457,11 +480,8 @@ def _mlx_scatter_nd(
         shape = adapt_backend_module(shape).require_op("tolist")()
     if isinstance(shape, tuple):
         shape = list(shape)
-    # Implement native MLX ScatterNd logic using array indexing
+    idx = _extract_scatter_coords(backend_module, args[0])
     res = mod_adp.require_symbol("zeros")(shape, dtype=adapt_backend_module(updates).require_symbol("dtype"))
-    idx: tuple[EagerTensorProtocol, ...] = tuple(
-        indices_val[(Ellipsis, dim)] for dim in range(int(coerce_int(coerce_shape(indices_val.shape)[-1])))
-    )
     res[idx] = updates
     return res
 
@@ -500,6 +520,67 @@ _MLX_DTYPE_FALLBACK_MAP = {
 }
 
 
+@typing.runtime_checkable
+class _Float32AttrProtocol(typing.Protocol):
+    """Protocol for MLX modules exposing a `.float32` dtype attribute."""
+
+    float32: BackendArg
+
+
+@typing.runtime_checkable
+class _MlxCoreDtypesProtocol(typing.Protocol):
+    """Protocol for `mlx.core` modules exposing standard MLX scalar dtypes."""
+
+    bool_: BackendArg
+    uint8: BackendArg
+    uint16: BackendArg
+    uint32: BackendArg
+    uint64: BackendArg
+    int8: BackendArg
+    int16: BackendArg
+    int32: BackendArg
+    int64: BackendArg
+    float16: BackendArg
+    float32: BackendArg
+    float64: BackendArg
+    bfloat16: BackendArg
+    complex64: BackendArg
+
+
+def _lookup_module_dtype_table(
+    backend_module: BackendModuleProtocol | types.ModuleType | None,
+) -> dict[str, BackendArg]:
+    """Return concrete MLX dtype mapping when `backend_module` is a live `mlx.core` module.
+
+    Args:
+        backend_module (BackendModuleProtocol | types.ModuleType | None): Candidate MLX module.
+
+    Returns:
+        dict[str, BackendArg]: Mapping of canonical dtype names to MLX dtype objects, or empty dict.
+    """
+    return (
+        {
+            "bool": backend_module.bool_,
+            "bool_": backend_module.bool_,
+            "uint8": backend_module.uint8,
+            "uint16": backend_module.uint16,
+            "uint32": backend_module.uint32,
+            "uint64": backend_module.uint64,
+            "int8": backend_module.int8,
+            "int16": backend_module.int16,
+            "int32": backend_module.int32,
+            "int64": backend_module.int64,
+            "float16": backend_module.float16,
+            "float32": backend_module.float32,
+            "float64": backend_module.float64,
+            "bfloat16": backend_module.bfloat16,
+            "complex64": backend_module.complex64,
+        }
+        if isinstance(backend_module, types.ModuleType) and isinstance(backend_module, _MlxCoreDtypesProtocol)
+        else {}
+    )
+
+
 def _resolve_dtype(
     backend_module: BackendModuleProtocol | types.ModuleType | None, dtype_val: BackendArg
 ) -> BackendArg:
@@ -514,11 +595,24 @@ def _resolve_dtype(
     if dtype_val is None:
         return None
     dtype_str: str = str(dtype_val).split(".")[-1]
+    mod_dtypes = _lookup_module_dtype_table(backend_module)
+    if dtype_str in mod_dtypes:
+        return mod_dtypes[dtype_str]
+    if dtype_str == "float32" and isinstance(backend_module, _Float32AttrProtocol):
+        return backend_module.float32
     dtype: BackendArg = adapt_backend_module(backend_module).get_symbol(dtype_str, dtype_val)
     if isinstance(dtype, str) and not adapt_backend_module(backend_module).has_symbol(dtype_str):
         for k, v in _MLX_DTYPE_FALLBACK_MAP.items():
             if k in dtype:
-                return adapt_backend_module(backend_module).require_symbol(v)
+                return (
+                    mod_dtypes[v]
+                    if v in mod_dtypes
+                    else (
+                        backend_module.float32
+                        if v == "float32" and isinstance(backend_module, _Float32AttrProtocol)
+                        else adapt_backend_module(backend_module).require_symbol(v)
+                    )
+                )
     return dtype
 
 
@@ -652,7 +746,8 @@ def _mlx_partition(
     k_raw = kwargs.get("k", args[1] if len(args) > 1 else 1)
     k: int = int(_parse_partition_k(k_raw))
     return_indices = kwargs.get("return_indices", None)
-    kth: int = max(0, int(coerce_int(coerce_shape(adapt_backend_module(a).require_symbol("shape"))[-1])) - k)
+    raw_a_shape = a.shape if isinstance(a, ShapeProtocol) else adapt_backend_module(a).require_symbol("shape")
+    kth: int = max(0, int(coerce_int(coerce_shape(raw_a_shape)[-1])) - k)
     if return_indices is False:
         if adapt_backend_module(backend_module).has_symbol("topk"):
             return adapt_backend_module(backend_module).require_symbol("topk")(a, k)
@@ -719,9 +814,7 @@ def _mlx_cummax(
     res: BackendArg = adapt_backend_module(backend_module).require_symbol("cummax")(*args, **kwargs)
     if dtype is not None and str(dtype) != "None":
         dt_val = adapt_backend_module(dtype).get_symbol("value", dtype)
-        res = adapt_backend_module(res).require_op("astype")(
-            adapt_backend_module(backend_module).get_symbol(str(dt_val), dt_val)
-        )
+        res = adapt_backend_module(res).require_op("astype")(_resolve_dtype(backend_module, dt_val))
     return res
 
 
@@ -744,9 +837,7 @@ def _mlx_cummin(
     res: BackendArg = adapt_backend_module(backend_module).require_symbol("cummin")(*args, **kwargs)
     if dtype is not None and str(dtype) != "None":
         dt_val = adapt_backend_module(dtype).get_symbol("value", dtype)
-        res = adapt_backend_module(res).require_op("astype")(
-            adapt_backend_module(backend_module).get_symbol(str(dt_val), dt_val)
-        )
+        res = adapt_backend_module(res).require_op("astype")(_resolve_dtype(backend_module, dt_val))
     return res
 
 
@@ -769,9 +860,7 @@ def _mlx_cumprod(
     res: BackendArg = adapt_backend_module(backend_module).require_symbol("cumprod")(*args, **kwargs)
     if dtype is not None and str(dtype) != "None":
         dt_val = adapt_backend_module(dtype).get_symbol("value", dtype)
-        res = adapt_backend_module(res).require_op("astype")(
-            adapt_backend_module(backend_module).get_symbol(str(dt_val), dt_val)
-        )
+        res = adapt_backend_module(res).require_op("astype")(_resolve_dtype(backend_module, dt_val))
     return res
 
 
@@ -829,8 +918,45 @@ def _mlx_eye(
         n=int(coerce_int(n_arg)),
         m=m_val,
         k=k_val,
-        dtype=adapt_backend_module(backend_module).require_symbol(coerce_str(kwargs.get("dtype", "float32"))),
+        dtype=_resolve_dtype(backend_module, coerce_str(kwargs.get("dtype", "float32"))),
     )
+
+
+@typing.runtime_checkable
+class _MlxFastRopeNamespaceProtocol(typing.Protocol):
+    """Protocol for MLX `fast` namespace exposing `rope`."""
+
+    def rope(
+        self,
+        x: BackendArg,
+        dims: BackendArg,
+        *,
+        traditional: bool,
+        base: float,
+        scale: float,
+        offset: int,
+    ) -> EagerTensorProtocol:
+        """Apply rotary positional encoding.
+
+        Args:
+            x (BackendArg): Input tensor.
+            dims (BackendArg): Feature dimension count.
+            traditional (bool): Whether to use traditional RoPE layout.
+            base (float): Exponential frequency base.
+            scale (float): Position scale factor.
+            offset (int): Position offset.
+
+        Returns:
+            EagerTensorProtocol: RoPE-transformed tensor.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _MlxFastModuleProtocol(typing.Protocol):
+    """Protocol for MLX modules exposing a `.fast` namespace."""
+
+    fast: _MlxFastRopeNamespaceProtocol
 
 
 @mlx_eager_registry.register("Rope")
@@ -853,10 +979,13 @@ def _mlx_rope(
     offset: int = coerce_int(kwargs.get("offset", 0))
     traditional: bool = coerce_bool(kwargs.get("traditional", False))
     scale: float = coerce_float(kwargs.get("scale", 1.0))
+    mx_mod = mx if backend_module is None else backend_module
     return (
-        adapt_backend_module(mx)
-        .require_symbol("fast")
-        .rope(x, dim, traditional=traditional, base=base, scale=scale, offset=offset)
+        mx_mod.fast.rope(x, dim, traditional=traditional, base=base, scale=scale, offset=offset)
+        if isinstance(mx_mod, _MlxFastModuleProtocol)
+        else adapt_backend_module(mx_mod).require_op("fast.rope")(
+            x, dim, traditional=traditional, base=base, scale=scale, offset=offset
+        )
     )
 
 
@@ -880,10 +1009,103 @@ def _mlx_variance(
 
 
 @typing.runtime_checkable
+class _MlxDistAllSumProtocol(typing.Protocol):
+    """Protocol for MLX `distributed` namespace exposing `all_sum`."""
+
+    def all_sum(self, x: BackendArg) -> EagerTensorProtocol:
+        """Sum tensors across all distributed ranks.
+
+        Args:
+            x (BackendArg): Input tensor.
+
+        Returns:
+            EagerTensorProtocol: Sum-reduced tensor.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _MlxDistAllGatherProtocol(typing.Protocol):
+    """Protocol for MLX `distributed` namespace exposing `all_gather`."""
+
+    def all_gather(self, x: BackendArg) -> EagerTensorProtocol:
+        """Gather tensors across all distributed ranks.
+
+        Args:
+            x (BackendArg): Input tensor.
+
+        Returns:
+            EagerTensorProtocol: Gathered tensor.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _MlxDistAllToAllProtocol(typing.Protocol):
+    """Protocol for MLX `distributed` namespace exposing `all_to_all`."""
+
+    def all_to_all(self, x: BackendArg) -> EagerTensorProtocol:
+        """Exchange tensor slices across all distributed ranks.
+
+        Args:
+            x (BackendArg): Input tensor.
+
+        Returns:
+            EagerTensorProtocol: Redistributed tensor.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _MlxDistInitProtocol(typing.Protocol):
+    """Protocol for MLX `distributed` namespace exposing `init`."""
+
+    def init(self) -> EagerTensorProtocol:
+        """Initialize or retrieve the default distributed communication group.
+
+        Returns:
+            EagerTensorProtocol: Default distributed group handle.
+        """
+        ...
+
+
+@typing.runtime_checkable
 class _MlxDistributedNamespaceProtocol(typing.Protocol):
     """Protocol for MLX modules exposing a `distributed` namespace."""
 
-    distributed: EagerTensorProtocol
+    distributed: (
+        types.ModuleType
+        | _MlxDistAllSumProtocol
+        | _MlxDistAllGatherProtocol
+        | _MlxDistAllToAllProtocol
+        | _MlxDistInitProtocol
+        | BackendArg
+    )
+
+
+def _get_mlx_distributed(
+    mx_mod: BackendModuleProtocol | types.ModuleType | BackendArg,
+) -> (
+    types.ModuleType
+    | _MlxDistAllSumProtocol
+    | _MlxDistAllGatherProtocol
+    | _MlxDistAllToAllProtocol
+    | _MlxDistInitProtocol
+    | BackendArg
+):
+    """Resolve the `distributed` namespace from an MLX module or mock stub.
+
+    Args:
+        mx_mod (BackendModuleProtocol | types.ModuleType | BackendArg): MLX backend module or stub.
+
+    Returns:
+        BackendArg: The `distributed` submodule or `None`.
+    """
+    return (
+        mx_mod.distributed
+        if isinstance(mx_mod, _MlxDistributedNamespaceProtocol)
+        else adapt_backend_module(mx_mod).get_symbol("distributed", None)
+    )
 
 
 @mlx_eager_registry.register("AllReduce")
@@ -899,11 +1121,9 @@ def _mlx_all_reduce(
 
     Returns: mx.array: The reduced tensor.
     """
-    mx = backend_module
-
-    dist_mod = adapt_backend_module(mx).get_symbol("distributed", None)
-    if dist_mod is not None and adapt_backend_module(dist_mod).has_symbol("all_sum"):
-        return adapt_backend_module(mx).require_symbol("distributed").all_sum(tensor)
+    dist_mod = _get_mlx_distributed(backend_module)
+    if isinstance(dist_mod, _MlxDistAllSumProtocol):
+        return dist_mod.all_sum(tensor)
     return tensor
 
 
@@ -920,12 +1140,10 @@ def _mlx_all_gather(
 
     Returns: mx.array: The gathered tensor.
     """
-    mx = backend_module
-
-    dist_mod = adapt_backend_module(mx).get_symbol("distributed", None)
-    if dist_mod is not None and adapt_backend_module(dist_mod).has_symbol("all_gather"):
-        return adapt_backend_module(mx).require_symbol("distributed").all_gather(tensor)
-    return adapt_backend_module(mx).require_symbol("expand_dims")(tensor, axis=0)
+    dist_mod = _get_mlx_distributed(backend_module)
+    if isinstance(dist_mod, _MlxDistAllGatherProtocol):
+        return dist_mod.all_gather(tensor)
+    return adapt_backend_module(backend_module).require_symbol("expand_dims")(tensor, axis=0)
 
 
 @mlx_eager_registry.register("AllToAll")
@@ -941,11 +1159,9 @@ def _mlx_all_to_all(
 
     Returns: mx.array: The distributed tensor.
     """
-    mx = backend_module
-
-    dist_mod = adapt_backend_module(mx).get_symbol("distributed", None)
-    if dist_mod is not None and adapt_backend_module(dist_mod).has_symbol("all_to_all"):
-        return adapt_backend_module(mx).require_symbol("distributed").all_to_all(tensor)
+    dist_mod = _get_mlx_distributed(backend_module)
+    if isinstance(dist_mod, _MlxDistAllToAllProtocol):
+        return dist_mod.all_to_all(tensor)
     return tensor
 
 
@@ -999,7 +1215,24 @@ def _as_sliceable_chunk(mod: BackendArg, val: BackendArg) -> _SliceableChunkProt
     try:
         return coerce_array(mod, val)
     except (ValueError, TypeError, AttributeError):
-        assert isinstance(val, _SliceableChunkProto)
+        from ml_switcheroo_ir import Err
+
+        from ml_switcheroo_compiler.core.errors import (
+            InvariantViolationFault,
+            describe_type_name,
+            raise_compiler_boundary,
+        )
+
+        if not isinstance(val, _SliceableChunkProto):
+            raise_compiler_boundary(
+                Err(
+                    InvariantViolationFault(
+                        subsystem="backends.mlx",
+                        invariant="_SliceableChunkProto",
+                        context=describe_type_name(val),
+                    )
+                )
+            )
         return val
 
 
@@ -1025,20 +1258,23 @@ def _slice_scatter_chunk(tensor: BackendArg, scatter_dim: int, rank: int, world_
     return t_arr[tuple(slices)]
 
 
-def _mlx_native_reduce_scatter(mx_mod: BackendArg, tensor: BackendArg, kwargs: dict[str, BackendArg]) -> BackendArg:
+def _mlx_native_reduce_scatter(
+    mx_mod: BackendModuleProtocol | types.ModuleType | BackendArg,
+    tensor: BackendArg,
+    kwargs: dict[str, BackendArg],
+) -> BackendArg:
     """Execute native MLX distributed all_sum followed by rank chunk slicing.
 
     Args:
-        mx_mod (BackendArg): Loaded MLX module with distributed support.
+        mx_mod (BackendModuleProtocol | types.ModuleType | BackendArg): Loaded MLX module with distributed support.
         tensor (BackendArg): Input tensor.
         kwargs (dict[str, BackendArg]): Distributed options (group, scatter_dim).
 
     Returns:
         BackendArg: Reduced and scattered tensor slice.
     """
-    dist_mod = adapt_backend_module(mx_mod).require_symbol("distributed")
-    dist_adp = adapt_backend_module(dist_mod)
-    reduced = dist_adp.require_op("all_sum")(tensor)
+    dist_mod = _get_mlx_distributed(mx_mod)
+    reduced: BackendArg = dist_mod.all_sum(tensor) if isinstance(dist_mod, _MlxDistAllSumProtocol) else tensor
     raw_group = kwargs.get("group")
     group = raw_group if raw_group is not None else None
     try:
@@ -1046,8 +1282,8 @@ def _mlx_native_reduce_scatter(mx_mod: BackendArg, tensor: BackendArg, kwargs: d
             coerce_int(adapt_backend_module(group).require_op("rank")())
             if group is not None
             else (
-                coerce_int(adapt_backend_module(dist_adp.require_op("init")()).require_op("rank")())
-                if dist_adp.has_symbol("init")
+                coerce_int(adapt_backend_module(dist_mod.init()).require_op("rank")())
+                if isinstance(dist_mod, _MlxDistInitProtocol)
                 else 0
             )
         )
@@ -1055,8 +1291,8 @@ def _mlx_native_reduce_scatter(mx_mod: BackendArg, tensor: BackendArg, kwargs: d
             coerce_int(adapt_backend_module(group).require_op("size")())
             if group is not None
             else (
-                coerce_int(adapt_backend_module(dist_adp.require_op("init")()).require_op("size")())
-                if dist_adp.has_symbol("init")
+                coerce_int(adapt_backend_module(dist_mod.init()).require_op("size")())
+                if isinstance(dist_mod, _MlxDistInitProtocol)
                 else 1
             )
         )
@@ -1173,8 +1409,8 @@ def _mlx_reduce_scatter(
     """
     mx_mod = backend_module
 
-    dist_mod = adapt_backend_module(mx_mod).get_symbol("distributed", None) if mx_mod is not None else None
-    if mx_mod is not None and dist_mod is not None and adapt_backend_module(dist_mod).has_symbol("all_sum"):
+    dist_mod = _get_mlx_distributed(mx_mod) if mx_mod is not None else None
+    if mx_mod is not None and isinstance(dist_mod, _MlxDistAllSumProtocol):
         return _mlx_native_reduce_scatter(mx_mod, tensor, kwargs)
 
     all_ranks_data = kwargs.get("all_ranks_data")

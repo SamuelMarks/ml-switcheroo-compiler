@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
+from ml_switcheroo_compiler.core.errors import describe_callable_name
+
 backends_to_test = {
     "mlx": "The 'mlx' backend requires the 'mlx' library to be installed.",
     "jax": "requires the 'jax' and 'jaxlib'",
@@ -62,4 +64,4 @@ def test_backend_value_error(backend: str) -> None:
 
             # Should not raise ImportError because ValueError means it's loaded
             importlib.reload(mod)
-    assert mod.__name__ == mod_name
+    assert describe_callable_name(mod) == mod_name

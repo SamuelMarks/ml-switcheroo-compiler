@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins  # noqa: F401
 import os
 import typing
 from collections.abc import Sequence
@@ -72,7 +71,7 @@ class SPMDShardingAnnotation(PartitionSpec):
 
 SPMDShardingAnnotation.model_rebuild(_types_namespace={"IRAttrValue": IRAttrValue})
 
-ShardingValue = typing.Union[SPMDShardingAnnotation, PartitionSpec, OpValue]  # noqa: UP007
+ShardingValue = typing.Union["SPMDShardingAnnotation", PartitionSpec, OpValue]
 
 
 def _spmd_axis_to_int(val: AttributeValue) -> int:

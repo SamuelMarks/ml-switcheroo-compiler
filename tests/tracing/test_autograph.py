@@ -37,7 +37,8 @@ def test_do_not_convert() -> None:
         return x + 1
 
     assert dummy_func(5) == 6
-    assert bool(dummy_func.__wrapped__._autograph_do_not_convert) is True
+    assert bool(dummy_func._autograph_do_not_convert) is True
+    assert dummy_func.wrapped_fn(5) == 6
 
     @do_not_convert()
     def dummy_func2(x: int) -> int:
@@ -52,4 +53,5 @@ def test_do_not_convert() -> None:
         return x + 2
 
     assert dummy_func2(5) == 7
-    assert bool(dummy_func2.__wrapped__._autograph_do_not_convert) is True
+    assert bool(dummy_func2._autograph_do_not_convert) is True
+    assert dummy_func2.wrapped_fn(5) == 7

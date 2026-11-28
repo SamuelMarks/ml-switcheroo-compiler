@@ -7,6 +7,7 @@ from ml_switcheroo_ir import IRGraph, IRNode
 
 from ml_switcheroo_compiler.backends.llvm_cpp.generator import CppGenerator
 from ml_switcheroo_compiler.core.errors import UnimplementedMathError
+from tests.testing_utils import get_module_file
 
 
 def test_strict_mode_unimplemented_op() -> None:
@@ -46,7 +47,9 @@ def test_cpp_templates_expanded() -> None:
 
     import ml_switcheroo_compiler
 
-    tmpl_path = os.path.join(os.path.dirname(ml_switcheroo_compiler.__file__), "backends/llvm_cpp/cpp_templates.yaml")
+    tmpl_path = os.path.join(
+        os.path.dirname(get_module_file(ml_switcheroo_compiler)), "backends/llvm_cpp/cpp_templates.yaml"
+    )
     with open(tmpl_path) as f:
         data = yaml.safe_load(f)
 

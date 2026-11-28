@@ -124,7 +124,24 @@ def _buffer_nbytes_and_size(buf: TensorLike | _SizedDeviceBufferProtocol) -> tup
     Returns:
         tuple[int, int]: ``(nbytes, size)`` integer pair.
     """
-    assert isinstance(buf, _SizedDeviceBufferProtocol) and not isinstance(buf, ModuleType)
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
+
+    if not isinstance(buf, _SizedDeviceBufferProtocol) or isinstance(buf, ModuleType):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="distributed.host_collectives",
+                    invariant="_SizedDeviceBufferProtocol",
+                    context=describe_type_name(buf),
+                )
+            )
+        )
     return int(buf.nbytes), int(buf.size)
 
 

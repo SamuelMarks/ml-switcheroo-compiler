@@ -1,25 +1,44 @@
 """Auto-generated high-fidelity type stubs for awkward from live module introspection."""
 
+from __future__ import annotations
+
+import builtins
 from collections.abc import Sequence
 
+StubIntOrFloat = builtins.int | builtins.float | builtins.bool
+StubScalar = StubIntOrFloat | builtins.str | builtins.bytes | builtins.complex | None
+StubSlice = builtins.slice[builtins.int | None, builtins.int | None, builtins.int | None]
+
 class Tensor:
-    shape: tuple[int, ...]
-    dtype: str
-    device: str
-    ndim: int
-    size: int
-    def __init__(self, data: object = ..., shape: Sequence[int] | None = ..., dtype: str | None = ...) -> None: ...
-    def __len__(self) -> int: ...
-    def __getitem__(self, item: object) -> Tensor: ...
-    def __add__(self, other: Tensor | float | int) -> Tensor: ...
-    def __sub__(self, other: Tensor | float | int) -> Tensor: ...
-    def __mul__(self, other: Tensor | float | int) -> Tensor: ...
-    def __truediv__(self, other: Tensor | float | int) -> Tensor: ...
+    shape: builtins.tuple[builtins.int, ...]
+    dtype: builtins.str
+    device: builtins.str
+    ndim: builtins.int
+    size: builtins.int
+    def __init__(
+        self,
+        data: StubScalar | Sequence[StubScalar] | Sequence[Sequence[StubScalar]] | Tensor = ...,
+        shape: Sequence[builtins.int] | None = ...,
+        dtype: builtins.str | None = ...,
+    ) -> None: ...
+    def __len__(self) -> builtins.int: ...
+    def __getitem__(
+        self,
+        item: builtins.int | StubSlice | Tensor | None | builtins.tuple[builtins.int | StubSlice | Tensor | None, ...],
+    ) -> Tensor: ...
+    def __add__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...
+    def __sub__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...
+    def __mul__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...
+    def __truediv__(self, other: Tensor | builtins.float | builtins.int) -> Tensor: ...
     def __neg__(self) -> Tensor: ...
-    def numpy(self) -> object: ...
-    def to(self, device: str) -> Tensor: ...
-    def reshape(self, shape: Sequence[int]) -> Tensor: ...
-    def transpose(self, axes: Sequence[int] | None = ...) -> Tensor: ...
+    def numpy(self) -> Tensor: ...
+    def to(self, device: builtins.str) -> Tensor: ...
+    def reshape(self, shape: Sequence[builtins.int]) -> Tensor: ...
+    def transpose(self, axes: Sequence[builtins.int] | None = ...) -> Tensor: ...
+
+StubInitData = StubScalar | Sequence[StubScalar] | Sequence[Sequence[StubScalar]] | Tensor
+StubSliceElem = builtins.int | StubSlice | Tensor | None
+StubSliceKey = StubSliceElem | builtins.tuple[StubSliceElem, ...]
 
 def Array(
     data: Tensor,
@@ -32,7 +51,11 @@ def Array(
     named_axis: Tensor = ...,
 ) -> Tensor: ...
 def ArrayBuilder(
-    *, behavior: Tensor = ..., attrs: Tensor = ..., initial: Tensor = ..., resize: Tensor = ...
+    *,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
+    initial: Tensor = ...,
+    resize: Tensor = ...,
 ) -> Tensor: ...
 def Record(
     data: Tensor,
@@ -66,7 +89,11 @@ def almost_equal(
     check_named_axis: Tensor = ...,
 ) -> Tensor: ...
 def angle(
-    val: Tensor, deg: Tensor = ..., highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    val: Tensor,
+    deg: Tensor = ...,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def any(
     array: Tensor,
@@ -154,7 +181,10 @@ def broadcast_arrays(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def broadcast_fields(
-    *arrays: Tensor, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    *arrays: Tensor,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def cartesian(
     arrays: Tensor,
@@ -236,10 +266,19 @@ def covar(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def drop_none(
-    array: Tensor, axis: Tensor = ..., highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def enforce_type(
-    array: Tensor, type: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    type: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def fields(array: Tensor) -> Tensor: ...
 def fill_none(
@@ -252,10 +291,20 @@ def fill_none(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def firsts(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def flatten(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def from_arrow(
     array: Tensor,
@@ -290,7 +339,11 @@ def from_buffers(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def from_categorical(
-    array: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def from_cupy(
     array: Tensor,
@@ -394,7 +447,12 @@ def from_rdataframe(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def from_regular(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def from_safetensors(
     source: Tensor,
@@ -424,7 +482,12 @@ def full_like(
 def imag(val: Tensor, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...) -> Tensor: ...
 def is_categorical(array: Tensor) -> Tensor: ...
 def is_none(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def is_tuple(array: Tensor) -> Tensor: ...
 def is_valid(array: Tensor, *, exception: Tensor = ...) -> Tensor: ...
@@ -452,7 +515,12 @@ def linear_fit(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def local_index(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def mask(
     array: Tensor,
@@ -487,10 +555,20 @@ def mean(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def merge_option_of_records(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def merge_union_of_records(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def metadata_from_parquet(
     path: Tensor,
@@ -635,7 +713,12 @@ def nanvar(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def num(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def ones_like(
     array: Tensor,
@@ -689,7 +772,12 @@ def round(
 ) -> Tensor: ...
 def run_lengths(array: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...) -> Tensor: ...
 def singletons(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def softmax(
     x: Tensor,
@@ -724,7 +812,12 @@ def std(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def strings_astype(
-    array: Tensor, to: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    to: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def sum(
     array: Tensor,
@@ -759,7 +852,12 @@ def to_arrow_table(
     count_nulls: Tensor = ...,
 ) -> Tensor: ...
 def to_backend(
-    array: Tensor, backend: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    backend: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def to_buffers(
     array: Tensor,
@@ -877,7 +975,12 @@ def to_parquet_row_groups(
 def to_raggedtensor(array: Tensor) -> Tensor: ...
 def to_rdataframe(arrays: Tensor, *, flatlist_as_rvec: Tensor = ...) -> Tensor: ...
 def to_regular(
-    array: Tensor, axis: Tensor = ..., *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    axis: Tensor = ...,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def to_safetensors(
     array: Tensor,
@@ -922,7 +1025,12 @@ def unflatten(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def unzip(
-    array: Tensor, *, how: Tensor = ..., highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    *,
+    how: Tensor = ...,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def validity_error(array: Tensor, *, exception: Tensor = ...) -> Tensor: ...
 def values_astype(
@@ -964,10 +1072,20 @@ def with_field(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def with_name(
-    array: Tensor, name: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    name: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def with_named_axis(
-    array: Tensor, named_axis: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    named_axis: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def with_parameter(
     array: Tensor,
@@ -979,13 +1097,26 @@ def with_parameter(
     attrs: Tensor = ...,
 ) -> Tensor: ...
 def without_field(
-    array: Tensor, where: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    where: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def without_named_axis(
-    array: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def without_parameters(
-    array: Tensor, *, highlevel: Tensor = ..., behavior: Tensor = ..., attrs: Tensor = ...
+    array: Tensor,
+    *,
+    highlevel: Tensor = ...,
+    behavior: Tensor = ...,
+    attrs: Tensor = ...,
 ) -> Tensor: ...
 def zeros_like(
     array: Tensor,
@@ -1017,4 +1148,3 @@ def zip_no_broadcast(
     behavior: Tensor = ...,
     attrs: Tensor = ...,
 ) -> Tensor: ...
-def __getattr__(name: str) -> Tensor: ...

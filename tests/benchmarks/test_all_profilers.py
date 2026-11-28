@@ -1129,8 +1129,8 @@ class _TestKerasProfilerAdditionalBranchesState(typing.TypedDict, total=False):
     importlib: types.ModuleType
     k_prof: types.ModuleType
     mock_code: str
-    mock_torch_err: EagerTensorProtocol
-    mock_val: EagerTensorProtocol
+    mock_torch_err: MagicMock
+    mock_val: MagicMock
     node: LogicalNode
     profiler: KerasProfiler
 

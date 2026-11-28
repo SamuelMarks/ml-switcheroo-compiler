@@ -16,6 +16,7 @@ import ml_switcheroo_compiler.ops.random_ops.core as random_core
 import ml_switcheroo_compiler.ops.shape.pad_and_tile as shape_misc
 import ml_switcheroo_compiler.ops.shape.slicing as slicing
 import ml_switcheroo_compiler.ops.unary.logical as unary_logical
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_module_name
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.info_and_histograms import AxisIndex
 from tests.testing_utils import MockTestStub
@@ -41,7 +42,7 @@ def test_cover_misc() -> None:
 
     instantiated = 0
     target_mod_names = {
-        m.__name__
+        describe_callable_name(m)
         for m in [
             misc,
             shape_misc,
@@ -59,7 +60,7 @@ def test_cover_misc() -> None:
     with patch("ml_switcheroo_compiler.ops.dispatcher.dispatch_op") as mock_disp:
         mock_disp.return_value = "dispatched"
         for cls_val in set(_REGISTRY.values()):
-            if cls_val.__module__ in target_mod_names and not inspect.isabstract(cls_val):
+            if describe_module_name(cls_val) in target_mod_names and not inspect.isabstract(cls_val):
                 fn_cls = cls_val
                 sig = inspect.signature(fn_cls)
                 req = [

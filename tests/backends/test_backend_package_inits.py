@@ -17,7 +17,7 @@ from ml_switcheroo_compiler.backends.keras.generator import KerasCodeGenerator
 from ml_switcheroo_compiler.backends.numpy import distributed as bnp_dist_mod
 from ml_switcheroo_compiler.backends.pyarrow_compute.generator import PyArrowComputeGenerator
 from ml_switcheroo_compiler.backends.sparse.generator import SparseGenerator
-from tests.testing_utils import GenericNDArray, adapt_backend_module
+from tests.testing_utils import GenericNDArray, adapt_backend_module, get_module_all
 
 
 class _DummyGenerator:
@@ -246,13 +246,13 @@ def test_package_inits() -> None:
     assert callable(awk_mod.AwkwardGenerator.zeros)
     assert callable(awk_mod.AwkwardGenerator.array)
     assert callable(awk_mod.AwkwardGenerator.get_layout)
-    assert "AwkwardGenerator" in awk_mod.__all__
+    assert "AwkwardGenerator" in get_module_all(awk_mod)
 
     assert pa_mod.PyArrowComputeGenerator is PyArrowComputeGenerator
     assert callable(pa_mod.PyArrowComputeGenerator.zeros)
     assert callable(pa_mod.PyArrowComputeGenerator.to_table)
     assert callable(pa_mod.PyArrowComputeGenerator.from_arrow)
-    assert "PyArrowComputeGenerator" in pa_mod.__all__
+    assert "PyArrowComputeGenerator" in get_module_all(pa_mod)
 
     assert SparseGenerator.zeros((2, 2)).shape == (2, 2)
     assert SparseGenerator.array([1.0, 0.0], dtype="float32").shape == (2,)
@@ -261,9 +261,11 @@ def test_package_inits() -> None:
     assert SparseGenerator.execute_op("Add", SparseGenerator.array([1.0]), SparseGenerator.array([2.0])) is not None
     assert KerasCodeGenerator.execute_op("TupleGetItem", (10, 20), 0) == 10
 
+    import inspect
+
     assert cmo_mod._accumulate_n is not None
     assert bnp_mod.NumpyGenerator is not None
-    assert bnp_dist_mod.__doc__ is not None
+    assert inspect.getdoc(bnp_dist_mod) is not None
     assert iah_mod.histogram is not None
     assert text_mod.AsStringConfig is not None
 

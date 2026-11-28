@@ -49,8 +49,25 @@ class EagerOpRegistry:
             Returns:
                 _F: Unmodified `func`.
             """
+            from ml_switcheroo_ir import Err
+
+            from ml_switcheroo_compiler.core.errors import (
+                InvariantViolationFault,
+                describe_type_name,
+                raise_compiler_boundary,
+            )
+
             cand_fn: CallableLike[BackendOperand] | EagerRegisteredCallable | _F = func
-            assert isinstance(cand_fn, EagerRegisteredCallable)
+            if not isinstance(cand_fn, EagerRegisteredCallable):
+                raise_compiler_boundary(
+                    Err(
+                        InvariantViolationFault(
+                            subsystem="backends.eager_registry",
+                            invariant="EagerRegisteredCallable",
+                            context=describe_type_name(cand_fn),
+                        )
+                    )
+                )
             self._registry[op_type] = cand_fn
             return func
 

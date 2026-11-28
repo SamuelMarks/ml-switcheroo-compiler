@@ -13,6 +13,7 @@ from ml_switcheroo_ir import LogicalNode
 
 import ml_switcheroo_compiler.ops.reductions.api as rd
 from ml_switcheroo_compiler.core.config import config
+from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.tensor import Device, DType, Tensor, TensorConfig
 
 if typing.TYPE_CHECKING:
@@ -84,9 +85,9 @@ def test_reductions_coverage() -> None:
 
         pytest.MonkeyPatch().setattr(shape_utils, "_emit_shape_node", lambda *args, **kwargs: DummyOp(), raising=False)
         try:
-            assert type(rd.sum(t)).__name__ == "Tensor"
-            assert type(rd.max(t)).__name__ == "Tensor"
-            assert type(rd.min(t)).__name__ == "Tensor"
+            assert describe_type_name(rd.sum(t)) == "Tensor"
+            assert describe_type_name(rd.max(t)) == "Tensor"
+            assert describe_type_name(rd.min(t)) == "Tensor"
         finally:
             shape_utils._emit_shape_node = orig_emit
             config.eager_mode = True

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import typing  # noqa: F401
+import typing
 from collections.abc import Callable
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
 )
+from ml_switcheroo_compiler.core.errors import describe_callable_name, describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue as OpValue
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 
@@ -15,9 +16,10 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
     from ml_switcheroo_compiler.core.device import Device
 
-from ml_switcheroo_ir import IRGraph
+from ml_switcheroo_ir import AcyclicSortedPhase, IRGraph, ProvenGraph
 
 from ml_switcheroo_compiler.backends._base_generator_support import CompiledArtifact
+from ml_switcheroo_compiler.backends.typeclasses import GraphInputType, unwrap_proven_graph
 
 
 class _CompileAOTMethodProtocol(typing.Protocol):
@@ -27,14 +29,14 @@ class _CompileAOTMethodProtocol(typing.Protocol):
         self,
         target: BaseGenerator | type[BaseGenerator],
         /,
-        graph: IRGraph | None = None,
+        graph: GraphInputType | None = None,
         **kwargs: BackendArg,
     ) -> CompiledArtifact:
         """Compile ``graph`` via ``target`` instance or class.
 
         Args:
             target (BaseGenerator | type[BaseGenerator]): Bound instance or generator class.
-            graph (IRGraph | None): Optional target computation graph.
+            graph (GraphInputType | None): Optional target computation graph or proven graph.
             **kwargs (BackendArg): Backend compiler options.
 
         Returns:
@@ -75,17 +77,17 @@ class class_or_instance_method:
         )
         fn = self.fn
 
-        def _bound(*args: BackendArg, **kwargs: BackendArg) -> CompiledArtifact:
+        def _bound(*args: BackendArg | GraphInputType, **kwargs: BackendArg) -> CompiledArtifact:
             """Invoke bound method on `target` (instance or class).
 
             Args:
-                *args (BackendArg): Positional arguments (optional ``IRGraph``).
+                *args (BackendArg | GraphInputType): Positional arguments (optional ``IRGraph`` or ``ProvenGraph``).
                 **kwargs (BackendArg): Keyword arguments.
 
             Returns:
                 CompiledArtifact: Wrapped method result.
             """
-            g_arg = args[0] if args and isinstance(args[0], IRGraph) else None
+            g_arg = args[0] if args and isinstance(args[0], (IRGraph, ProvenGraph)) else None
             return fn(target, g_arg, **kwargs)
 
         return _bound
@@ -101,15 +103,15 @@ class BaseGeneratorRuntimeMixin:
 
     @class_or_instance_method
     def compile_aot(
-        self: BaseGenerator | type[BaseGenerator], /, graph: IRGraph | None = None, **kwargs: BackendArg
+        self: BaseGenerator | type[BaseGenerator], /, graph: GraphInputType | None = None, **kwargs: BackendArg
     ) -> CompiledArtifact:
-        """Compile an IRGraph into an ahead-of-time binary artifact or callable executable.
+        """Compile an IRGraph or ProvenGraph into an ahead-of-time binary artifact or callable executable.
 
         Can be invoked either as an instance method (e.g. generator.compile_aot())
         or as a class method (e.g. GeneratorClass.compile_aot(graph)).
 
         Args:
-            graph (IRGraph | None): Target computation graph to compile.
+            graph (GraphInputType | None): Target computation graph or proven graph to compile.
             **kwargs (BackendArg): Compiler options, optimization levels, or destination paths.
 
         Returns:
@@ -118,9 +120,11 @@ class BaseGeneratorRuntimeMixin:
         Raises:
             NotImplementedError: If AOT compilation is not implemented for this backend.
         """
+        _ = AcyclicSortedPhase, ProvenGraph
         self_obj: BaseGenerator | type[BaseGenerator] = self
+        unwrapped_arg: IRGraph | None = unwrap_proven_graph(graph) if graph is not None else None
         raw_graph: IRGraph | None = (
-            graph if graph is not None else (self_obj.graph if not isinstance(self_obj, type) else None)
+            unwrapped_arg if unwrapped_arg is not None else (self_obj.graph if not isinstance(self_obj, type) else None)
         )
         target_graph: IRGraph = raw_graph if isinstance(raw_graph, IRGraph) else IRGraph()
 
@@ -156,7 +160,7 @@ class BaseGeneratorRuntimeMixin:
         Raises:
             NotImplementedError: If `_compile_aot_impl` is not implemented by the subclass or target backend.
         """
-        msg = f"AOT compilation is not implemented for {type(self).__name__}"
+        msg = f"AOT compilation is not implemented for {describe_type_name(self)}"
         raise NotImplementedError(msg)
 
     @classmethod
@@ -172,7 +176,7 @@ class BaseGeneratorRuntimeMixin:
         from ml_switcheroo_compiler.core.device import Device, DeviceType
 
         devices: list[Device] = [Device(DeviceType.CPU, 0)]
-        cls_name = cls.__name__.lower()
+        cls_name = describe_callable_name(cls).lower()
         if "webgpu" in cls_name or "wgsl" in cls_name:
             devices.append(Device(DeviceType.WEBGPU, 0))
         elif "cuda" in cls_name or "gpu" in cls_name or "rocm" in cls_name or "metal" in cls_name:

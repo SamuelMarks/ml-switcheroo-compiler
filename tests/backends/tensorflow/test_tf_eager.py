@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import sys
 import typing
 from unittest.mock import MagicMock, patch
@@ -21,7 +20,7 @@ def test_tf_not_installed() -> None:
     import types
     from collections.abc import Mapping, Sequence
 
-    orig_import = builtins.__import__
+    orig_import = __import__
 
     def failing_import(
         name: str,

@@ -28,10 +28,26 @@ def _as_tensor_self(val: _MixinSelf) -> Tensor | ProxyTensor:
     Returns:
         Tensor | ProxyTensor: Verified ``Tensor`` or ``ProxyTensor`` instance.
     """
+    from ml_switcheroo_ir import Err
+
+    from ml_switcheroo_compiler.core.errors import (
+        InvariantViolationFault,
+        describe_type_name,
+        raise_compiler_boundary,
+    )
     from ml_switcheroo_compiler.core.tensor import Tensor
     from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
-    assert isinstance(val, (Tensor, ProxyTensor))
+    if not isinstance(val, (Tensor, ProxyTensor)):
+        raise_compiler_boundary(
+            Err(
+                InvariantViolationFault(
+                    subsystem="core.mixins",
+                    invariant="isinstance(Tensor | ProxyTensor)",
+                    context=describe_type_name(val),
+                )
+            )
+        )
     return val
 
 
