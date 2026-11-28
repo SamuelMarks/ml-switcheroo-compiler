@@ -5,7 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import types
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from unittest.mock import patch
 
 import pytest
@@ -127,58 +127,59 @@ class _NullAvalShapeVar:
         return None
 
 
+def _call_with_optional_stub(
+    fn: Callable[[], EagerBackendAdapter],
+    pkg_name: str = "",
+    submods: tuple[str, ...] = (),
+) -> EagerBackendAdapter | None:
+    """Invoke `fn()` using real `pkg_name` when importable, or an isolated PEP-451 stub otherwise.
+
+    Args:
+        fn (Callable[[], EagerBackendAdapter]): Zero-arg factory returning a backend eager adapter.
+        pkg_name (str): Optional root backend package name to probe or stub.
+        submods (tuple[str, ...]): Dotted submodule names under `pkg_name` required by the adapter.
+
+    Returns:
+        EagerBackendAdapter | None: Concrete eager backend adapter instance, or `None` when skipped.
+    """
+    import importlib
+
+    if not pkg_name:
+        return fn()
+    preexisting = set(sys.modules.keys())
+    can_import = True
+    try:
+        importlib.import_module(pkg_name)
+        for sub in submods:
+            importlib.import_module(f"{pkg_name}.{sub}")
+    except ImportError:
+        can_import = False
+        for mod_key in list(sys.modules.keys()):
+            if mod_key not in preexisting and (mod_key == pkg_name or mod_key.startswith(f"{pkg_name}.")):
+                sys.modules.pop(mod_key, None)
+    if can_import:
+        return fn()
+    if pkg_name not in ("cupy", "dpnp"):
+        return None
+
+    from tests.testing_utils import make_package_stub
+
+    stub_mods: dict[str, types.ModuleType] = {}
+    root = make_package_stub(pkg_name, is_package=True)
+    stub_mods[pkg_name] = root
+    mp = pytest.MonkeyPatch()
+    for sub in submods:
+        full_sub = f"{pkg_name}.{sub}"
+        leaf = make_package_stub(full_sub, is_package=False)
+        mp.setattr(root, sub, leaf, raising=False)
+        stub_mods[full_sub] = leaf
+    with patch.dict(sys.modules, stub_mods):
+        return fn()
+
+
 def test_all_backend_generators_get_eager_adapter() -> None:
     """Verify `get_eager_adapter()` across all 13 backend code generators."""
-    import importlib
-    import importlib.machinery
-    from collections.abc import Callable
-
-    def _call_with_optional_stub(
-        fn: Callable[[], EagerBackendAdapter],
-        pkg_name: str = "",
-        submods: tuple[str, ...] = (),
-    ) -> EagerBackendAdapter:
-        """Invoke `fn()` using real `pkg_name` when importable, or an isolated PEP-451 stub otherwise.
-
-        Args:
-            fn (Callable[[], EagerBackendAdapter]): Zero-arg factory returning a backend eager adapter.
-            pkg_name (str): Optional root backend package name to probe or stub.
-            submods (tuple[str, ...]): Dotted submodule names under `pkg_name` required by the adapter.
-
-        Returns:
-            EagerBackendAdapter: Concrete eager backend adapter instance.
-        """
-        if not pkg_name:
-            return fn()
-        preexisting = set(sys.modules.keys())
-        can_import = True
-        try:
-            importlib.import_module(pkg_name)
-            for sub in submods:
-                importlib.import_module(f"{pkg_name}.{sub}")
-        except ImportError:
-            can_import = False
-            for mod_key in list(sys.modules.keys()):
-                if mod_key not in preexisting and (mod_key == pkg_name or mod_key.startswith(f"{pkg_name}.")):
-                    sys.modules.pop(mod_key, None)
-        if can_import:
-            return fn()
-
-        from tests.testing_utils import make_package_stub
-
-        stub_mods: dict[str, types.ModuleType] = {}
-        root = make_package_stub(pkg_name, is_package=True)
-        stub_mods[pkg_name] = root
-        mp = pytest.MonkeyPatch()
-        for sub in submods:
-            full_sub = f"{pkg_name}.{sub}"
-            leaf = make_package_stub(full_sub, is_package=False)
-            mp.setattr(root, sub, leaf, raising=False)
-            stub_mods[full_sub] = leaf
-        with patch.dict(sys.modules, stub_mods):
-            return fn()
-
-    expected_pairs: list[tuple[str, EagerBackendAdapter]] = [
+    expected_pairs: list[tuple[str, EagerBackendAdapter | None]] = [
         ("awkward", _call_with_optional_stub(AwkwardGenerator.get_eager_adapter, "awkward")),
         ("cupy", _call_with_optional_stub(CupyGenerator.get_eager_adapter, "cupy")),
         ("dask", _call_with_optional_stub(DaskGenerator.get_eager_adapter, "dask", ("array",))),
@@ -193,6 +194,8 @@ def test_all_backend_generators_get_eager_adapter() -> None:
         ("tensorflow", _call_with_optional_stub(TensorFlowCodeGenerator.get_eager_adapter, "tensorflow")),
     ]
     for expected_prefix, adapter in expected_pairs:
+        if adapter is None:
+            continue
         assert isinstance(adapter, EagerBackendAdapter)
         assert expected_prefix in adapter.backend_name
 

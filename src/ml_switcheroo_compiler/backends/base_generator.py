@@ -89,8 +89,8 @@ _DOMAIN_EAGER_CLASS_NAMES: frozenset[str] = frozenset(
         "AwkwardGenerator",
         "PyArrowComputeGenerator",
         "NumbaGenerator",
-        "CuPyGenerator",
-        "DpnpGenerator",
+        "CupyGenerator",
+        "DPNPGenerator",
     }
 )
 

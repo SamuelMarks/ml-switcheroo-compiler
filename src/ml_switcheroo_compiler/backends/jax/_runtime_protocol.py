@@ -44,7 +44,6 @@ class JaxRuntimeProtocol(typing.Protocol):
     experimental: BackendOperand
     grad: BackendOperand
     image: BackendOperand
-    jax: BackendOperand
     jit: BackendOperand
     lax: BackendOperand
     lib: BackendOperand
@@ -70,8 +69,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "debug": _rt_mod_0.debug,
         "default_backend": _rt_mod_0.default_backend,
         "device_count": _rt_mod_0.device_count,
-        "device_put_replicated": _rt_mod_0.device_put_replicated,
-        "device_put_sharded": _rt_mod_0.device_put_sharded,
         "devices": _rt_mod_0.devices,
         "disable_jit": _rt_mod_0.disable_jit,
         "distributed": _rt_mod_0.distributed,
@@ -85,7 +82,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "jacfwd": _rt_mod_0.jacfwd,
         "jacobian": _rt_mod_0.jacobian,
         "jacrev": _rt_mod_0.jacrev,
-        "jax": _rt_mod_0.jax,
         "jit": _rt_mod_0.jit,
         "jvp": _rt_mod_0.jvp,
         "lax": _rt_mod_0.lax,
@@ -247,7 +243,6 @@ def _build_table_1() -> dict[str, BackendOperand | types.ModuleType]:
         "fft": _rt_mod_1.fft,
         "fill_diagonal": _rt_mod_1.fill_diagonal,
         "finfo": _rt_mod_1.finfo,
-        "fix": _rt_mod_1.fix,
         "flatnonzero": _rt_mod_1.flatnonzero,
         "flexible": _rt_mod_1.flexible,
         "flip": _rt_mod_1.flip,
@@ -440,7 +435,6 @@ def _build_table_1() -> dict[str, BackendOperand | types.ModuleType]:
         "roots": _rt_mod_1.roots,
         "rot90": _rt_mod_1.rot90,
         "round": _rt_mod_1.round,
-        "round_": _rt_mod_1.round_,
         "save": _rt_mod_1.save,
         "savez": _rt_mod_1.savez,
         "searchsorted": _rt_mod_1.searchsorted,
@@ -696,7 +690,6 @@ def _build_table_4() -> dict[str, BackendOperand | types.ModuleType]:
         "imag": _rt_mod_4.imag,
         "index_in_dim": _rt_mod_4.index_in_dim,
         "index_take": _rt_mod_4.index_take,
-        "infeed": _rt_mod_4.infeed,
         "integer_pow": _rt_mod_4.integer_pow,
         "iota": _rt_mod_4.iota,
         "is_finite": _rt_mod_4.is_finite,
@@ -714,11 +707,9 @@ def _build_table_4() -> dict[str, BackendOperand | types.ModuleType]:
         "ne": _rt_mod_4.ne,
         "neg": _rt_mod_4.neg,
         "nextafter": _rt_mod_4.nextafter,
-        "outfeed": _rt_mod_4.outfeed,
         "pad": _rt_mod_4.pad,
         "padtype_to_pads": _rt_mod_4.padtype_to_pads,
         "pbroadcast": _rt_mod_4.pbroadcast,
-        "pdot": _rt_mod_4.pdot,
         "platform_dependent": _rt_mod_4.platform_dependent,
         "pmax": _rt_mod_4.pmax,
         "pmean": _rt_mod_4.pmean,
@@ -898,7 +889,6 @@ def _build_table_8() -> dict[str, BackendOperand | types.ModuleType]:
     """
     return {
         "bernoulli": _rt_mod_8.bernoulli,
-        "bessel_jn": _rt_mod_8.bessel_jn,
         "beta": _rt_mod_8.beta,
         "betainc": _rt_mod_8.betainc,
         "digamma": _rt_mod_8.digamma,
@@ -919,13 +909,10 @@ def _build_table_8() -> dict[str, BackendOperand | types.ModuleType]:
         "log_ndtr": _rt_mod_8.log_ndtr,
         "logit": _rt_mod_8.logit,
         "logsumexp": _rt_mod_8.logsumexp,
-        "lpmn": _rt_mod_8.lpmn,
-        "lpmn_values": _rt_mod_8.lpmn_values,
         "multigammaln": _rt_mod_8.multigammaln,
         "ndtr": _rt_mod_8.ndtr,
         "ndtri": _rt_mod_8.ndtri,
         "polygamma": _rt_mod_8.polygamma,
-        "sph_harm": _rt_mod_8.sph_harm,
         "xlog1py": _rt_mod_8.xlog1py,
         "xlogy": _rt_mod_8.xlogy,
         "zeta": _rt_mod_8.zeta,

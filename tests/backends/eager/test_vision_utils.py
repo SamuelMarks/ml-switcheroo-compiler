@@ -301,6 +301,19 @@ def test_dataclasses_repr() -> None:
     c8 = PerspectiveChannelContext(ctx=c7, config=PerspectiveConfig())
     assert c8.config.interpolation == "bilinear"
 
+    import pydantic
+
+    from ml_switcheroo_compiler.backends.module_protocols import BackendModuleProtocol
+    from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
+
+    adapter_stub = StaticEagerBackendAdapter(backend_name="stub", module=np)
+    adapter_ta: pydantic.TypeAdapter[BackendModuleProtocol] = pydantic.TypeAdapter(
+        BackendModuleProtocol,
+        config=pydantic.ConfigDict(arbitrary_types_allowed=True),
+    )
+    validated_stub: BackendModuleProtocol | StaticEagerBackendAdapter = adapter_ta.validate_python(adapter_stub)
+    assert validated_stub is adapter_stub
+
 
 def test_vision_utils_edge_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test 4D channels_last, MapCoordsContext with valid=None, and singular-free zero-h33 homography.

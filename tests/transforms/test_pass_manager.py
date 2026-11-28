@@ -255,6 +255,11 @@ def test_pass_pipeline_load_and_prerequisites() -> None:
     pm.load_from_config()
     assert len(pm.passes) > 0
     assert "dead_code_elimination" in pm.pass_names
+    assert "spmd" in pm.pass_names
+
+    pm_o3 = PassManager()
+    pm_o3.load_from_config(opt_level="O3")
+    assert "spmd" in pm_o3.pass_names
 
 
 def test_pass_pipeline_missing_prerequisite_raises() -> None:

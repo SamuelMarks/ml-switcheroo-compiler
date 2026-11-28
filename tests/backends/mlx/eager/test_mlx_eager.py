@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.mlx.eager import execute_op
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 from ml_switcheroo_compiler.core.errors import describe_type_name
@@ -105,31 +106,31 @@ def test_mlx_ragged_tensor_to_dense() -> None:
     """Verify MLX RaggedTensorToDense converts ragged lists and dicts to dense arrays."""
     from ml_switcheroo_compiler.backends.mlx.eager import _mlx_ragged_tensor_to_dense
 
-    r1: list[mx.array] = [mx.array([1.0, 2.0]), mx.array([3.0, 4.0, 5.0])]
+    r1: list[BackendArg] = [mx.array([1.0, 2.0]), mx.array([3.0, 4.0, 5.0])]
     dense1 = _mlx_ragged_tensor_to_dense(mx, r1, default_value=0.0)
     assert extract_test_shape(dense1) == (2, 3)
     assert ensure_ndarray(dense1)[0, 2].item() == 0.0
     assert ensure_ndarray(dense1)[1, 2].item() == 5.0
-    r2: dict[str, mx.array] = {"values": mx.array([10.0, 20.0, 30.0, 40.0]), "row_splits": mx.array([0, 1, 4])}
+    r2: dict[str, BackendArg] = {"values": mx.array([10.0, 20.0, 30.0, 40.0]), "row_splits": mx.array([0, 1, 4])}
     dense2 = _mlx_ragged_tensor_to_dense(mx, r2, default_value=-1.0)
     assert extract_test_shape(dense2) == (2, 3)
     assert ensure_ndarray(dense2)[0, 0].item() == 10.0
     assert ensure_ndarray(dense2)[0, 1].item() == -1.0
     assert ensure_ndarray(dense2)[1, 0].item() == 20.0
     assert ensure_ndarray(dense2)[1, 2].item() == 40.0
-    arr: mx.array = mx.array([1.0, 2.0])
+    arr: BackendArg = mx.array([1.0, 2.0])
     res_dense = _mlx_ragged_tensor_to_dense(mx, arr)
     assert res_dense is arr
 
     class RaggedContainer(MockTestStub):
         """Container holding values and row_splits."""
 
-        def __init__(self, values: mx.array, row_splits: mx.array) -> None:
+        def __init__(self, values: BackendArg, row_splits: BackendArg) -> None:
             """Test function __init__.
 
             Args:
-                values: Test parameter `values`.
-                row_splits: Test parameter `row_splits`.
+                values (BackendArg): Test parameter `values`.
+                row_splits (BackendArg): Test parameter `row_splits`.
             """
             self.values = values
             self.row_splits = row_splits
@@ -137,7 +138,7 @@ def test_mlx_ragged_tensor_to_dense() -> None:
     r_obj = RaggedContainer(values=mx.array([10.0, 20.0, 30.0, 40.0]), row_splits=mx.array([0, 1, 4]))
     dense_obj = _mlx_ragged_tensor_to_dense(mx, r_obj, default_value=-1.0)
     assert extract_test_shape(dense_obj) == (2, 3)
-    r_empty: dict[str, mx.array] = {"values": mx.array([], dtype=mx.float32), "row_splits": mx.array([0])}
+    r_empty: dict[str, BackendArg] = {"values": mx.array([], dtype=mx.float32), "row_splits": mx.array([0])}
     dense_empty = _mlx_ragged_tensor_to_dense(mx, r_empty)
     assert extract_test_shape(dense_empty) == (0, 0)
 

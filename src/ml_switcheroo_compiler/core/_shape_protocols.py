@@ -62,6 +62,21 @@ class UfuncProtocol(typing.Protocol):
         ...
 
 
+class ShapeConstructorProtocol(typing.Protocol):
+    """Structural protocol matching array shape constructors (e.g., NumPy `empty`, `ones`, `zeros`)."""
+
+    def __call__(self, shape: int | Sequence[int], /) -> ShapeProtocol:
+        """Allocate a backend array with the requested `shape`.
+
+        Args:
+            shape (int | Sequence[int]): Target array shape.
+
+        Returns:
+            ShapeProtocol: Allocated backend array exposing `.shape`.
+        """
+        ...
+
+
 @typing.runtime_checkable
 class TracedDataProtocol(typing.Protocol):
     """Protocol for traced proxy data objects exposing `.id`, `.shape`, and `.dtype`."""

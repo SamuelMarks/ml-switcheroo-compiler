@@ -60,7 +60,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "extending": _rt_mod_0.extending,
         "float32": _rt_mod_0.float32,
         "float64": _rt_mod_0.float64,
-        "float_": _rt_mod_0.float_,
         "from_dtype": _rt_mod_0.from_dtype,
         "i1": _rt_mod_0.i1,
         "i8": _rt_mod_0.i8,
@@ -139,12 +138,16 @@ def _build_table_2() -> dict[str, BackendOperand | types.ModuleType]:
         dict[str, BackendOperand | types.ModuleType]: Live symbol dictionary.
     """
     return {
-        "init": _rt_mod_2.init,
-        "np": _rt_mod_2.np,
-        "numba": _rt_mod_2.numba,
-        "os": _rt_mod_2.os,
-        "warnings": _rt_mod_2.warnings,
-        "wraps": _rt_mod_2.wraps,
+        "CompilerError": _rt_mod_2.CompilerError,
+        "InternalError": _rt_mod_2.InternalError,
+        "LoweringError": _rt_mod_2.LoweringError,
+        "NumbaError": _rt_mod_2.NumbaError,
+        "NumbaRuntimeError": _rt_mod_2.NumbaRuntimeError,
+        "NumbaTypeError": _rt_mod_2.NumbaTypeError,
+        "NumbaValueError": _rt_mod_2.NumbaValueError,
+        "NumbaWarning": _rt_mod_2.NumbaWarning,
+        "TypingError": _rt_mod_2.TypingError,
+        "UnsupportedError": _rt_mod_2.UnsupportedError,
     }
 
 

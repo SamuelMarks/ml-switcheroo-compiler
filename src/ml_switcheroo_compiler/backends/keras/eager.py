@@ -95,7 +95,7 @@ def _try_dispatch_mapped_op(
         has_method, method = adapt_backend_module(args[0]).resolve_symbol(coerce_str(target_api), None)
         if has_method and callable(method):
             return method(*args[1:], **translated_kwargs)
-    return func(*args, **translated_kwargs)
+    return require_callable(func)(*args, **translated_kwargs)
 
 
 def execute_op(

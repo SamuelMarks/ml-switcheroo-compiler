@@ -31,12 +31,22 @@ def test_onnx_backend_not_supported_error() -> None:
     import importlib.util
     import sys
     from contextlib import nullcontext
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
     from tests.testing_utils import make_package_stub
 
     mock_onnx = make_package_stub("onnx", is_package=True)
-    ctx = patch.dict(sys.modules, {"onnx": mock_onnx}) if importlib.util.find_spec("onnx") is None else nullcontext()
+    mock_helper = MagicMock()
+    mock_tp = MagicMock()
+    mock_tp.FLOAT = 1
+    mp = pytest.MonkeyPatch()
+    mp.setattr(mock_onnx, "helper", mock_helper, raising=False)
+    mp.setattr(mock_onnx, "TensorProto", mock_tp, raising=False)
+    ctx = (
+        patch.dict(sys.modules, {"onnx": mock_onnx, "onnx.helper": mock_helper})
+        if importlib.util.find_spec("onnx") is None
+        else nullcontext()
+    )
     with ctx:
         with pytest.raises(BackendNotSupportedError) as exc_info:
             generator.generate()

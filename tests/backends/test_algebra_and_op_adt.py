@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import types
-from collections.abc import Sequence
+import typing
+from collections.abc import Callable, Mapping, Sequence
 
 import numpy as np
 from ml_switcheroo_ir import Eq, Err, Invalid, IRGraph, LogicalNode, Ok, Valid
@@ -31,10 +32,8 @@ from ml_switcheroo_compiler.backends.algebra_shape import (
 )
 from ml_switcheroo_compiler.backends.awkward._runtime_protocol import extract_awkward_module_bindings
 from ml_switcheroo_compiler.backends.base_generator import PythonStringGenerator
-from ml_switcheroo_compiler.backends.dask._runtime_protocol import extract_dask_module_bindings
 from ml_switcheroo_compiler.backends.dpnp._runtime_protocol import extract_dpnp_module_bindings
-from ml_switcheroo_compiler.backends.jax._runtime_protocol import extract_jax_module_bindings
-from ml_switcheroo_compiler.backends.keras._runtime_protocol import extract_keras_module_bindings
+from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.backends.numpy._runtime_protocol import extract_numpy_module_bindings
 from ml_switcheroo_compiler.backends.numpy.generator import NumpyGenerator
 from ml_switcheroo_compiler.backends.op_adt import (
@@ -60,13 +59,8 @@ from ml_switcheroo_compiler.backends.op_adt import (
 from ml_switcheroo_compiler.backends.pyarrow_compute._runtime_protocol import (
     extract_pyarrow_compute_module_bindings,
 )
-from ml_switcheroo_compiler.backends.pytorch._runtime_protocol import extract_pytorch_module_bindings
 from ml_switcheroo_compiler.backends.pytorch.generator import PyTorchGenerator
-from ml_switcheroo_compiler.backends.sparse._runtime_protocol import extract_sparse_module_bindings
 from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
-from ml_switcheroo_compiler.backends.tensorflow._runtime_protocol import (
-    extract_tensorflow_module_bindings,
-)
 from ml_switcheroo_compiler.backends.typeclasses import (
     MinimalCoreEagerPrimitives,
     derive_core_eager_dictionary,
@@ -496,8 +490,52 @@ def test_canonical_op_adt_parsing_and_exhaustive_evaluation() -> None:
     assert isinstance(parse_node_to_canonical_op(LogicalNode(id="bad2", op_type="not-an-ident!", inputs=[])), Err)
 
 
+@typing.runtime_checkable
+class _HasTableBuildersProtocol(typing.Protocol):
+    """Protocol for `_runtime_protocol` modules exposing `_TABLE_BUILDERS`."""
+
+    _TABLE_BUILDERS: Mapping[int, Callable[[], Mapping[str, BackendOperand | types.ModuleType]]]
+
+
+def _verify_optional_protocol_extractor(
+    pkg_name: str,
+    rp_mod_name: str,
+    expected_sym: str,
+    dummy_mod: types.ModuleType,
+) -> None:
+    """Exercise an optional backend `_runtime_protocol` extractor when its package is installed.
+
+    Args:
+        pkg_name (str): Runtime module name to import (e.g. `'torch'`, `'dask.array'`).
+        rp_mod_name (str): Dotted `_runtime_protocol` module path.
+        expected_sym (str): Expected public symbol key in the extracted table.
+        dummy_mod (types.ModuleType): Unrelated module expected to yield an empty mapping.
+    """
+    import importlib
+    import importlib.util
+
+    root_pkg = pkg_name.split(".")[0]
+    if importlib.util.find_spec(root_pkg) is None:
+        return
+    try:
+        live_mod = importlib.import_module(pkg_name)
+        rp_mod = importlib.import_module(rp_mod_name)
+    except ImportError:
+        return
+    assert isinstance(rp_mod, _HasTableBuildersProtocol)
+    for extractor in set(rp_mod._TABLE_BUILDERS.values()):
+        assert isinstance(extractor(), dict)
+    import ml_switcheroo_compiler.backends.static_module_bindings as smb
+
+    ext_fn = smb._MODULE_BINDING_EXTRACTORS[pkg_name]
+    assert expected_sym in ext_fn(live_mod)
+    assert ext_fn(dummy_mod) == {}
+
+
 def test_base_generator_algebra_bundle_and_installed_protocols() -> None:
     """Verify `BaseGenerator.algebra_bundle()` and installed backend `_runtime_protocol.py` modules."""
+    import importlib.util
+
     g = IRGraph()
     assert PythonStringGenerator(g).algebra_bundle() is None
 
@@ -506,60 +544,53 @@ def test_base_generator_algebra_bundle_and_installed_protocols() -> None:
     assert np_bundle.spatial_layout is SpatialLayout.NHWC
 
     pt_bundle = PyTorchGenerator(g).algebra_bundle()
-    assert pt_bundle is not None
-    assert pt_bundle.spatial_layout is SpatialLayout.NCHW
+    if importlib.util.find_spec("torch") is not None:
+        assert pt_bundle is not None
+        assert pt_bundle.spatial_layout is SpatialLayout.NCHW
+    else:
+        assert pt_bundle is None
 
     dummy_mod = types.ModuleType("unrelated_pkg")
     assert extract_numpy_module_bindings(np)["add"] is np.add
     assert extract_numpy_module_bindings(dummy_mod) == {}
 
-    import jax
-    import keras
-    import mlx.core as mx
-    import tensorflow as tf
-    import torch
+    for pkg_name, rp_mod_name, sym in (
+        ("torch", "ml_switcheroo_compiler.backends.pytorch._runtime_protocol", "add"),
+        ("jax", "ml_switcheroo_compiler.backends.jax._runtime_protocol", "numpy"),
+        ("mlx.core", "ml_switcheroo_compiler.backends.mlx._runtime_protocol", "add"),
+        ("keras", "ml_switcheroo_compiler.backends.keras._runtime_protocol", "ops"),
+        ("tensorflow", "ml_switcheroo_compiler.backends.tensorflow._runtime_protocol", "add"),
+    ):
+        _verify_optional_protocol_extractor(pkg_name, rp_mod_name, sym, dummy_mod)
 
-    from ml_switcheroo_compiler.backends.mlx._runtime_protocol import (
-        extract_mlx_dtypes,
-        extract_mlx_module_bindings,
-    )
+    if importlib.util.find_spec("mlx") is not None:
+        import mlx.core as mx
 
-    assert "add" in extract_pytorch_module_bindings(torch)
-    assert extract_pytorch_module_bindings(dummy_mod) == {}
-    assert "numpy" in extract_jax_module_bindings(jax)
-    assert extract_jax_module_bindings(dummy_mod) == {}
-    assert "add" in extract_mlx_module_bindings(mx)
-    assert extract_mlx_module_bindings(dummy_mod) == {}
-    assert "float32" in extract_mlx_dtypes(mx)
-    assert extract_mlx_dtypes(dummy_mod) == {}
-    assert "ops" in extract_keras_module_bindings(keras)
-    assert extract_keras_module_bindings(dummy_mod) == {}
-    assert "add" in extract_tensorflow_module_bindings(tf)
-    assert extract_tensorflow_module_bindings(dummy_mod) == {}
+        from ml_switcheroo_compiler.backends.mlx._runtime_protocol import extract_mlx_dtypes
+
+        assert "float32" in extract_mlx_dtypes(mx)
+        assert extract_mlx_dtypes(dummy_mod) == {}
 
 
 def test_domain_and_optional_runtime_protocols() -> None:
     """Verify domain and optional uninstalled `_runtime_protocol.py` modules and `read_bound_member` edge cases."""
     import awkward as ak
-    import dask.array as da
-    import numba
     import pyarrow as pa
-    import sparse
 
     from ml_switcheroo_compiler.backends.cupy._runtime_protocol import extract_cupy_module_bindings
-    from ml_switcheroo_compiler.backends.numba._runtime_protocol import extract_numba_module_bindings
 
     dummy_mod = types.ModuleType("unrelated_pkg")
-    assert "add" in extract_dask_module_bindings(da)
-    assert extract_dask_module_bindings(dummy_mod) == {}
-    assert "jit" in extract_numba_module_bindings(numba)
-    assert extract_numba_module_bindings(dummy_mod) == {}
+    for pkg_name, rp_mod_name, sym in (
+        ("dask.array", "ml_switcheroo_compiler.backends.dask._runtime_protocol", "add"),
+        ("numba", "ml_switcheroo_compiler.backends.numba._runtime_protocol", "jit"),
+        ("sparse", "ml_switcheroo_compiler.backends.sparse._runtime_protocol", "add"),
+    ):
+        _verify_optional_protocol_extractor(pkg_name, rp_mod_name, sym, dummy_mod)
+
     assert "Array" in extract_awkward_module_bindings(ak)
     assert extract_awkward_module_bindings(dummy_mod) == {}
     assert "RecordBatch" in extract_pyarrow_compute_module_bindings(pa)
     assert extract_pyarrow_compute_module_bindings(dummy_mod) == {}
-    assert "add" in extract_sparse_module_bindings(sparse)
-    assert extract_sparse_module_bindings(dummy_mod) == {}
 
     fake_opt = _FakeOptionalArrayMod("cupy")
     assert "zeros" in extract_cupy_module_bindings(fake_opt)
@@ -580,37 +611,18 @@ def test_domain_and_optional_runtime_protocols() -> None:
 def test_all_registered_runtime_protocol_builders_and_syn_fallbacks() -> None:
     """Exercise all registered `_runtime_protocol` submodule builders and synthetic module fallback groups."""
     import importlib
+    import importlib.util
 
     import ml_switcheroo_compiler.backends.awkward._runtime_protocol as ak_rp
-    import ml_switcheroo_compiler.backends.dask._runtime_protocol as da_rp
-    import ml_switcheroo_compiler.backends.jax._runtime_protocol as jax_rp
-    import ml_switcheroo_compiler.backends.keras._runtime_protocol as keras_rp
-    import ml_switcheroo_compiler.backends.mlx._runtime_protocol as mlx_rp
-    import ml_switcheroo_compiler.backends.numba._runtime_protocol as nb_rp
     import ml_switcheroo_compiler.backends.numpy._runtime_protocol as np_rp
     import ml_switcheroo_compiler.backends.pyarrow_compute._runtime_protocol as pa_rp
-    import ml_switcheroo_compiler.backends.pytorch._runtime_protocol as pt_rp
-    import ml_switcheroo_compiler.backends.sparse._runtime_protocol as sp_rp
     import ml_switcheroo_compiler.backends.static_module_bindings as smb
-    import ml_switcheroo_compiler.backends.tensorflow._runtime_protocol as tf_rp
 
-    for rp_table in (
-        ak_rp._TABLE_BUILDERS,
-        da_rp._TABLE_BUILDERS,
-        jax_rp._TABLE_BUILDERS,
-        keras_rp._TABLE_BUILDERS,
-        mlx_rp._TABLE_BUILDERS,
-        nb_rp._TABLE_BUILDERS,
-        np_rp._TABLE_BUILDERS,
-        pa_rp._TABLE_BUILDERS,
-        pt_rp._TABLE_BUILDERS,
-        sp_rp._TABLE_BUILDERS,
-        tf_rp._TABLE_BUILDERS,
-    ):
+    for rp_table in (ak_rp._TABLE_BUILDERS, np_rp._TABLE_BUILDERS, pa_rp._TABLE_BUILDERS):
         for builder in rp_table.values():
             assert isinstance(builder(), dict)
     for mod_name, extractor in list(smb._MODULE_BINDING_EXTRACTORS.items()):
-        if mod_name.startswith(("cupy", "dpnp")):
+        if mod_name.startswith(("cupy", "dpnp")) or importlib.util.find_spec(mod_name.split(".")[0]) is None:
             continue
         loaded_mod = importlib.import_module(mod_name)
         assert isinstance(extractor(loaded_mod), dict)
@@ -675,8 +687,6 @@ def test_static_module_bindings_containers_and_props() -> None:
     from unittest.mock import MagicMock, seal
 
     import pydantic
-
-    from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 
     class _ExplicitMod(types.ModuleType):
         """Module implementing `ExplicitSymbolTableProtocol`."""
@@ -835,7 +845,6 @@ def test_descriptor_binding_and_adapter_edge_cases() -> None:
     import pytest
 
     import ml_switcheroo_compiler.backends.static_module_bindings as smb
-    from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
     from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
     from ml_switcheroo_compiler.core.errors import _extract_explicit_dunder_name
 

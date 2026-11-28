@@ -268,10 +268,12 @@ def test_generate_stubs_from_disk_module_ast(tmp_path: Path) -> None:
     disk_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(disk_mod)
     out_disk = tmp_path / "disk_stubs.pyi"
-    with patch("importlib.import_module", return_value=disk_mod):
-        with patch("inspect.getsourcefile", return_value=str(disk_py)):
-            disk_count = gs._generate_stubs_from_live_module(("disk_fw", "disk_fw"), "dummy", str(out_disk))
-            assert disk_count == 3
+    with (
+        patch("inspect.getsourcefile", return_value=str(disk_py)),
+        patch("importlib.import_module", return_value=disk_mod),
+    ):
+        disk_count = gs._generate_stubs_from_live_module(("disk_fw", "disk_fw"), "dummy", str(out_disk))
+        assert disk_count == 3
     disk_content = out_disk.read_text(encoding="utf-8")
     assert "def disk_add(a: Tensor, b: Tensor = ...) -> Tensor: ..." in disk_content
     assert "def disk_kw(*, flag: Tensor = ...) -> Tensor: ..." in disk_content

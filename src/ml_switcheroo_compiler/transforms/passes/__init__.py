@@ -125,6 +125,7 @@ def _build_registered_typed_passes() -> types.MappingProxyType[
         lifted = lift_callable_to_typed_pass(key, fn)
         entries[key] = lifted
         entries[f"{key}_pass"] = lifted
+    entries["spmd"] = entries["spmd_partitioning"]
     return types.MappingProxyType(entries)
 
 

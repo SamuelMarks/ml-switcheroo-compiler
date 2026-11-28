@@ -12,7 +12,7 @@ import pytest
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode
 
 from ml_switcheroo_compiler.backends.ast_to_ir import parse_ast_to_ir
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand, require_callable
 from ml_switcheroo_compiler.backends.ir_to_ast import (
     _build_attribute_chain,
     _emit_call_args,
@@ -124,7 +124,7 @@ def _test_mapping_loader_resolution_and_dispatch_part_2(_state: _TestMappingLoad
     dotted_mod = type("DottedMod", (), {"special": special_ns})()
     res_dotted = resolve_target_api("special.pkg.func", backend_module=dotted_mod)
     assert callable(res_dotted)
-    assert res_dotted() == 99
+    assert require_callable(res_dotted)() == 99
 
     class _BareDummy(MockTestStub):
         """Empty dummy class without attributes."""

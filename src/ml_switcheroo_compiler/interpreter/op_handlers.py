@@ -85,6 +85,51 @@ class _ArrayBackendProtocol(typing.Protocol):
         ...
 
 
+def _is_execute_op_backend(backend: InterpreterBackend) -> typing.TypeGuard[_ExecuteOpBackendProtocol]:
+    """Return `True` when `backend` exposes `execute_op`, including `NonCallableMock` instances.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend candidate.
+
+    Returns:
+        typing.TypeGuard[_ExecuteOpBackendProtocol]: `True` when `execute_op` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(backend, _ExecuteOpBackendProtocol)
+    return found or is_mock_with_attrs(backend, "execute_op")
+
+
+def _is_asarray_backend(backend: InterpreterBackend) -> typing.TypeGuard[_AsArrayBackendProtocol]:
+    """Return `True` when `backend` exposes `asarray`, including `NonCallableMock` instances.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend candidate.
+
+    Returns:
+        typing.TypeGuard[_AsArrayBackendProtocol]: `True` when `asarray` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(backend, _AsArrayBackendProtocol)
+    return found or is_mock_with_attrs(backend, "asarray")
+
+
+def _is_array_backend(backend: InterpreterBackend) -> typing.TypeGuard[_ArrayBackendProtocol]:
+    """Return `True` when `backend` exposes `array`, including `NonCallableMock` instances.
+
+    Args:
+        backend (InterpreterBackend): Active interpreter backend candidate.
+
+    Returns:
+        typing.TypeGuard[_ArrayBackendProtocol]: `True` when `array` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(backend, _ArrayBackendProtocol)
+    return found or is_mock_with_attrs(backend, "array")
+
+
 def _invoke_backend_execute_op(
     backend: InterpreterBackend,
     op_name: str,
@@ -105,9 +150,8 @@ def _invoke_backend_execute_op(
     Raises:
         AttributeError: If `backend` does not expose `execute_op`.
     """
-    cand: InterpreterBackend | _ExecuteOpBackendProtocol = backend
-    if isinstance(cand, _ExecuteOpBackendProtocol):
-        return cand.execute_op(op_name, *args, **kwargs)
+    if _is_execute_op_backend(backend):
+        return backend.execute_op(op_name, *args, **kwargs)
     raise AttributeError(f"Backend {backend!r} has no operation 'execute_op'")
 
 
@@ -124,12 +168,10 @@ def _invoke_backend_asarray(backend: InterpreterBackend, val: InterpreterValue) 
     Raises:
         AttributeError: If `backend` exposes neither `asarray` nor `array`.
     """
-    cand_as: InterpreterBackend | _AsArrayBackendProtocol = backend
-    if isinstance(cand_as, _AsArrayBackendProtocol):
-        return cand_as.asarray(val)
-    cand_arr: InterpreterBackend | _ArrayBackendProtocol = backend
-    if isinstance(cand_arr, _ArrayBackendProtocol):
-        return cand_arr.array(val)
+    if _is_asarray_backend(backend):
+        return backend.asarray(val)
+    if _is_array_backend(backend):
+        return backend.array(val)
     raise AttributeError(f"Backend {backend!r} has no operation 'asarray'")
 
 
@@ -146,9 +188,8 @@ def _invoke_backend_array(backend: InterpreterBackend, val: AttributeValue) -> O
     Raises:
         AttributeError: If `backend` does not expose `array`.
     """
-    cand: InterpreterBackend | _ArrayBackendProtocol = backend
-    if isinstance(cand, _ArrayBackendProtocol):
-        return cand.array(val)
+    if _is_array_backend(backend):
+        return backend.array(val)
     raise AttributeError(f"Backend {backend!r} has no operation 'array'")
 
 

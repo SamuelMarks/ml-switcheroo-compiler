@@ -7,23 +7,24 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![CI](https://github.com/SamuelMarks/ml-switcheroo-compiler/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/ml-switcheroo-compiler/actions)
 [![Test Coverage](https://img.shields.io/badge/test_coverage-100%25-brightgreen.svg)](#)
-[![Doc Coverage](https://img.shields.io/badge/doc_coverage-100.0%25-green.svg)](#)
+[![Doc Coverage](https://img.shields.io/badge/doc_coverage-100%25-brightgreen.svg)](#)
 
-The `ml-switcheroo-compiler` is the universal hub and core execution engine for the ML Switcheroo ecosystem. Built directly on Tier-1 [`ml-switcheroo-ir`](https://github.com/SamuelMarks/ml-switcheroo-ir) with zero runtime framework or global `numpy` lock-in, it provides a direct Concrete Syntax Tree (CST) transpiler, composable `jit` and Automatic Differentiation (AD), Haskell-style verified backend capability typeclasses, and a multi-stage optimization pipeline to translate machine learning models across Python frameworks and compile them directly for hardware, edge, and browser execution.
+The `ml-switcheroo-compiler` (`v0.0.4`, PEP 561 typed via `py.typed`) is the universal hub and core execution engine for the ML Switcheroo ecosystem. Built directly on Tier-1 [`ml-switcheroo-ir`](https://github.com/SamuelMarks/ml-switcheroo-ir) (`v0.0.9`) with zero runtime framework or global `numpy` lock-in, it provides parametric ecosystem dialect contracts (`contracts/`), a closed 11-variant `CompilerDomainError` ADT, a direct Concrete Syntax Tree (CST) transpiler, composable `jit` and Automatic Differentiation (AD), domain-factored GHC-style backend capability typeclasses with Minimal Complete Definitions (MCDs) and closed `CanonicalOp` ADTs, and a phase-indexed Kleisli `TypedCompilerPass` / `ProvenGraph` optimization pipeline to translate machine learning models across Python frameworks and compile them directly for hardware, edge, and browser execution.
 
 Crucially, this architecture empowers developers to run forward and backward passes directly in the browser for exact shape learning, coordinate peer-to-peer distributed browser training meshes over WebRTC, and empirically benchmark any ML syntax across isolated execution backends.
 
-## Core Data Structures
+## Core Data Structures & Public API
 
-Exported directly from the root namespace (`ml_switcheroo_compiler`), the compiler defines a unified tensor hierarchy:
+Exported directly from the PEP 561 typed root namespace (`ml_switcheroo_compiler`), the compiler defines a unified tensor hierarchy alongside its curated algebraic spine:
 - **`Tensor`**: The universal dense multidimensional array backing all frontend interfaces (e.g., `zero-pytorch`, `zero-jax`), tracked via an `O(1)` identity-keyed weak registry.
 - **`RaggedTensor`**: First-class representation for non-uniform, nested tensor dimensions with ragged splits.
 - **`SparseTensor`**: Memory-efficient coordinate list (COO) representation for sparse linear algebra.
 - **`TensorArray`**: Dynamically indexable, growable, and writable sequences of tensors for dynamic control flow loops.
+- **Algebraic Compiler Spine & Contracts**: Re-exports Tier-1 `ProvenGraph` phase witnesses, `Result`/`Validation`/`NonEmpty`/`Eq`/`Monoid`/`Codec`, the `contracts` package (`CheckedIso`, `FrontendDialectContract`, `BackendAlgebraBundle`, `convert_between_dialects`), the closed 11-variant `CompilerDomainError` ADT and boundary helpers (`raise_compiler_boundary`, `to_compiler_boundary_exception`), `TypedCompilerPass` Kleisli combinators, `DifferentiableOpDictionary` & tangent monoids, `CoreEagerTypeclass` / `BackendCapabilityBundle`, open `PyTreeNodeTypeclass` combinators, and round-trip-verified wire codecs (`COMPILER_IR_*_CODEC`, `FROZEN_TENSOR_ARCHIVE_CODEC`).
 
-Complementing the tensor hierarchy, core pipeline, PyTree, initialization, and stochastic utilities are provided across dedicated compiler modules:
+Complementing the root namespace, core pipeline, PyTree, initialization, and stochastic utilities are provided across dedicated compiler modules:
 - **`Dataset` (`ml_switcheroo_compiler.core.dataset`)**: Functional data transformation pipelines and batched streaming iterators.
-- **PyTrees, Initializers & Random (`tree_util`, `nn`, `random`)**: Structural PyTree manipulation (`TreeDef`, `tree_flatten`, `tree_unflatten`), stateless mathematical parameter initializers (`nn.initializers`), and 38 continuous/discrete probability distributions (`random`).
+- **PyTrees, Initializers & Random (`tree_util`, `nn`, `random`)**: Open PyTree registration (`PyTreeNodeTypeclass`, `register_pytree_node`), monoidal folding (`tree_fold_map`, `tree_all`, `tree_any`), total `Result`/`Validation` traversals (`tree_map_result`, `tree_traverse_result`, `tree_traverse_validation`, `tree_unflatten_result`), stateless mathematical parameter initializers (`nn.initializers`), and 38 continuous/discrete probability distributions (`random`).
 
 ## Major Project Goals
 
@@ -35,31 +36,31 @@ Complementing the tensor hierarchy, core pipeline, PyTree, initialization, and s
 
 The compiler resolves the impedance mismatch between machine learning paradigms, operating as a strictly decoupled, purely functional computational hub (Tier 2) with three primary targets:
 
-1. **Source-to-Source (AST / CST) Transpilation:** Convert ML source code between frameworks like PyTorch, Keras, TensorFlow, JAX, and MLX using `libcst` for direct syntax transformation (rewriting arguments, mapping modules, and lifting stateful OOP classes into pure PyTree parameter dictionaries) as well as the Unified IR (`ml-switcheroo-ir`) for semantic re-emission.
+1. **Source-to-Source (AST / CST) & Dialect Conversion:** Convert ML source code and modules between frameworks like PyTorch, Keras, TensorFlow, JAX, and MLX using `libcst` for direct syntax transformation (rewriting arguments, mapping modules, and lifting stateful OOP classes into pure PyTree parameter dictionaries), parametric `FrontendDialectContract` N-to-M conversion (`contracts/`), and the Unified IR (`ml-switcheroo-ir`) for semantic re-emission.
 2. **Hardware Acceleration & Kernel Generation:** Lower computation graphs into native GPU and accelerator kernels targeting NVIDIA CUDA (`.cu`), AMD ROCm/HIP, Apple Silicon Metal Shading Language (MSL), Numba JIT, and LLVM/C++ vectorized CPU routines.
 3. **Direct-to-Edge & Browser Compilation:** Bypass Python runtimes by lowering Unified IR graphs down to browser and edge executables powered by **WebGPU** (`webgpu` / `edge_wgsl`), **WebGL 2.0** (`edge_webgl`), and **WASM SIMD** (`edge_wasm` / `edge_wasm_simd`), or export to standardized exchange formats (**ONNX** via `edge_onnx`, **StableHLO** & MLIR bytecode via `edge_stablehlo`).
 
-**Strict Decoupling Rule ("No Math in Frontends"):** The `ml-switcheroo-compiler` repository is exclusively responsible for all math, `jit` compilation, Automatic Differentiation (AD), and graph transformations. Frontend repositories (`zero-pytorch`, `zero-jax`, etc.) contain NO math implementations; they are purely Tier 3/4 lightweight API shells that route inputs and lift object-oriented state into this compiler. Likewise, this compiler strictly forbids any framework-specific API shells or global `numpy` leaks.
+**Strict Decoupling Rule ("No Math in Frontends"):** The `ml-switcheroo-compiler` repository is exclusively responsible for all math, `jit` compilation, Automatic Differentiation (AD), and graph transformations. Frontend repositories (`zero-pytorch`, `zero-jax`, etc.) contain NO math implementations; they are purely Tier 3/4 lightweight API shells implementing `FrontendDialectContract` to route inputs and lift object-oriented state into this compiler. Likewise, this compiler strictly forbids any framework-specific API shells or global `numpy` leaks.
 
-Please refer to [`ARCHITECTURE.md`](ARCHITECTURE.md) for an in-depth dive into the compiler's architecture, intermediate representation, execution engine modes, typeclass verification, and transformation pipeline.
+Please refer to [`ARCHITECTURE.md`](ARCHITECTURE.md) for an in-depth dive into the compiler's architecture, dialect contracts, algebraic error/op ADTs, intermediate representation, execution engine modes, typeclass verification, and transformation pipeline.
 
 ## Compilation Pipeline
 
-### 1. Frontend Dispatch, Tracing & Static Transpilation
+### 1. Frontend Dispatch, Dialect Contracts, Tracing & Static Transpilation
 
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 24, 'rankSpacing': 32, 'wrappingWidth': 270, 'padding': 12}}}%%
 flowchart TD
-    SHELLS["<b>zero-* Frontend Shells</b><br/>PyTorch · JAX · Keras · MLX<br/>TensorFlow · Flax · Pax · Optax"]
+    SHELLS["<b>zero-* Frontend Shells</b><br/>PyTorch · JAX · Keras · MLX<br/>TensorFlow · Flax · Pax · Optax<br/>FrontendDialectContract · CheckedIso"]
 
     CST["<b>CST Transpiler (LibCST)</b><br/>Static AST &amp; kwarg rewriting<br/>OOP lift_state to PyTrees<br/>→ Python &amp; Array .py Source"]
-    DISP["<b>Unified Dispatcher</b><br/>ops.dispatcher routing<br/>Verified CoreEager &amp;<br/>DomainEager typeclasses"]
+    DISP["<b>Unified Dispatcher</b><br/>ops.dispatcher routing<br/>Static &lt;=25-member Protocols<br/>Verified CoreEager &amp; DomainEager"]
 
     EAGER["<b>Eager Execution</b><br/>Immediate backend tensors<br/>Pure-Python reference ops<br/>Zero global NumPy lock-in"]
-    TRACER["<b>Tracer, jit &amp; Autodiff</b><br/>ProxyTensor · ContextVar Tape<br/>jvp · vjp · grad · hessian<br/>eval_shape · checkpoint"]
+    TRACER["<b>Tracer, jit &amp; Autodiff</b><br/>ProxyTensor · TracerSession<br/>trace_callable_to_proven_graph<br/>jvp · vjp · grad · eval_shape"]
 
     FOREIGN["<b>Foreign Graph Ingest</b><br/>ingest_torch_fx (torch.fx)<br/>ingest_jaxpr (jaxpr)<br/>ForeignCall IR nodes"]
-    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir)</b><br/>LogicalGraph · LogicalNode<br/>SymInt shapes · PartitionSpec"]
+    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.9)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>ml_switcheroo_ir.shapes · PartitionSpec"]
 
     SHELLS -.->|"Static Source"| CST
     SHELLS -->|"Tensor / Proxy"| DISP
@@ -67,7 +68,7 @@ flowchart TD
     DISP -->|"Traced / @jit"| TRACER
     EAGER ~~~ FOREIGN
     FOREIGN -->|"Lowers Graph"| IR
-    TRACER -->|"Captures Graph"| IR
+    TRACER -->|"Captures ProvenGraph"| IR
 
     style IR fill:#1e3a8a,color:#ffffff,stroke:#60a5fa,stroke-width:2.5px
 ```
@@ -77,18 +78,18 @@ flowchart TD
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 24, 'rankSpacing': 32, 'wrappingWidth': 285, 'padding': 12}}}%%
 flowchart TD
-    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir)</b><br/>LogicalGraph · LogicalNode<br/>SymInt shapes · PartitionSpec"]
+    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.9)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>SymInt/Polynomial · PartitionSpec"]
 
-    EVAL["<b>Graph Interpreter</b><br/>evaluate_graph<br/>Direct topological execution<br/>on concrete tensors"]
-    S1["<b>PassManager · Stage 1</b><br/>Canonicalize &amp; Polyfill<br/>Shape &amp; DType Inference<br/>Cast/Broadcast · lift_state · Layout"]
+    EVAL["<b>Graph Interpreters &amp; Op ADT</b><br/>evaluate_graph · typeclass_evaluator<br/>Reader EvalEnv · CanonicalOp ADT<br/>assert_never exhaustive dispatch"]
+    S1["<b>PassManager (Kleisli) · Stage 1</b><br/>TypedCompilerPass[Acyclic, Acyclic]<br/>Canonicalize · Polyfill · Shape/DType<br/>Cast/Broadcast · lift_state · Layout"]
 
-    S2["<b>PassManager · Stage 2</b><br/>Constant Folding · DCE · CSE<br/>Control-Flow Simplification<br/>BatchNorm Fold · Loop-to-Scan"]
-    S3["<b>PassManager · Stage 3 (O2–O3)</b><br/>Operator Fusion · Scheduling<br/>Buffer Alloc · INT8/INT4 Quant<br/>Loop Tile/SIMD · SPMD Sharding"]
+    S2["<b>PassManager (Kleisli) · Stage 2</b><br/>Constant Folding · DCE · CSE<br/>Control-Flow Simplification<br/>BatchNorm Fold · Parallel Scan"]
+    S3["<b>PassManager (Kleisli) · Stage 3 (O2–O3)</b><br/>Operator Fusion · Scheduling<br/>Buffer Alloc · INT8/INT4 Quant<br/>Loop Tile/SIMD · SPMD Sharding"]
 
     S2S["<b>Python &amp; Array Targets (14)</b><br/><b>CORE_EAGER (8):</b> pytorch (torch)<br/>jax · mlx · keras · tensorflow<br/>numpy · pure_python · dask<br/><b>DOMAIN_EAGER (6):</b> cupy · numba<br/>sparse (sparse_coo) · awkward<br/>dpnp · pyarrow_compute"]
     NATIVE["<b>Hardware &amp; Edge (9 + Mesh)</b><br/><b>Native Kernels:</b> cuda · rocm<br/>metal · llvm_cpp (C++17)<br/><b>Browser:</b> webgpu (edge_wgsl)<br/>edge_wasm (edge_wasm_simd) · edge_webgl<br/><b>Formats &amp; Mesh:</b> edge (edge_onnx)<br/>edge_stablehlo · WebRTC Mesh"]
 
-    IR -->|"Direct Eval"| EVAL
+    IR -->|"Direct / Reader Eval"| EVAL
     IR -->|"Optimize (O0–O3)"| S1
     EVAL ~~~ S2
     S1 --> S2
@@ -100,30 +101,32 @@ flowchart TD
     style S3 fill:#9a3412,color:#ffffff,stroke:#fb923c,stroke-width:2px
 ```
 
-- **Tier-1 Unified IR (`ml-switcheroo-ir`):** A strict, framework-agnostic intermediate representation (`LogicalGraph` / `LogicalNode`) paired with compiler symbolic shape algebra (`SymInt`, `ShapeTracker`), mathematical primitives, control flow, and functional state management.
-- **Middle-End Optimization:** Executes multi-stage optimization passes configured from `O0` to `O3` (canonicalization, shape/dtype inference, constant folding, CSE, DCE, control-flow simplification, operator fusion, buffer allocation, loop tiling/unrolling, vectorization, batch norm folding, mixed precision, quantization, and SPMD partitioning) before code generation.
+- **Tier-1 Unified IR (`ml-switcheroo-ir v0.0.9`):** A strict, framework-agnostic intermediate representation (`LogicalGraph`, `LogicalNode`, cumulative `ProvenGraph[PhaseT]` proof witnesses) and symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymInt`, `Polynomial`, `DIMENSION_SEMIRING`) bridged by compiler `ShapeTracker` and `SymbolicConstraintTracker`.
+- **Phase-Indexed Middle-End Optimization:** `PassManager` executes staged `O0`–`O3` pipelines as pure Kleisli `TypedCompilerPass` / `Endo[ProvenGraph[AcyclicSortedPhase]]` arrows over frozen `ProvenGraph` snapshots with oscillation rollback (`run_proven`, `run_checked`, `prove_grounded_pipeline`), covering canonicalization, shape/dtype inference, constant folding, CSE, DCE, control-flow simplification, parallel scan, operator fusion, buffer allocation, loop tiling/unrolling, vectorization, batch norm folding, mixed precision, quantization, and SPMD partitioning.
 - **Python Emission & CST Transpilation:** Emits idiomatic source code for target frameworks or directly rewrites syntax trees across framework dialects.
 - **Hardware & Edge Emission:** Translates computation graphs into CUDA `.cu`, ROCm HIP, Metal MSL, C++17, WGSL compute shaders, WASM SIMD kernels, ONNX models, and StableHLO/MLIR artifacts.
 
 ## Advanced Transformations and Distributed Support
 
-The engine supports a comprehensive suite of advanced optimizations and parity features across backends:
-- **`jit` Compilation, `disable_jit`, & Symbolic `eval_shape`:** PyTree-aware `jit` compilation with `(fun_id, static_args, treedef, input_specs, backend, device, keep_unused)` caching, `ContextVar`-scoped `disable_jit()`, inline `grad(jit(f))` / `jit(grad(f))` composition, and zero-allocation symbolic shape inference via `eval_shape` (`ml_switcheroo_compiler.grad`).
-- **Haskell-Style Backend Capability Typeclasses:** Parameterized capability protocols (`CoreEagerTypeclass`, `CapabilityKind.CORE_EAGER` vs `DOMAIN_EAGER`, `CodeEmitterTypeclass`, `AOTCompilerTypeclass`) statically verified across registered backends and curated YAML mappings via `ml_switcheroo_compiler.backends.typeclasses` and `scripts/verify_typeclasses.py`.
-- **Compiler Optimizations:** Built-in Dead Code Elimination (DCE), Common Subexpression Elimination (CSE), Constant Folding, Operator Fusion, Loop Tiling & Unrolling, Buffer Allocation & Graph Scheduling, Vectorization, Batch Normalization folding, Mixed Precision casting, and Quantization passes (PTQ, QAT, and INT8/INT4 lowering) via `PassManager`.
+The engine supports a comprehensive suite of algebraic contracts, optimizations, and parity features across backends:
+- **Ecosystem Dialect Contracts (`ml_switcheroo_compiler.contracts`):** Parametric `FrontendDialectContract` (`SpatialLayout`, `StateParadigm`, `FunctionalizedModule`, `RNGDisciplineWitness`), fallible `CheckedIso[A, B]` witnesses, `BackendAlgebraBundle`, bidirectional N-to-M conversion (`convert_between_dialects`, `convert_tensor_between_dialects` with `NCHW` $\leftrightarrow$ `NHWC` spatial layout permutation), and round-trip/commutativity law verifiers.
+- **Closed Algebraic Errors & Canonical Op ADTs:** 11-variant `CompilerDomainError` sum type (`core/errors.py`) with `assert_never`-enforced formatting (`format_compiler_domain_error`) and imperative boundary projection (`to_compiler_boundary_exception`, `raise_compiler_boundary`), paired with the closed `CanonicalOp` ADT (`backends/op_adt.py`) and exhaustive `evaluate_canonical_op` dispatch.
+- **`jit` Compilation, `disable_jit`, & Symbolic `eval_shape`:** PyTree-aware `jit` compilation with `(fun_id, static_args, treedef, input_specs, backend, device, keep_unused)` caching, `ContextVar`-scoped `disable_jit()`, inline `grad(jit(f))` / `jit(grad(f))` composition, and zero-allocation symbolic shape inference via `eval_shape` / `eval_shape_result` (`ml_switcheroo_compiler.grad`).
+- **Domain-Factored Backend Typeclasses & Static Protocols:** Parameterized GHC-style capability protocols and Minimal Complete Definitions (`CoreEagerTypeclass`, `MinimalCoreEagerPrimitives`, `ComparisonAndLogicDictionary`, `ExtendedMathDictionary`, `ShapeAndIndexingDictionary`, `SpectralLinalgDictionary`, `NeuralNetKernelDictionary`, `CollectivesDictionary`, `CodeEmitterTypeclass`, `AOTCompilerTypeclass`), cohesive `<= 25`-member Array API protocols (`backends/module_protocols.py`, `backends/static_module_bindings.py`), 13 snapshot-grounded `backends/*/_runtime_protocol.py` live tables, and 19 `__getattr__`-free `snapshot_stubs.pyi` stubs verified with `NonEmpty[CompilerDomainError]` accumulation and executable algebraic law suites via `scripts/verify_typeclasses.py`.
+- **Phase-Indexed Compiler Optimizations:** Kleisli `TypedCompilerPass` pipelines (`transforms/typeclasses.py`, `transforms/pass_manager.py`) covering DCE, CSE, Constant Folding, Operator Fusion, Loop Tiling & Unrolling, Buffer Allocation & Graph Scheduling, Vectorization, Batch Normalization folding, Parallel Scan, Mixed Precision casting, Quantization passes (PTQ, QAT, and INT8/INT4 lowering), and SPMD partitioning (`PassManager`).
 - **Foreign Graph Ingestion:** Ingest external framework computation graphs directly into `LogicalGraph` via `ingest_torch_fx` (PyTorch `torch.fx.GraphModule`), `ingest_jaxpr` (JAX `jaxpr`), and `ForeignCall` nodes without manual rewrites.
-- **Model Serialization & Formats:** First-class model export and weight serialization supporting SafeTensors (`SafetensorsWeightFormat`), HDF5 (`h5py`), NumPy (`npz`), Python Pickle, and TensorFlow SavedModel Protobuf (`export_api`).
+- **Model Serialization & Wire Codecs:** First-class model export, weight serialization, and round-trip-verified codecs supporting SafeTensors (`SafetensorsWeightFormat`), HDF5 (`h5py`), NumPy (`npz`), Python Pickle, `FrozenTensorArchive` (`serialization/codecs.py`), JSON/YAML/bytes IR codecs (`serialization/ir_format.py`), and TensorFlow SavedModel Protobuf (`export_api`).
 - **Diagnostics, Profiling & Benchmarking Suite:** Integrated FLOP counter (`flop_counter`), peak memory profiler (`memory_profiler`), automated NaN/Inf numerical anomaly detection (`numerical_anomaly`), live shape debugging (`shape_debugger`), architectural layer inspection (`summary`), and declarative cross-backend workload benchmarking (`ml_switcheroo_compiler.benchmarks.BenchmarkOrchestrator`).
-- **Automatic Differentiation:** Full support for `jvp` (Forward-Mode), `vjp` / `grad` / `backward` (Reverse-Mode), and higher-order derivatives (`hessian`, `hvp`, `jacfwd`, `jacrev`, `nth_order_grad`), accompanied by dynamic programming (Knapsack) memory-budgeted checkpointing, binomial rematerialization schedules, and scoped `custom_jvp` / `custom_vjp` hooks.
-- **Distributed Topologies, Collectives & Edge Mesh:** Device meshes (`DeviceMesh`), layout maps (`LayoutMap`), `PartitionSpec` sharding, host collectives (`all_reduce`, `all_gather`, `reduce_scatter`, `broadcast`, `shard_tensor`), and browser-to-browser P2P WebRTC data channels.
+- **Automatic Differentiation:** Full support for `jvp` / `jvp_result` (Forward-Mode), `vjp` / `vjp_result` / `grad` / `backward` (Reverse-Mode), total proven-graph AD (`grad_proven`, `jvp_proven`, `hvp_proven`), higher-order derivatives (`hessian`, `hvp`, `jacfwd`, `jacrev`, `nth_order_grad`), `DifferentiableOpDictionary` MCDs (`from_jvp`, `from_vjp`, `from_jvp_and_transpose`, `from_graph_rules`) with cotangent monoids (`ScalarTangentElem`, `GraphCotangentElem`) and adjoint-law verification (`verify_jvp_vjp_adjoint_law`), dynamic programming (Knapsack) memory-budgeted checkpointing, binomial rematerialization schedules, and scoped `custom_jvp` / `custom_vjp` hooks.
+- **Distributed Topologies, Sharding Lattice & Edge Mesh:** Device meshes (`DeviceMesh`), layout maps (`LayoutMap`), `PartitionSpec` sharding and `BoundedLattice` sharding transitions (`distributed/sharding_lattice.py`), host collectives (`all_reduce`, `all_gather`, `reduce_scatter`, `broadcast` in `distributed/host_collectives.py` & `distributed/collectives.py`, plus `shard_tensor` in `ops/distributed_ops.py`), and browser-to-browser P2P WebRTC data channels.
 
 ## Core Execution Modes
 
 The engine supports four distinct execution and translation paradigms:
 
-- **Eager Mode (Unified Backend Dispatch):** Immediate-execution path routed via `ml_switcheroo_compiler.ops.dispatcher` to the active backend's verified eager typeclass dictionary (e.g., `numpy`, `pure_python`, `pytorch`, `jax`, `tensorflow`, `keras`, `mlx`, `dask`, or domain-eager backends) alongside pure-Python reference helpers in `ml_switcheroo_compiler.backends.eager` (with zero global NumPy dependency).
-- **Graph Interpreter Mode (Direct IR Evaluation):** Direct topological execution of `LogicalGraph` structures on concrete input tensors using `ml_switcheroo_compiler.interpreter.evaluate_graph` without intermediate code generation.
-- **Graph Mode (Traced & `jit`-Compiled):** Tracing execution path using `ProxyTensor` and `ContextVar`-isolated `TracerTape` / `TracingState` (`ml_switcheroo_compiler.tracing`) plus `jit` / `eval_shape` (`ml_switcheroo_compiler.grad.jit`), optimizing the resulting `LogicalGraph` via `PassManager` before lowering to target emitters.
+- **Eager Mode (Unified Backend Dispatch):** Immediate-execution path routed via `ml_switcheroo_compiler.ops.dispatcher` to the active backend's verified `StaticEagerBackendAdapter` / `CoreEagerDictionary` (`numpy`, `pure_python`, `pytorch`, `jax`, `tensorflow`, `keras`, `mlx`, `dask`, or domain-eager backends) backed by static `<= 25`-member protocols and pure-Python reference helpers in `ml_switcheroo_compiler.backends.eager` (with zero global NumPy dependency).
+- **Graph Interpreter Mode (Direct & Reader-Style IR Evaluation):** Direct topological execution of `LogicalGraph` / `ProvenGraph` structures via `ml_switcheroo_compiler.interpreter.evaluator.evaluate_graph`, pure dictionary-passing Reader evaluation (`ml_switcheroo_compiler.interpreter.typeclass_evaluator`: `evaluate_graph_with_typeclass`, `evaluate_graph_with_env`, `evaluate_tensor_graph`), and closed `CanonicalOp` ADT evaluation (`backends/op_adt.py:evaluate_canonical_op`) without intermediate code generation.
+- **Graph Mode (Traced & `jit`-Compiled):** Tracing execution path using `ProxyTensor`, `TracerSession`, `trace_callable_to_proven_graph`, and `ContextVar`-isolated `TracerTape` / `TracingState` (`ml_switcheroo_compiler.tracing`) plus `jit` / `eval_shape` / `eval_shape_result` (`ml_switcheroo_compiler.grad.jit`), optimizing the resulting `ProvenGraph` via Kleisli `TypedCompilerPass` stages in `PassManager` before lowering to target emitters.
 - **CST Transpilation Mode (Direct Source-to-Source):** Static, whitespace-preserving syntax rewriting via `ml_switcheroo_compiler.backends.cst_transpiler.transpile_source` across framework dialects.
 
 ## Ecosystem Dependency Graph
@@ -140,14 +143,14 @@ flowchart TD
     JAX_FAM["<b>Tiers 3–4 · JAX &amp; Data Stack</b><br/>zero-jax · zero-flax · zero-pax<br/>zero-optax · zero-chex<br/>zero-orbax · zero-grain"]
     OOP_FAM["<b>Tiers 3–4 · OOP Framework Shells</b><br/>zero-pytorch · zero-keras<br/>zero-tensorflow · zero-mlx"]
 
-    COMP["<b>Tier 2 · ml-switcheroo-compiler</b><br/>Unified Tensor Hierarchy · Dispatcher<br/>Tracer · jit · Autodiff<br/>PassManager · CST Transpiler"]
+    COMP["<b>Tier 2 · ml-switcheroo-compiler (v0.0.4)</b><br/>Tensor Hierarchy · Dialect Contracts<br/>CompilerDomainError · CanonicalOp ADT<br/>Tracer · jit · AD · Kleisli PassManager"]
 
-    IR_SNAP["<b>Tier 1 · Core Foundations</b><br/><b>ml-switcheroo-ir</b><br/>LogicalGraph · Nodes · Dialects<br/><b>ml-ecosystem-snapshots</b><br/>Static API Schema Grounding"]
+    IR_SNAP["<b>Tier 1 · Core Foundations (v0.0.9)</b><br/><b>ml-switcheroo-ir</b><br/>LogicalGraph · ProvenGraph · Shapes<br/><b>ml-ecosystem-snapshots</b><br/>Static API Schema Grounding"]
     BACKENDS["<b>Registered Internal Backends (23)</b><br/><b>Dense (8):</b> numpy · pure_python<br/>pytorch (torch) · jax · mlx<br/>keras · tensorflow · dask<br/><b>Domain (6):</b> cupy · numba<br/>sparse (sparse_coo) · awkward<br/>dpnp · pyarrow_compute<br/><b>Native &amp; Edge (9):</b> cuda · rocm<br/>metal · llvm_cpp · webgpu<br/>edge_wasm_simd · edge_webgl<br/>edge_onnx · edge_stablehlo"]
 
     ZZ -.->|"Parity &amp; Pipeline Tests"| JAX_FAM
     ZZ -.->|"Float Equivalence"| OOP_FAM
-    JAX_FAM -->|"Pure PyTrees"| COMP
+    JAX_FAM -->|"FrontendDialectContract"| COMP
     OOP_FAM -->|"State Lift &amp; Dispatch"| COMP
     COMP -->|"Depends On"| IR_SNAP
     COMP -->|"Isolated Backend Dispatch"| BACKENDS
@@ -200,7 +203,7 @@ flowchart TD
 
 ## Internal Backends
 
-Execution and code emission are delegated to isolated backends registered dynamically via `BackendRegistry` (`@register_backend`):
+Execution and code emission are delegated to 23 isolated backends registered dynamically via `BackendRegistry` (`@register_backend`):
 
 ### Dense `CORE_EAGER` & Source Backends
 - **`numpy`**: Isolated NumPy & SciPy vectorized CPU execution and code generation backend.
@@ -238,12 +241,16 @@ Execution and code emission are delegated to isolated backends registered dynami
 The package installs the `ml-switcheroo-compiler` (and `ml_switcheroo_compiler`) CLI entrypoint:
 
 ```bash
+# Display compiler version
+ml-switcheroo-compiler --version
+
 # List all registered backend identifiers
 ml-switcheroo-compiler backends
 
 # Transpile or compile a Python model file to a target framework or edge backend
 ml-switcheroo-compiler compile model.py --target jax -o model_jax.py
 ml-switcheroo-compiler compile model.py --target webgpu -o model.wgsl.js
+ml-switcheroo-compiler compile model.py --target edge_wasm_simd -o model.cpp
 ```
 
 ---

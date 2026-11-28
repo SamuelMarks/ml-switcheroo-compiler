@@ -111,6 +111,11 @@ def f_overload_attr(x: str) -> str: ...
     assert _has_non_none_return(None) is False
     assert _has_non_none_return(ast.Constant(value=None)) is False
     assert _has_non_none_return(ast.Name(id="None")) is False
+    assert _has_non_none_return(ast.Name(id="NoReturn")) is False
+    assert _has_non_none_return(ast.Name(id="Never")) is False
+    assert _has_non_none_return(ast.Attribute(value=ast.Name(id="typing"), attr="NoReturn")) is False
+    assert _has_non_none_return(ast.Attribute(value=ast.Name(id="typing"), attr="Never")) is False
+    assert _has_non_none_return(ast.Attribute(value=ast.Name(id="typing"), attr="Sequence")) is True
     assert _is_function_doc_complete(f1) is True
 
     f_bad_any = tree.body[1]

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 import pydantic
 
-from ml_switcheroo_compiler.core.shape import OpValue, SliceProtocol
+from ml_switcheroo_compiler.core.shape import OpValue, ShapeConstructorProtocol, SliceProtocol
 from ml_switcheroo_compiler.core.shape import ShapeProtocol as ShapeProtocol
 
 if typing.TYPE_CHECKING:
@@ -40,6 +40,7 @@ BackendOperand = typing.Annotated[
     typing.Union[
         BackendArg,
         "EagerBoundCallable",
+        ShapeConstructorProtocol,
         _GeneratorOrVisitor,
         "GraphProtoType",
         "NodeProtoType",

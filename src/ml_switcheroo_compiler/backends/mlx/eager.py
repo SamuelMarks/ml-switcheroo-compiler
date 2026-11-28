@@ -1069,43 +1069,99 @@ class _MlxDistInitProtocol(typing.Protocol):
         ...
 
 
+_MlxDistModCandidate = typing.Union[
+    "types.ModuleType",
+    _MlxDistAllSumProtocol,
+    _MlxDistAllGatherProtocol,
+    _MlxDistAllToAllProtocol,
+    _MlxDistInitProtocol,
+    BackendArg,
+]
+
+
 @typing.runtime_checkable
 class _MlxDistributedNamespaceProtocol(typing.Protocol):
     """Protocol for MLX modules exposing a `distributed` namespace."""
 
-    distributed: (
-        types.ModuleType
-        | _MlxDistAllSumProtocol
-        | _MlxDistAllGatherProtocol
-        | _MlxDistAllToAllProtocol
-        | _MlxDistInitProtocol
-        | BackendArg
-    )
+    distributed: _MlxDistModCandidate
 
 
 def _get_mlx_distributed(
     mx_mod: BackendModuleProtocol | types.ModuleType | BackendArg,
-) -> (
-    types.ModuleType
-    | _MlxDistAllSumProtocol
-    | _MlxDistAllGatherProtocol
-    | _MlxDistAllToAllProtocol
-    | _MlxDistInitProtocol
-    | BackendArg
-):
+) -> _MlxDistModCandidate:
     """Resolve the `distributed` namespace from an MLX module or mock stub.
 
     Args:
         mx_mod (BackendModuleProtocol | types.ModuleType | BackendArg): MLX backend module or stub.
 
     Returns:
-        BackendArg: The `distributed` submodule or `None`.
+        _MlxDistModCandidate: The `distributed` submodule or `None`.
     """
     return (
         mx_mod.distributed
         if isinstance(mx_mod, _MlxDistributedNamespaceProtocol)
         else adapt_backend_module(mx_mod).get_symbol("distributed", None)
     )
+
+
+def _has_mlx_all_sum(dist_mod: _MlxDistModCandidate) -> typing.TypeGuard[_MlxDistAllSumProtocol]:
+    """Return `True` when `dist_mod` exposes `all_sum`, including `NonCallableMock` instances.
+
+    Args:
+        dist_mod (_MlxDistModCandidate): Distributed namespace candidate.
+
+    Returns:
+        typing.TypeGuard[_MlxDistAllSumProtocol]: `True` when `all_sum` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(dist_mod, _MlxDistAllSumProtocol)
+    return found or is_mock_with_attrs(dist_mod, "all_sum")
+
+
+def _has_mlx_all_gather(dist_mod: _MlxDistModCandidate) -> typing.TypeGuard[_MlxDistAllGatherProtocol]:
+    """Return `True` when `dist_mod` exposes `all_gather`, including `NonCallableMock` instances.
+
+    Args:
+        dist_mod (_MlxDistModCandidate): Distributed namespace candidate.
+
+    Returns:
+        typing.TypeGuard[_MlxDistAllGatherProtocol]: `True` when `all_gather` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(dist_mod, _MlxDistAllGatherProtocol)
+    return found or is_mock_with_attrs(dist_mod, "all_gather")
+
+
+def _has_mlx_all_to_all(dist_mod: _MlxDistModCandidate) -> typing.TypeGuard[_MlxDistAllToAllProtocol]:
+    """Return `True` when `dist_mod` exposes `all_to_all`, including `NonCallableMock` instances.
+
+    Args:
+        dist_mod (_MlxDistModCandidate): Distributed namespace candidate.
+
+    Returns:
+        typing.TypeGuard[_MlxDistAllToAllProtocol]: `True` when `all_to_all` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(dist_mod, _MlxDistAllToAllProtocol)
+    return found or is_mock_with_attrs(dist_mod, "all_to_all")
+
+
+def _has_mlx_dist_init(dist_mod: _MlxDistModCandidate) -> typing.TypeGuard[_MlxDistInitProtocol]:
+    """Return `True` when `dist_mod` exposes `init`, including `NonCallableMock` instances.
+
+    Args:
+        dist_mod (_MlxDistModCandidate): Distributed namespace candidate.
+
+    Returns:
+        typing.TypeGuard[_MlxDistInitProtocol]: `True` when `init` is available.
+    """
+    from ml_switcheroo_compiler.core._mock_protocol import is_mock_with_attrs
+
+    found: bool = isinstance(dist_mod, _MlxDistInitProtocol)
+    return found or is_mock_with_attrs(dist_mod, "init")
 
 
 @mlx_eager_registry.register("AllReduce")
@@ -1122,7 +1178,7 @@ def _mlx_all_reduce(
     Returns: mx.array: The reduced tensor.
     """
     dist_mod = _get_mlx_distributed(backend_module)
-    if isinstance(dist_mod, _MlxDistAllSumProtocol):
+    if _has_mlx_all_sum(dist_mod):
         return dist_mod.all_sum(tensor)
     return tensor
 
@@ -1141,7 +1197,7 @@ def _mlx_all_gather(
     Returns: mx.array: The gathered tensor.
     """
     dist_mod = _get_mlx_distributed(backend_module)
-    if isinstance(dist_mod, _MlxDistAllGatherProtocol):
+    if _has_mlx_all_gather(dist_mod):
         return dist_mod.all_gather(tensor)
     return adapt_backend_module(backend_module).require_symbol("expand_dims")(tensor, axis=0)
 
@@ -1160,7 +1216,7 @@ def _mlx_all_to_all(
     Returns: mx.array: The distributed tensor.
     """
     dist_mod = _get_mlx_distributed(backend_module)
-    if isinstance(dist_mod, _MlxDistAllToAllProtocol):
+    if _has_mlx_all_to_all(dist_mod):
         return dist_mod.all_to_all(tensor)
     return tensor
 
@@ -1274,7 +1330,7 @@ def _mlx_native_reduce_scatter(
         BackendArg: Reduced and scattered tensor slice.
     """
     dist_mod = _get_mlx_distributed(mx_mod)
-    reduced: BackendArg = dist_mod.all_sum(tensor) if isinstance(dist_mod, _MlxDistAllSumProtocol) else tensor
+    reduced: BackendArg = dist_mod.all_sum(tensor) if _has_mlx_all_sum(dist_mod) else tensor
     raw_group = kwargs.get("group")
     group = raw_group if raw_group is not None else None
     try:
@@ -1283,7 +1339,7 @@ def _mlx_native_reduce_scatter(
             if group is not None
             else (
                 coerce_int(adapt_backend_module(dist_mod.init()).require_op("rank")())
-                if isinstance(dist_mod, _MlxDistInitProtocol)
+                if _has_mlx_dist_init(dist_mod)
                 else 0
             )
         )
@@ -1292,7 +1348,7 @@ def _mlx_native_reduce_scatter(
             if group is not None
             else (
                 coerce_int(adapt_backend_module(dist_mod.init()).require_op("size")())
-                if isinstance(dist_mod, _MlxDistInitProtocol)
+                if _has_mlx_dist_init(dist_mod)
                 else 1
             )
         )
@@ -1410,7 +1466,7 @@ def _mlx_reduce_scatter(
     mx_mod = backend_module
 
     dist_mod = _get_mlx_distributed(mx_mod) if mx_mod is not None else None
-    if mx_mod is not None and isinstance(dist_mod, _MlxDistAllSumProtocol):
+    if mx_mod is not None and _has_mlx_all_sum(dist_mod):
         return _mlx_native_reduce_scatter(mx_mod, tensor, kwargs)
 
     all_ranks_data = kwargs.get("all_ranks_data")

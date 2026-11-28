@@ -40,19 +40,21 @@ def _extract_expected_arg_names(args: ast.arguments) -> list[str]:
 
 
 def _has_non_none_return(returns: ast.expr | None) -> bool:
-    """Check whether a function return annotation is present and not `None`.
+    """Check whether a function return annotation is present and not `None` or `NoReturn` / `Never`.
 
     Args:
-        returns (Optional[ast.expr]): Function return annotation AST expression.
+        returns (ast.expr | None): Function return annotation AST expression.
 
     Returns:
-        bool: True if a non-`None` return annotation is present.
+        bool: True if a non-`None` value return annotation is present.
     """
     if returns is None:
         return False
     if isinstance(returns, ast.Constant) and returns.value is None:
         return False
-    return not (isinstance(returns, ast.Name) and returns.id == "None")
+    if isinstance(returns, ast.Name) and returns.id in ("None", "NoReturn", "Never"):
+        return False
+    return not (isinstance(returns, ast.Attribute) and returns.attr in ("NoReturn", "Never"))
 
 
 def _is_overload_decorated(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:

@@ -11,6 +11,8 @@ import pytest
 from ml_switcheroo_ir import IRGraph
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
+from ml_switcheroo_compiler.backends.cupy.generator import CupyGenerator
+from ml_switcheroo_compiler.backends.dpnp.generator import DPNPGenerator
 from ml_switcheroo_compiler.backends.eager_registry import BackendOperand
 from ml_switcheroo_compiler.backends.numpy.generator import NumpyGenerator
 from ml_switcheroo_compiler.backends.protocols import StaticEagerBackendAdapter
@@ -33,6 +35,14 @@ from ml_switcheroo_compiler.backends.typeclasses import (
     build_core_eager_dictionary_from_ops,
     build_typeclass_op_table,
 )
+
+
+def test_domain_eager_declared_capabilities() -> None:
+    """Verify domain-specialized backends report `DOMAIN_EAGER` rather than `CORE_EAGER`."""
+    for gen_cls in (SparseGenerator, CupyGenerator, DPNPGenerator):
+        caps = gen_cls.declared_capabilities()
+        assert CapabilityKind.DOMAIN_EAGER in caps
+        assert CapabilityKind.CORE_EAGER not in caps
 
 
 def test_numpy_and_pure_python_typeclass_dictionaries() -> None:

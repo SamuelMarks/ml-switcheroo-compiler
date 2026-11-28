@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 import typing
 
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -11,6 +12,20 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     EagerOpCallable,
     EagerTensorProtocol,
 )
+
+
+def _passthrough_module_val(
+    val: BackendModuleProtocol | types.ModuleType | BackendArg,
+) -> BackendModuleProtocol | types.ModuleType | BackendArg:
+    """Return `val` unchanged for Pydantic plain-validator core schema serialization.
+
+    Args:
+        val (BackendModuleProtocol | types.ModuleType | BackendArg): Candidate backend module or adapter.
+
+    Returns:
+        BackendModuleProtocol | types.ModuleType | BackendArg: Unmodified runtime backend module.
+    """
+    return val
 
 
 class UfuncNamespaceProtocol(EagerOpCallable, typing.Protocol):
@@ -377,6 +392,26 @@ class BackendModuleProtocol(
     """Composite Array API backend module protocol composed from cohesive <=23-member domain protocols."""
 
     __name__: str
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        source_type: BackendArg,
+        handler: EagerTensorProtocol,
+    ) -> BackendArg:
+        """Build Pydantic plain-validator schema preserving runtime backend module objects.
+
+        Args:
+            source_type (BackendArg): Annotated field source type.
+            handler (EagerTensorProtocol): Pydantic core schema generation callback.
+
+        Returns:
+            BackendArg: Plain-validator core schema dictionary.
+        """
+        del source_type, handler
+        fn_dict: dict[str, BackendArg] = {"type": "no-info", "function": _passthrough_module_val}
+        schema_dict: dict[str, BackendArg] = {"type": "function-plain", "function": fn_dict}
+        return schema_dict
 
 
 __all__ = [
