@@ -648,6 +648,7 @@ def test_all_registered_runtime_protocol_builders_and_syn_fallbacks() -> None:
         core = types.ModuleType("syn_core")
         linalg = types.ModuleType("syn_linalg")
         special = types.ModuleType("syn_special")
+        random = types.ModuleType("syn_random")
 
     syn_m = _SynAllMod("syn_custom_backend")
     for syn_attr in (
@@ -669,6 +670,7 @@ def test_all_registered_runtime_protocol_builders_and_syn_fallbacks() -> None:
         "core",
         "linalg",
         "special",
+        "random",
     ):
         assert read_bound_member(syn_m, syn_attr)[0] is True
     assert read_bound_member(syn_m, "missing_syn_attr") == (False, None)
@@ -780,6 +782,12 @@ def test_static_module_bindings_containers_and_props() -> None:
         attributes: dict[str, int] = dataclasses.field(default_factory=dict)
         body: str = "b"
         bytecode: bytes = b"x"
+        mlir: str = "module {}"
+        children: list[str] = dataclasses.field(default_factory=list)
+        single_child: str = "sc"
+        get_module: str = "gm"
+        ops: str = "ops_ns"
+        random: str = "rand_ns"
         mesh_mapping: str = "m"
         val: int = 10
         value: int = 11
@@ -828,6 +836,12 @@ def test_static_module_bindings_containers_and_props() -> None:
         "attributes",
         "body",
         "bytecode",
+        "mlir",
+        "children",
+        "single_child",
+        "get_module",
+        "ops",
+        "random",
         "mesh_mapping",
         "val",
         "value",
@@ -905,6 +919,10 @@ def test_descriptor_binding_and_adapter_edge_cases() -> None:
     demo_inst = _DescDemo()
     for inst_attr in ("inst_m", "read_p", "stat_m", "cls_m", "const_int"):
         assert read_bound_member(demo_inst, inst_attr)[0] is True
+    mp_inst = pytest.MonkeyPatch()
+    mp_inst.setattr(demo_inst, "inst_m", lambda: 99)
+    assert read_bound_member(demo_inst, "inst_m")[0] is True
+    mp_inst.undo()
     assert read_bound_member(demo_inst, "write_only_p") == (False, None)
     assert read_bound_member(demo_inst, "err_p") == (False, None)
     for cls_attr in ("stat_m", "cls_m", "const_int", "inst_m"):

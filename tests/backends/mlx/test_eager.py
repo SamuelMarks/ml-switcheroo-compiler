@@ -83,16 +83,21 @@ def _cleanup_mlx_modules() -> Iterator[None]:
     """
     orig_eager_mx = eager.mx
     eager.mx = mock_mx
+    mp = pytest.MonkeyPatch()
     if not _has_real_mlx:
+        mock_dist = MagicMock()
+        mp.setattr(mock_pkg, "core", mock_mx, raising=False)
+        mp.setattr(mock_mx, "distributed", mock_dist, raising=False)
         sys.modules["mlx"] = mock_pkg
         sys.modules["mlx.core"] = mock_mx
-        sys.modules["mlx.core.distributed"] = MagicMock()
+        sys.modules["mlx.core.distributed"] = mock_dist
     yield
     eager.mx = orig_eager_mx
     if not _has_real_mlx:
         sys.modules.pop("mlx", None)
         sys.modules.pop("mlx.core", None)
         sys.modules.pop("mlx.core.distributed", None)
+        mp.undo()
 
 
 def test_get_mlx_func() -> None:
@@ -408,16 +413,16 @@ def test_distributed_ops() -> None:
     mock_mx.distributed.all_gather.return_value = "all_gather"
     mock_mx.distributed.all_to_all.return_value = "all_to_all"
     mock_mx.distributed.recv.return_value = "recv"
-    with patch("mlx.core.distributed.all_sum", return_value="all_sum", create=True):
+    with patch("mlx.core.distributed.all_sum", return_value="all_sum"):
         assert eager._mlx_all_reduce(mock_mx, "tensor") == "all_sum"
-    with patch("mlx.core.distributed.all_gather", return_value="all_gather", create=True):
+    with patch("mlx.core.distributed.all_gather", return_value="all_gather"):
         assert eager._mlx_all_gather(mock_mx, "tensor") == "all_gather"
-    with patch("mlx.core.distributed.all_to_all", return_value="all_to_all", create=True):
+    with patch("mlx.core.distributed.all_to_all", return_value="all_to_all"):
         assert eager._mlx_all_to_all(mock_mx, "tensor") == "all_to_all"
 
     mock_reduced = _MutableArrayStub(shape=(4, 4), ndim=2, getitem_value="sliced_tensor")
     mock_mx.distributed.all_sum.return_value = mock_reduced
-    with patch("mlx.core.distributed.all_sum", return_value=mock_reduced, create=True):
+    with patch("mlx.core.distributed.all_sum", return_value=mock_reduced):
         assert eager._mlx_reduce_scatter(mock_mx, "tensor") == "sliced_tensor"
 
     mock_mx.distributed = None

@@ -412,6 +412,8 @@ def test_numba_runner_exceptions() -> None:
     nb_core = make_package_stub("numba.core", is_package=True)
     nb_errs = types.ModuleType("numba.core.errors")
     setattr_chk = pytest.MonkeyPatch()
+    setattr_chk.setattr(nb_pkg, "core", nb_core, raising=False)
+    setattr_chk.setattr(nb_core, "errors", nb_errs, raising=False)
     setattr_chk.setattr(nb_errs, "NumbaError", _FakeNumbaError, raising=False)
     with patch.dict(sys.modules, {"numba": nb_pkg, "numba.core": nb_core, "numba.core.errors": nb_errs}):
         assert _FakeNumbaError in _numba_runner_exceptions()

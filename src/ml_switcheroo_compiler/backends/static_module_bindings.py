@@ -266,6 +266,34 @@ class _BytecodePropProto(typing.Protocol):
 
 
 @typing.runtime_checkable
+class _MlirPropProto(typing.Protocol):
+    """Protocol for compiled artifact instances exposing `mlir`."""
+
+    mlir: BackendOperand
+
+
+@typing.runtime_checkable
+class _ChildrenPropProto(typing.Protocol):
+    """Protocol for AST container instances exposing `children`."""
+
+    children: BackendOperand
+
+
+@typing.runtime_checkable
+class _SingleChildPropProto(typing.Protocol):
+    """Protocol for AST container instances exposing `single_child`."""
+
+    single_child: BackendOperand
+
+
+@typing.runtime_checkable
+class _GetModulePropProto(typing.Protocol):
+    """Protocol for backend generator classes or instances exposing `get_module`."""
+
+    get_module: BackendOperand
+
+
+@typing.runtime_checkable
 class _MeshMappingPropProto(typing.Protocol):
     """Protocol for sharding spec instances exposing `mesh_mapping`."""
 
@@ -345,6 +373,13 @@ _AstOrWrapperPropCandidate = typing.Union[
     _ValuePropProto,
 ]
 
+_AstExtraPropCandidate = typing.Union[
+    "_MlirPropProto",
+    _ChildrenPropProto,
+    _SingleChildPropProto,
+    _GetModulePropProto,
+]
+
 _RuntimeStatePropCandidate = typing.Union[
     "_ActiveGraphPropProto",
     _PrivateServerPropProto,
@@ -396,7 +431,9 @@ _DomainInstancePropCandidate = typing.Union[
     _TabularOrPtrPropCandidate,
     _GraphNodePropCandidate,
     _AstOrWrapperPropCandidate,
+    _AstExtraPropCandidate,
     _RuntimeStatePropCandidate,
+    "_SynSubmodCandidate",
 ]
 
 _InstancePropCandidate = typing.Union[
@@ -585,6 +622,22 @@ class _SynSpecialSubmodProto(typing.Protocol):
     special: types.ModuleType | BackendOperand
 
 
+@typing.runtime_checkable
+class _SynRandomSubmodProto(typing.Protocol):
+    """Protocol for synthetic modules or backend instances exposing `random`."""
+
+    random: types.ModuleType | BackendOperand
+
+
+_SynSubmodCandidate = typing.Union[
+    "_SynOpsSubmodProto",
+    _SynCoreSubmodProto,
+    _SynLinalgSubmodProto,
+    _SynSpecialSubmodProto,
+    _SynRandomSubmodProto,
+]
+
+
 def _read_syn_ops_group_a(mod: types.ModuleType, name: str) -> tuple[bool, BackendOperand | types.ModuleType]:
     """Check synthetic module creation and IO attributes (`array`, `asarray`, `zeros`, `ones`, `add`, `load`, `save`).
 
@@ -643,11 +696,14 @@ def _read_syn_ops_group_b(mod: types.ModuleType, name: str) -> tuple[bool, Backe
     return found, val
 
 
-def _read_syn_submodules(mod: types.ModuleType, name: str) -> tuple[bool, BackendOperand | types.ModuleType]:
-    """Check synthetic module submodule attributes (`ops`, `core`, `linalg`, `special`).
+def _read_syn_submodules(
+    mod: types.ModuleType | _InstancePropCandidate,
+    name: str,
+) -> tuple[bool, BackendOperand | types.ModuleType]:
+    """Check synthetic module or backend instance submodule attributes (`ops`, `core`, `linalg`, `special`, `random`).
 
     Args:
-        mod (types.ModuleType): Synthetic module instance.
+        mod (types.ModuleType | _InstancePropCandidate): Synthetic module or backend instance.
         name (str): Requested submodule name.
 
     Returns:
@@ -663,6 +719,8 @@ def _read_syn_submodules(mod: types.ModuleType, name: str) -> tuple[bool, Backen
         found, val = True, mod.linalg
     elif name == "special" and isinstance(mod, _SynSpecialSubmodProto):
         found, val = True, mod.special
+    elif name == "random" and isinstance(mod, _SynRandomSubmodProto):
+        found, val = True, mod.random
     return found, val
 
 
@@ -1093,6 +1151,29 @@ def _read_ast_or_wrapper_prop(target: _InstancePropCandidate, name: str) -> tupl
     return found, value
 
 
+def _read_ast_extra_prop(target: _InstancePropCandidate, name: str) -> tuple[bool, BackendOperand]:
+    """Read extended artifact, AST child, and generator attributes (`mlir`, `children`, `single_child`, `get_module`).
+
+    Args:
+        target (_InstancePropCandidate): Candidate runtime instance or generator class.
+        name (str): Property identifier.
+
+    Returns:
+        tuple[bool, BackendOperand]: `(True, value)` if matched, else `(False, None)`.
+    """
+    found = False
+    value: BackendOperand = None
+    if name == "mlir" and isinstance(target, _MlirPropProto):
+        found, value = True, target.mlir
+    elif name == "children" and isinstance(target, _ChildrenPropProto):
+        found, value = True, target.children
+    elif name == "single_child" and isinstance(target, _SingleChildPropProto):
+        found, value = True, target.single_child
+    elif name == "get_module" and isinstance(target, _GetModulePropProto):
+        found, value = True, target.get_module
+    return found, value
+
+
 def _read_instance_domain_prop(target: _InstancePropCandidate, name: str) -> tuple[bool, BackendOperand]:
     """Read domain instance attributes (`active_graph`, `_server`, `config`, `buffer`, `address`, and wrappers).
 
@@ -1103,7 +1184,12 @@ def _read_instance_domain_prop(target: _InstancePropCandidate, name: str) -> tup
     Returns:
         tuple[bool, BackendOperand]: `(True, value)` if matched, else `(False, None)`.
     """
-    for reader in (_read_tabular_or_ptr_prop, _read_graph_or_node_prop, _read_ast_or_wrapper_prop):
+    for reader in (
+        _read_tabular_or_ptr_prop,
+        _read_graph_or_node_prop,
+        _read_ast_or_wrapper_prop,
+        _read_ast_extra_prop,
+    ):
         found_sub, val_sub = reader(target, name)
         if found_sub:
             return True, val_sub
@@ -1180,6 +1266,33 @@ def _bind_instance_attr(
     return False, None
 
 
+def _read_instance_prop_or_override(
+    target: _InstancePropCandidate,
+    class_attrs: list[inspect.Attribute],
+    name: str,
+) -> tuple[bool, BackendOperand | types.ModuleType] | None:
+    """Resolve data-descriptor `property` or materialized instance-dict override for `name` on `target`.
+
+    Args:
+        target (_InstancePropCandidate): Non-class object instance.
+        class_attrs (list[inspect.Attribute]): Classified MRO attributes for `type(target)`.
+        name (str): Requested attribute name.
+
+    Returns:
+        tuple[bool, BackendOperand | types.ModuleType] | None: Resolution tuple if handled, else `None`.
+    """
+    for prop_info in class_attrs:
+        if prop_info.name == name and isinstance(prop_info.object, property):
+            return _bind_instance_attr(target, prop_info.kind, prop_info.object)
+    if any(a.name == _DICT_DUNDER for a in class_attrs):
+        inst_dicts: list[dict[str, BackendOperand | types.ModuleType]] = [
+            r for r in gc.get_referents(target) if isinstance(r, dict)
+        ]
+        if len(inst_dicts) == 1 and name in inst_dicts[0]:
+            return True, inst_dicts[0][name]
+    return None
+
+
 def _read_class_attr_member(
     target: _InstancePropCandidate,
     name: str,
@@ -1198,12 +1311,10 @@ def _read_class_attr_member(
     cls_obj: type = target if isinstance(target, type) else type(target)
     is_cls = isinstance(target, type)
     class_attrs = inspect.classify_class_attrs(cls_obj)
-    if not is_cls and any(a.name == _DICT_DUNDER for a in class_attrs):
-        inst_dicts: list[dict[str, BackendOperand | types.ModuleType]] = [
-            r for r in gc.get_referents(target) if isinstance(r, dict)
-        ]
-        if len(inst_dicts) == 1 and name in inst_dicts[0]:
-            return True, inst_dicts[0][name]
+    if not is_cls:
+        inst_res = _read_instance_prop_or_override(target, class_attrs, name)
+        if inst_res is not None:
+            return inst_res
     for attr_info in class_attrs:
         if attr_info.name != name:
             continue
@@ -1241,6 +1352,9 @@ def read_bound_member(
     prop_found, prop_val = _read_tensor_descriptor_prop(target, name)
     if prop_found:
         return True, prop_val
+    submod_found, submod_val = _read_syn_submodules(target, name)
+    if submod_found:
+        return True, submod_val
     return _read_class_attr_member(target, name)
 
 
