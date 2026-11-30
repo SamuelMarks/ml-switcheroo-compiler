@@ -171,7 +171,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "SymFloat": _rt_mod_0.SymFloat,
         "SymInt": _rt_mod_0.SymInt,
         "SymIntType": _rt_mod_0.SymIntType,
-        "TYPE_CHECKING": _rt_mod_0.TYPE_CHECKING,
         "Tag": _rt_mod_0.Tag,
         "Tensor": _rt_mod_0.Tensor,
         "TensorType": _rt_mod_0.TensorType,
@@ -588,7 +587,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "ops": _rt_mod_0.ops,
         "orgqr": _rt_mod_0.orgqr,
         "ormqr": _rt_mod_0.ormqr,
-        "os": _rt_mod_0.os,
         "outer": _rt_mod_0.outer,
         "pairwise_distance": _rt_mod_0.pairwise_distance,
         "pdist": _rt_mod_0.pdist,
@@ -597,7 +595,6 @@ def _build_table_0() -> dict[str, BackendOperand | types.ModuleType]:
         "pinverse": _rt_mod_0.pinverse,
         "pixel_shuffle": _rt_mod_0.pixel_shuffle,
         "pixel_unshuffle": _rt_mod_0.pixel_unshuffle,
-        "platform": _rt_mod_0.platform,
         "poisson": _rt_mod_0.poisson,
         "poisson_nll_loss": _rt_mod_0.poisson_nll_loss,
         "polar": _rt_mod_0.polar,
@@ -1239,14 +1236,12 @@ def _build_table_6() -> dict[str, BackendOperand | types.ModuleType]:
     """
     return {
         "AcceleratorError": _rt_mod_6.AcceleratorError,
-        "Any": _rt_mod_6.Any,
         "BFloat16Storage": _rt_mod_6.BFloat16Storage,
         "BFloat16Tensor": _rt_mod_6.BFloat16Tensor,
         "BoolStorage": _rt_mod_6.BoolStorage,
         "BoolTensor": _rt_mod_6.BoolTensor,
         "ByteStorage": _rt_mod_6.ByteStorage,
         "ByteTensor": _rt_mod_6.ByteTensor,
-        "Callable": _rt_mod_6.Callable,
         "CharStorage": _rt_mod_6.CharStorage,
         "CharTensor": _rt_mod_6.CharTensor,
         "ComplexDoubleStorage": _rt_mod_6.ComplexDoubleStorage,
@@ -1262,13 +1257,10 @@ def _build_table_6() -> dict[str, BackendOperand | types.ModuleType]:
         "IntTensor": _rt_mod_6.IntTensor,
         "LongStorage": _rt_mod_6.LongStorage,
         "LongTensor": _rt_mod_6.LongTensor,
-        "Optional": _rt_mod_6.Optional,
         "OutOfMemoryError": _rt_mod_6.OutOfMemoryError,
         "ShortStorage": _rt_mod_6.ShortStorage,
         "Stream": _rt_mod_6.Stream,
         "StreamContext": _rt_mod_6.StreamContext,
-        "TYPE_CHECKING": _rt_mod_6.TYPE_CHECKING,
-        "Union": _rt_mod_6.Union,
         "classproperty": _rt_mod_6.classproperty,
         "current_device": _rt_mod_6.current_device,
         "default_stream": _rt_mod_6.default_stream,
@@ -1283,7 +1275,6 @@ def _build_table_6() -> dict[str, BackendOperand | types.ModuleType]:
         "memory": _rt_mod_6.memory,
         "memory_stats": _rt_mod_6.memory_stats,
         "nccl": _rt_mod_6.nccl,
-        "os": _rt_mod_6.os,
         "profiler": _rt_mod_6.profiler,
         "random": _rt_mod_6.random,
         "reset_peak_memory_stats": _rt_mod_6.reset_peak_memory_stats,
@@ -1294,7 +1285,6 @@ def _build_table_6() -> dict[str, BackendOperand | types.ModuleType]:
         "streams": _rt_mod_6.streams,
         "synchronize": _rt_mod_6.synchronize,
         "torch": _rt_mod_6.torch,
-        "warnings": _rt_mod_6.warnings,
     }
 
 
@@ -1330,7 +1320,6 @@ def _build_table_7() -> dict[str, BackendOperand | types.ModuleType]:
         "scatter": _rt_mod_7.scatter,
         "send": _rt_mod_7.send,
         "torch": _rt_mod_7.torch,
-        "typing": _rt_mod_7.typing,
         "utils": _rt_mod_7.utils,
     }
 

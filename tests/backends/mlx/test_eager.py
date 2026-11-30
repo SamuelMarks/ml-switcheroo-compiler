@@ -413,17 +413,13 @@ def test_distributed_ops() -> None:
     mock_mx.distributed.all_gather.return_value = "all_gather"
     mock_mx.distributed.all_to_all.return_value = "all_to_all"
     mock_mx.distributed.recv.return_value = "recv"
-    with patch("mlx.core.distributed.all_sum", return_value="all_sum"):
-        assert eager._mlx_all_reduce(mock_mx, "tensor") == "all_sum"
-    with patch("mlx.core.distributed.all_gather", return_value="all_gather"):
-        assert eager._mlx_all_gather(mock_mx, "tensor") == "all_gather"
-    with patch("mlx.core.distributed.all_to_all", return_value="all_to_all"):
-        assert eager._mlx_all_to_all(mock_mx, "tensor") == "all_to_all"
+    assert eager._mlx_all_reduce(mock_mx, "tensor") == "all_sum"
+    assert eager._mlx_all_gather(mock_mx, "tensor") == "all_gather"
+    assert eager._mlx_all_to_all(mock_mx, "tensor") == "all_to_all"
 
     mock_reduced = _MutableArrayStub(shape=(4, 4), ndim=2, getitem_value="sliced_tensor")
     mock_mx.distributed.all_sum.return_value = mock_reduced
-    with patch("mlx.core.distributed.all_sum", return_value=mock_reduced):
-        assert eager._mlx_reduce_scatter(mock_mx, "tensor") == "sliced_tensor"
+    assert eager._mlx_reduce_scatter(mock_mx, "tensor") == "sliced_tensor"
 
     mock_mx.distributed = None
     assert eager._mlx_all_reduce(mock_mx, "tensor") == "tensor"
@@ -479,14 +475,6 @@ def test_mlx_cum_ops_dtype_fallbacks() -> None:
 
     from ml_switcheroo_compiler.backends.mlx.eager import _mlx_cummax, _mlx_cummin, _mlx_cumprod
 
-    mx = sys.modules["mlx.core"]
-    pytest.MonkeyPatch().setattr(mx, "cummax", MagicMock(), raising=False)
-    mx.cummax().astype.return_value = "res"
-    pytest.MonkeyPatch().setattr(mx, "cummin", MagicMock(), raising=False)
-    mx.cummin().astype.return_value = "res"
-    pytest.MonkeyPatch().setattr(mx, "cumprod", MagicMock(), raising=False)
-    mx.cumprod().astype.return_value = "res"
-
     class MockDtype(MockTestStub):
         """Test class MockDtype."""
 
@@ -500,10 +488,19 @@ def test_mlx_cum_ops_dtype_fallbacks() -> None:
             """
             return "float16"
 
-    with patch("ml_switcheroo_compiler.backends.mlx.eager._resolve_dtype", return_value="real_dtype"):
-        assert _mlx_cummax(mx, "t", dtype=MockDtype()) == "res"
-        assert _mlx_cummin(mx, "t", dtype="float16") == "res"
-        assert _mlx_cumprod(mx, "t", dtype=MockDtype()) == "res"
+    mx = sys.modules["mlx.core"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mx, "cummax", MagicMock(), raising=False)
+        mx.cummax().astype.return_value = "res"
+        mp.setattr(mx, "cummin", MagicMock(), raising=False)
+        mx.cummin().astype.return_value = "res"
+        mp.setattr(mx, "cumprod", MagicMock(), raising=False)
+        mx.cumprod().astype.return_value = "res"
+
+        with patch("ml_switcheroo_compiler.backends.mlx.eager._resolve_dtype", return_value="real_dtype"):
+            assert _mlx_cummax(mx, "t", dtype=MockDtype()) == "res"
+            assert _mlx_cummin(mx, "t", dtype="float16") == "res"
+            assert _mlx_cumprod(mx, "t", dtype=MockDtype()) == "res"
 
 
 def test_mlx_relu_and_zeros_and_reduce_scatter_coverage() -> None:

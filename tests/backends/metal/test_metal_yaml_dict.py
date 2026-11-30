@@ -179,7 +179,7 @@ def test_metal_runner_methods() -> None:
     from ml_switcheroo_compiler.backends.metal.metal import MetalRunner
 
     runner = MetalRunner()
-    # Mock self.metal is None
+    runner.device = None
     runner.metal = None
     assert runner.allocate_buffer(100) is None
     assert runner.read_buffer(None, 4) == b""
