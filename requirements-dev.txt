@@ -3,7 +3,12 @@ pytest-cov
 pytest-mock
 pytest-asyncio
 pytest-xdist
+coverage[toml]
 mypy
+ruff
+pylint
+interrogate
+build
 pre-commit
 radon>=6.0.0
 hypothesis

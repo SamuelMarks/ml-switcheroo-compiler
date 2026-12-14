@@ -13,9 +13,124 @@ from ml_switcheroo_compiler.core.constants import BINARY_OP_ARITY
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeProtocol, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpArgValue, OpDef, dispatch_eager, register_op
-from ml_switcheroo_compiler.ops.configs import ConvConfig
+from ml_switcheroo_compiler.ops.configs import ConvConfig, ConvDimensionNumbers, ConvGeneralDilatedDimensionNumbers
 from ml_switcheroo_compiler.ops.linalg.products import _has_valid_shape
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
+
+
+def _parse_single_dim_spec(spec: str | Sequence[int], *, is_rhs: bool, rank: int) -> tuple[int, int, tuple[int, ...]]:
+    """Parse one convolution dimension-number layout spec into ``(dim0, dim1, spatial_dims)``.
+
+    For ``lhs`` and ``out`` specs, ``(dim0, dim1)`` are ``(batch_dim, feature_dim)``.
+    For ``rhs`` specs, ``(dim0, dim1)`` are ``(out_feature_dim, in_feature_dim)``.
+
+    Args:
+        spec (str | Sequence[int]): String layout mnemonic (e.g. ``'NHWC'``, ``'HWIO'``) or int axis sequence.
+        is_rhs (bool): ``True`` when parsing kernel (``rhs``) dimensions, ``False`` for activation/output dims.
+        rank (int): Expected tensor rank used as fallback when ``spec`` is empty.
+
+    Returns:
+        tuple[int, int, tuple[int, ...]]: Parsed ``(first_dim, second_dim, spatial_dims)``.
+    """
+    if isinstance(spec, str) and len(spec) >= 3:
+        upper = spec.upper()
+        c0, c1 = ("O", "I") if is_rhs else ("N", "C")
+        if c0 in upper and c1 in upper:
+            d0 = upper.index(c0)
+            d1 = upper.index(c1)
+            spatial = tuple(idx for idx in range(len(upper)) if idx not in (d0, d1))
+            return d0, d1, spatial
+    if isinstance(spec, (list, tuple)) and len(spec) >= 3 and all(isinstance(v, int) for v in spec):
+        return int(spec[0]), int(spec[1]), tuple(int(v) for v in spec[2:])
+    return 0, 1, tuple(range(2, rank))
+
+
+def _resolve_conv_dim_numbers(
+    dim_nums: OpValue,
+    lhs_rank: int,
+    rhs_rank: int,
+) -> tuple[tuple[int, int, tuple[int, ...]], tuple[int, int, tuple[int, ...]], tuple[int, int, tuple[int, ...]]]:
+    """Resolve ``ConvConfig.dimension_numbers`` into parsed ``(lhs_spec, rhs_spec, out_spec)`` triples.
+
+    Args:
+        dim_nums (OpValue): Raw ``dimension_numbers`` (``None``, 3-tuple of specs, or ``ConvDimensionNumbers``).
+        lhs_rank (int): Rank of input activation tensor.
+        rhs_rank (int): Rank of filter kernel tensor.
+
+    Returns:
+        tuple[tuple[int, int, tuple[int, ...]], tuple[int, int, tuple[int, ...]], tuple[int, int, tuple[int, ...]]]:
+            Parsed ``(lhs_parsed, rhs_parsed, out_parsed)`` layout tuples.
+    """
+    default_lhs = (0, 1, tuple(range(2, lhs_rank)))
+    default_rhs = (0, 1, tuple(range(2, rhs_rank)))
+    if dim_nums is None:
+        return default_lhs, default_rhs, default_lhs
+    if isinstance(dim_nums, (ConvDimensionNumbers, ConvGeneralDilatedDimensionNumbers)):
+        lhs_raw: str | Sequence[int] = dim_nums.lhs_spec
+        rhs_raw: str | Sequence[int] = dim_nums.rhs_spec
+        out_raw: str | Sequence[int] = dim_nums.out_spec
+        return (
+            _parse_single_dim_spec(lhs_raw, is_rhs=False, rank=lhs_rank),
+            _parse_single_dim_spec(rhs_raw, is_rhs=True, rank=rhs_rank),
+            _parse_single_dim_spec(out_raw, is_rhs=False, rank=lhs_rank),
+        )
+    if isinstance(dim_nums, (list, tuple)) and len(dim_nums) == 3:
+        raw_l, raw_r, raw_o = dim_nums[0], dim_nums[1], dim_nums[2]
+        if (
+            isinstance(raw_l, (str, list, tuple))
+            and isinstance(raw_r, (str, list, tuple))
+            and isinstance(raw_o, (str, list, tuple))
+        ):
+            l_spec: str | Sequence[int] = (
+                raw_l if isinstance(raw_l, str) else [int(v) for v in raw_l if isinstance(v, int)]
+            )
+            r_spec: str | Sequence[int] = (
+                raw_r if isinstance(raw_r, str) else [int(v) for v in raw_r if isinstance(v, int)]
+            )
+            o_spec: str | Sequence[int] = (
+                raw_o if isinstance(raw_o, str) else [int(v) for v in raw_o if isinstance(v, int)]
+            )
+            return (
+                _parse_single_dim_spec(l_spec, is_rhs=False, rank=lhs_rank),
+                _parse_single_dim_spec(r_spec, is_rhs=True, rank=rhs_rank),
+                _parse_single_dim_spec(o_spec, is_rhs=False, rank=lhs_rank),
+            )
+    return default_lhs, default_rhs, default_lhs
+
+
+def _compute_conv_spatial_dim(
+    d_in: int,
+    k: int,
+    stride: int,
+    pad_spec: str | Sequence[tuple[int, int]] | Sequence[int],
+    idx: int,
+    lhs_dil: int,
+    rhs_dil: int,
+) -> int:
+    """Compute a single spatial output dimension for dilated convolution.
+
+    Args:
+        d_in (int): Input spatial length.
+        k (int): Kernel spatial length.
+        stride (int): Window stride along this spatial axis.
+        pad_spec (str | Sequence[tuple[int, int]] | Sequence[int]): Padding mode string or explicit pair sequence.
+        idx (int): Spatial axis index.
+        lhs_dil (int): Input base dilation factor.
+        rhs_dil (int): Kernel window dilation factor.
+
+    Returns:
+        int: Computed non-negative spatial output extent.
+    """
+    eff_in = (d_in - 1) * lhs_dil + 1
+    eff_k = (k - 1) * rhs_dil + 1
+    if isinstance(pad_spec, str):
+        upper = pad_spec.upper()
+        if upper in ("SAME", "SAME_LOWER", "SAME_UPPER"):
+            return max(0, (eff_in + stride - 1) // stride)
+        return max(0, (eff_in - eff_k) // stride + 1)
+    pad_i = pad_spec[idx] if idx < len(pad_spec) else (0, 0)
+    pad_val = int(pad_i[0]) + int(pad_i[1]) if isinstance(pad_i, (list, tuple)) else int(pad_i) * 2
+    return max(0, (eff_in + pad_val - eff_k) // stride + 1)
 
 
 class ConvLocalHyperparams(pydantic.BaseModel):
@@ -55,29 +170,40 @@ class ConvGeneralDilated(OpDef):
         if not lhs_shape or not rhs_shape or len(lhs_shape) < 3 or len(rhs_shape) < 3:
             return ()
 
-        batch = lhs_shape[0]
-        out_channels = rhs_shape[0]
-        spatial_in = lhs_shape[2:]
-        spatial_k = rhs_shape[2:]
         cfg = config if isinstance(config, ConvConfig) else ConvConfig(window_strides=[], padding=[])
+        lhs_spec, rhs_spec, out_spec = _resolve_conv_dim_numbers(
+            cfg.dimension_numbers,
+            len(lhs_shape),
+            len(rhs_shape),
+        )
+        batch = lhs_shape[lhs_spec[0]]
+        out_channels = rhs_shape[rhs_spec[0]]
+        spatial_in = [lhs_shape[d] for d in lhs_spec[2]]
+        spatial_k = [rhs_shape[d] for d in rhs_spec[2]]
         strides = cfg.window_strides or [1] * len(spatial_in)
-        padding = cfg.padding or [(0, 0)] * len(spatial_in)
+        pad_spec: str | Sequence[tuple[int, int]] = cfg.padding if cfg.padding is not None else "VALID"
         lhs_dilation = cfg.lhs_dilation or [1] * len(spatial_in)
         rhs_dilation = cfg.rhs_dilation or [1] * len(spatial_in)
 
-        out_spatial = []
-        for i, (d_in, k) in enumerate(zip(spatial_in, spatial_k)):
-            st = strides[i] if i < len(strides) else 1
-            pad_i = padding[i] if i < len(padding) else (0, 0)
-            pad_val = pad_i[0] + pad_i[1] if isinstance(pad_i, (list, tuple)) else int(pad_i) * 2
-            d_dil = lhs_dilation[i] if i < len(lhs_dilation) else 1
-            k_dil = rhs_dilation[i] if i < len(rhs_dilation) else 1
-            effective_in = (int(d_in) - 1) * int(d_dil) + 1
-            effective_k = (int(k) - 1) * int(k_dil) + 1
-            dim_out = max(0, (effective_in + pad_val - effective_k) // int(st) + 1)
-            out_spatial.append(dim_out)
+        out_spatial: list[int] = [
+            _compute_conv_spatial_dim(
+                int(d_in),
+                int(k),
+                int(strides[i] if i < len(strides) else 1),
+                pad_spec,
+                i,
+                int(lhs_dilation[i] if i < len(lhs_dilation) else 1),
+                int(rhs_dilation[i] if i < len(rhs_dilation) else 1),
+            )
+            for i, (d_in, k) in enumerate(zip(spatial_in, spatial_k))
+        ]
 
-        return (batch, out_channels, *out_spatial)
+        out_dims: list[int] = [0] * (2 + len(out_spatial))
+        out_dims[out_spec[0]] = int(batch)
+        out_dims[out_spec[1]] = int(out_channels)
+        for s_val, out_ax in zip(out_spatial, out_spec[2]):
+            out_dims[out_ax] = s_val
+        return tuple(out_dims)
 
 
 @register_op("Convolve")
@@ -258,9 +384,18 @@ def conv_general_dilated(
         OpValue: Convolved output tensor.
     """
     inputs = [lhs, rhs]
-    attributes = {
+    attributes: dict[str, OpValue] = {
         "config": config,
+        "window_strides": list(config.window_strides),
+        "padding": config.padding,
+        "feature_group_count": config.feature_group_count,
     }
+    if config.lhs_dilation is not None:
+        attributes["lhs_dilation"] = list(config.lhs_dilation)
+    if config.rhs_dilation is not None:
+        attributes["rhs_dilation"] = list(config.rhs_dilation)
+    if config.dimension_numbers is not None:
+        attributes["dimension_numbers"] = config.dimension_numbers
 
     op = ConvGeneralDilated()
     cfg = ConvConfig(

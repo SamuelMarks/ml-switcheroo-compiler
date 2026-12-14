@@ -87,7 +87,7 @@ def execute_op(
             `BackendNotSupportedError`.
     """
     try:
-        func_registry = mlx_eager_registry._registry.get(op_type)
+        func_registry = mlx_eager_registry.get_local(op_type)
         if func_registry is not None:
             return require_callable(func_registry)(mx, *args, **kwargs)
         if op_type not in ("Mul", "Sub", "Div"):

@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.nn.linear_ops import linear
 from ml_switcheroo_compiler.ops.shape.indexing import gather
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -665,7 +666,7 @@ def quantized_conv(
             "dilation": dilation,
             "groups": groups,
         }
-        res_val = backend.execute_op("QuantizedConv", *args, **kwargs)
+        res_val = execute_eager_backend_op(backend, "QuantizedConv", *args, **kwargs)
         return Tensor(res_val, TensorConfig(extract_shape(res_val), input.dtype, input.device))
 
     inputs = [input, config.weight, config.scales]

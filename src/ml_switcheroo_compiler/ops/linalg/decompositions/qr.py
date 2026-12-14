@@ -13,6 +13,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node, _extract_linalg_shape
 
 if typing.TYPE_CHECKING:
@@ -133,7 +134,7 @@ def qr(input: Tensor, mode: str = "reduced") -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        res = backend.execute_op("Qr", input.data, mode=mode)
+        res = execute_eager_backend_op(backend, "Qr", input.data, mode=mode)
         if mode == "r":
             res_t = res
             return Tensor(res_t, TensorConfig(extract_shape(res_t), input.dtype, input.device))
@@ -168,7 +169,7 @@ def hessenberg(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        h, q = unpack_pair(backend.execute_op("Hessenberg", a.data))
+        h, q = unpack_pair(execute_eager_backend_op(backend, "Hessenberg", a.data))
         return (
             Tensor(h, TensorConfig(extract_shape(h), a.dtype, a.device)),
             Tensor(q, TensorConfig(extract_shape(q), a.dtype, a.device)),
@@ -190,7 +191,7 @@ def householder_product(a: Tensor, tau: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("HouseholderProduct", a.data, tau.data)
+        data = execute_eager_backend_op(backend, "HouseholderProduct", a.data, tau.data)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
     return _emit_linalg_node("HouseholderProduct", [a, tau], {}, [a.shape], [a.dtype])
 
@@ -208,7 +209,7 @@ def schur(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        t, z = unpack_pair(backend.execute_op("Schur", a.data))
+        t, z = unpack_pair(execute_eager_backend_op(backend, "Schur", a.data))
         return (
             Tensor(t, TensorConfig(extract_shape(t), a.dtype, a.device)),
             Tensor(z, TensorConfig(extract_shape(z), a.dtype, a.device)),
@@ -229,7 +230,7 @@ def tridiagonal(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        diag, off_diag, q = unpack_triple(backend.execute_op("Tridiagonal", a.data))
+        diag, off_diag, q = unpack_triple(execute_eager_backend_op(backend, "Tridiagonal", a.data))
         return (
             Tensor(diag, TensorConfig(extract_shape(diag), a.dtype, a.device)),
             Tensor(off_diag, TensorConfig(extract_shape(off_diag), a.dtype, a.device)),
@@ -274,7 +275,7 @@ def qdwh(a: Tensor, is_hermitian: bool = False, max_iterations: int = 10) -> OpV
 
         backend = get_active_backend()
         parts = coerce_operand_list(
-            backend.execute_op("Qdwh", a.data, is_hermitian=is_hermitian, max_iterations=max_iterations)
+            execute_eager_backend_op(backend, "Qdwh", a.data, is_hermitian=is_hermitian, max_iterations=max_iterations)
         )
         q, h, num_iters, is_converged = (
             parts[0],

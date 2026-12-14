@@ -66,15 +66,21 @@ def test_split_even(mocker: MockerFixture) -> None:
     Args:
         mocker: Test parameter `mocker`.
     """
+    from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, TracerSession
+
     t = Tensor(MockTensor((6, 4)).data, TensorConfig((6, 4), "float32", "cpu"))
     config.eager_mode = False
-    mocker.patch("ml_switcheroo_compiler.ops.shape.splitting._emit_shape_node", return_value="split_even")
-    mock_builder = mocker.patch("ml_switcheroo_compiler.ops.shape.splitting.builder.TracingNodeBuilder")
-    mock_item = mocker.MagicMock()
-    pytest.MonkeyPatch().setattr(mock_item, "dtype", "float32", raising=False)
-    pytest.MonkeyPatch().setattr(mock_item, "device", "cpu", raising=False)
-    mock_builder.emit_tracing_node.return_value = mock_item
-    assert len(coerce_operand_list(_split_even(t, 2, 0, 3))) == 3
+    with TracerSession(name="SplitEvenTrace") as session:
+        t_traced = Tensor(ProxyTensor("x_0", (6, 4), "float32"), TensorConfig((6, 4), "float32", "cpu"))
+        traced_outs = coerce_operand_list(_split_even(t_traced, 2, 0, 3))
+        assert len(traced_outs) == 3
+        for item in traced_outs:
+            t_item = ensure_tensor(item)
+            assert isinstance(t_item.data, ProxyTensor)
+            assert t_item.shape == (2, 4)
+        split_nodes = [n for n in session.graph.nodes.values() if n.op_type == "Split"]
+        assert len(split_nodes) == 1
+        assert len(split_nodes[0].outputs) == 3
     config.eager_mode = True
     mock_backend = mocker.patch("ml_switcheroo_compiler.ops.shape.splitting.get_active_backend").return_value
     pytest.MonkeyPatch().setattr(
@@ -95,15 +101,21 @@ def test_split_sections(mocker: MockerFixture) -> None:
     Args:
         mocker: Test parameter `mocker`.
     """
+    from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, TracerSession
+
     t = Tensor(MockTensor((6, 4)).data, TensorConfig((6, 4), "float32", "cpu"))
     config.eager_mode = False
-    mocker.patch("ml_switcheroo_compiler.ops.shape.splitting._emit_shape_node", return_value="split_sec")
-    mock_builder = mocker.patch("ml_switcheroo_compiler.ops.shape.splitting.builder.TracingNodeBuilder")
-    mock_item = mocker.MagicMock()
-    pytest.MonkeyPatch().setattr(mock_item, "dtype", "float32", raising=False)
-    pytest.MonkeyPatch().setattr(mock_item, "device", "cpu", raising=False)
-    mock_builder.emit_tracing_node.return_value = mock_item
-    assert len(coerce_operand_list(_split_sections(t, [2, 4], 0, 3))) == 3
+    with TracerSession(name="SplitSectionsTrace") as session:
+        t_traced = Tensor(ProxyTensor("x_0", (6, 4), "float32"), TensorConfig((6, 4), "float32", "cpu"))
+        traced_outs = coerce_operand_list(_split_sections(t_traced, [2, 4], 0, 3))
+        assert len(traced_outs) == 3
+        for item in traced_outs:
+            t_item = ensure_tensor(item)
+            assert isinstance(t_item.data, ProxyTensor)
+            assert t_item.shape == (2, 4)
+        split_nodes = [n for n in session.graph.nodes.values() if n.op_type == "Split"]
+        assert len(split_nodes) == 1
+        assert len(split_nodes[0].outputs) == 3
     config.eager_mode = True
     mock_backend = mocker.patch("ml_switcheroo_compiler.ops.shape.splitting.get_active_backend").return_value
     pytest.MonkeyPatch().setattr(

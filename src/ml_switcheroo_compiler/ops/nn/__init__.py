@@ -6,6 +6,18 @@ from __future__ import annotations
 from ml_switcheroo_compiler.ops.reductions import adaptive_avg_pool2d as adaptive_avg_pool2d
 from ml_switcheroo_compiler.ops.reductions import adaptive_max_pool2d as adaptive_max_pool2d
 
+from .attention import (
+    GroupedQueryAttention as GroupedQueryAttention,
+)
+from .attention import (
+    MultiHeadAttention as MultiHeadAttention,
+)
+from .attention import (
+    grouped_query_attention as grouped_query_attention,
+)
+from .attention import (
+    multi_head_attention as multi_head_attention,
+)
 from .attention import scaled_dot_product_attention as scaled_dot_product_attention
 from .conv import (
     GenericConvConfig as GenericConvConfig,

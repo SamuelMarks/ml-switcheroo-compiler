@@ -40,6 +40,7 @@ Irfftnd: keras.ops.fft.irfftn({0})
 LuMatrixInverse: tf.linalg.lu_matrix_inverse({0}, {1})
 LuReconstruct: tf.linalg.lu_reconstruct({0}, {1})
 Matmul: keras.ops.matmul({0}, {1})
+MatMul: keras.ops.matmul({0}, {1})
 NanToNum: keras.ops.where(keras.ops.isnan({0}), {nan}, keras.ops.where(keras.ops.isinf({0})
   & ({0} > 0), {posinf}, keras.ops.where(keras.ops.isinf({0}) & ({0} < 0), {neginf},
   {0})))

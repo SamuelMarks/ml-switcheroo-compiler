@@ -13,6 +13,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def _eager_base64(op: str, data: OpValue, pad: bool = False) -> OpValue:
@@ -65,7 +66,7 @@ def encode_base64(input: Tensor | str | bytes, pad: OpValue = False, name: OpVal
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("EncodeBase64", input, pad=pad, name=name)
+        return execute_eager_backend_op(get_active_backend(), "EncodeBase64", input, pad=pad, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -92,7 +93,7 @@ def decode_base64(input: Tensor | str | bytes, name: OpValue = None) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("DecodeBase64", input, name=name)
+        return execute_eager_backend_op(get_active_backend(), "DecodeBase64", input, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(

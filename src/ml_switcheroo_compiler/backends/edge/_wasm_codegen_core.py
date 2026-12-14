@@ -139,8 +139,34 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         Raises:
             UnimplementedMathError: If `_generate_op` encounters an unsupported operation or missing template.
         """
-        if adapt_backend_module(self).has_symbol(f"visit_{op_type}"):
-            adapt_backend_module(self).require_op(f"visit_{op_type}")(node, op_type, clean_id, inputs, shape, nelem)
+        alias_map: dict[str, str] = {
+            "Conv": "Conv2D",
+            "AveragePool": "AvgPool2D",
+            "MaxPool": "MaxPool2D",
+            "LayerNormalization": "LayerNorm",
+            "BatchNormalization": "BatchNorm",
+        }
+        resolved_op = alias_map.get(op_type, op_type)
+        if resolved_op in ("Gather", "Take"):
+            in0 = inputs[0] if len(inputs) > 0 else "dummy"
+            in1 = inputs[1] if len(inputs) > 1 else in0
+            self.add_line(f"  for (int i = 0; i < {nelem}; ++i) {{")
+            self.add_line(f"    int idx = static_cast<int>(buf_{in1}[i]);")
+            self.add_line(f"    buf_{clean_id}[i] = buf_{in0}[idx];")
+            self.add_line("  }")
+            return
+        if resolved_op == "Where":
+            in0 = inputs[0] if len(inputs) > 0 else "dummy"
+            in1 = inputs[1] if len(inputs) > 1 else in0
+            in2 = inputs[2] if len(inputs) > 2 else in1
+            self.add_line(f"  for (int i = 0; i < {nelem}; ++i) {{")
+            self.add_line(f"    buf_{clean_id}[i] = (buf_{in0}[i] != 0.0f) ? buf_{in1}[i] : buf_{in2}[i];")
+            self.add_line("  }")
+            return
+        if adapt_backend_module(self).has_symbol(f"visit_{resolved_op}"):
+            adapt_backend_module(self).require_op(f"visit_{resolved_op}")(
+                node, resolved_op, clean_id, inputs, shape, nelem
+            )
             return
 
         from ml_switcheroo_compiler.transforms.passes.strip_offline_nodes import OFFLINE_DIAGNOSTIC_OPS
@@ -256,7 +282,7 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         self.add_line("  // Compute nodes sequentially")
         for node in self.sorted_nodes:
             op_type: str = coerce_str(adapt_backend_module(node).get_symbol("op_type", ""))
-            if op_type in ("Input", "Output", "Constant") or op_type in OFFLINE_DIAGNOSTIC_OPS:
+            if op_type in ("Input", "Output", "Constant", "Parameter") or op_type in OFFLINE_DIAGNOSTIC_OPS:
                 continue
 
             clean_id = coerce_str(adapt_backend_module(node).get_symbol("id", "")).replace("-", "_")
@@ -290,7 +316,14 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         Returns:
             str: Generated highly vectorizable C++ kernel code with remainder loops.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
         from ml_switcheroo_compiler.backends.edge.wasm_simd.wasm_provider import get_wasm_template
+        from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+        lowered = lower_graph_for_backend(self.graph, "edge_wasm_simd")
+        if lowered is not self.graph:
+            self.graph = lowered
+            self.sorted_nodes = topological_sort(self.graph)
 
         input_nodes: list[IRNode] = [
             n for n in self.sorted_nodes if coerce_str(adapt_backend_module(n).get_symbol("op_type", "")) == "Input"

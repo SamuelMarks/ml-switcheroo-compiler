@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import add, divide, maximum, multiply, subtract
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 from ml_switcheroo_compiler.ops.unary import abs as abs_op
 from ml_switcheroo_compiler.ops.unary import sign, sqrt, square
@@ -675,7 +676,7 @@ def apply_adam(param: Tensor, m: Tensor, v: Tensor, grad: Tensor, lr: float) -> 
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("ApplyAdam", param, m, v, grad, lr=lr)
+        return execute_eager_backend_op(backend, "ApplyAdam", param, m, v, grad, lr=lr)
     # fallback shape node
     out = _emit_shape_node("ApplyAdam", [param, m, v, grad], {"lr": lr}, param.shape, param.dtype)
     return out, m, v
@@ -695,7 +696,7 @@ def apply_adagrad(param: Tensor, accum: Tensor, grad: Tensor, lr: float) -> OpVa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("ApplyAdagrad", param, accum, grad, lr=lr)
+        return execute_eager_backend_op(backend, "ApplyAdagrad", param, accum, grad, lr=lr)
     out = _emit_shape_node("ApplyAdagrad", [param, accum, grad], {"lr": lr}, param.shape, param.dtype)
     return out, accum
 
@@ -715,7 +716,7 @@ def apply_ftrl(param: Tensor, accum: Tensor, linear: Tensor, grad: Tensor, lr: f
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("ApplyFtrl", param, accum, linear, grad, lr=lr)
+        return execute_eager_backend_op(backend, "ApplyFtrl", param, accum, linear, grad, lr=lr)
     out = _emit_shape_node("ApplyFtrl", [param, accum, linear, grad], {"lr": lr}, param.shape, param.dtype)
     return out, accum, linear
 
@@ -735,7 +736,7 @@ def apply_rmsprop(param: Tensor, ms: Tensor, mom: Tensor, grad: Tensor, lr: floa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("ApplyRMSProp", param, ms, mom, grad, lr=lr)
+        return execute_eager_backend_op(backend, "ApplyRMSProp", param, ms, mom, grad, lr=lr)
     out = _emit_shape_node("ApplyRMSProp", [param, ms, mom, grad], {"lr": lr}, param.shape, param.dtype)
     return out, ms, mom
 

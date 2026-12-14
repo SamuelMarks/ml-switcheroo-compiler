@@ -185,8 +185,18 @@ def _dispatch_op(
     else:
         from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_execute_op
 
-        result = _invoke_backend_execute_op(backend, target_op, *in_vals, **kwargs)
+        call_in_vals: list[InterpreterValue] = list(in_vals)
+        call_kwargs: dict[str, AttributeValue] = dict(kwargs)
+        if target_op == "Split" and len(call_in_vals) == 1:
+            split_spec = call_kwargs.pop("num_outputs", call_kwargs.pop("split_size_or_sections", None))
+            call_kwargs.pop("split_size_or_sections", None)
+            if split_spec is not None:
+                call_in_vals.append(as_eval_value(split_spec))
+        result = _invoke_backend_execute_op(backend, target_op, *call_in_vals, **call_kwargs)
         env.set(node.id, as_eval_value(result))
+        if len(node.outputs) > 1 and isinstance(result, (list, tuple)) and len(result) == len(node.outputs):
+            for out_id, out_val in zip(node.outputs, result):
+                env.set(out_id, as_eval_value(out_val))
 
 
 def _evaluate_if_node(node: LogicalNode, env: Environment, backend: InterpreterBackend) -> None:

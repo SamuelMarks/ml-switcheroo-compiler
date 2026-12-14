@@ -68,11 +68,12 @@ class TensorArray:
         """
         if not global_tracing_state.is_tracing:
             from ml_switcheroo_compiler.backends.registry import get_active_backend
+            from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
             idx = _extract_array_index(get_active_backend().asarray(index.data))
             val = self._data[idx]
             if val is None:
-                val = get_active_backend().execute_op("Zeros", self.element_shape)
+                val = evaluate_eager_op_ir("Zeros", (self.element_shape,), backend=get_active_backend())
             return Tensor(val, TensorConfig(self.element_shape, self.dtype, Device(DeviceType.CPU)))
 
         out_id = str(uuid.uuid4())
@@ -127,11 +128,14 @@ class TensorArray:
         out_shape = (self.size,) + self.element_shape
         if not global_tracing_state.is_tracing:
             from ml_switcheroo_compiler.backends.registry import get_active_backend
+            from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
+            backend = get_active_backend()
             arrs = [
-                d if d is not None else get_active_backend().execute_op("Zeros", self.element_shape) for d in self._data
+                d if d is not None else evaluate_eager_op_ir("Zeros", (self.element_shape,), backend=backend)
+                for d in self._data
             ]
-            res = get_active_backend().execute_op("Stack", arrs)
+            res = evaluate_eager_op_ir("Stack", (arrs,), backend=backend)
             return Tensor(res, TensorConfig(out_shape, self.dtype, Device(DeviceType.CPU)))
 
         out_id = str(uuid.uuid4())

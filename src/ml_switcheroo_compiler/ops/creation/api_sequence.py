@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .api_utils import _dtype_to_str, _emit_creation_node
 
@@ -43,7 +44,8 @@ def arange(
     shape = (size,)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Arange",
             start,
             stop,
@@ -83,7 +85,8 @@ def linspace(
     shape = (steps,)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Linspace",
             start,
             stop,

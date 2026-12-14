@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import yaml
 from pydantic import BaseModel, Field
 
-from ml_switcheroo_compiler.backends.eager_registry import require_callable
+from ml_switcheroo_compiler.backends.eager_registry import CANONICAL_OP_CASING_ALIASES, require_callable
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand as AttributeValue
 from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
 from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
@@ -123,6 +123,12 @@ def load_backend_mappings(backend_name: str) -> BackendMappingSchema:
     eager_yaml_path = os.path.join(base_dir, backend_name, "eager_mappings.yaml")
     if os.path.exists(eager_yaml_path):
         _read_and_merge(eager_yaml_path, operations_dict)
+
+    for op_name, aliases in CANONICAL_OP_CASING_ALIASES.items():
+        if op_name in operations_dict:
+            for alias in aliases:
+                if alias not in operations_dict:
+                    operations_dict[alias] = operations_dict[op_name]
 
     schema = BackendMappingSchema.model_validate({"backend_name": backend_name, "operations": operations_dict})
     _MAPPING_CACHE[backend_name] = schema

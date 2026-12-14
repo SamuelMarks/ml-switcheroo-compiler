@@ -7,6 +7,7 @@ import math
 import operator
 from collections.abc import Callable
 
+from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     coerce_float,
@@ -14,7 +15,7 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     require_callable,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 
 def _unwrap_arg(arg: BackendArg) -> BackendArg:
@@ -359,7 +360,7 @@ def _try_awkward_module_op(
             ValueError,
         ) as exc:
             msg = f"Failed executing awkward.{target_fn_name}: {exc}"
-            raise BackendNotSupportedError(msg) from exc
+            raise_backend_capability_fault("awkward", target_fn_name, msg)
     return False, None
 
 
@@ -415,8 +416,27 @@ def _try_math_ufunc(
             ValueError,
         ) as exc:
             msg = f"Failed executing math ufunc {fn_name} on Awkward array: {exc}"
-            raise BackendNotSupportedError(msg) from exc
+            raise_backend_capability_fault("awkward", fn_name, msg)
     return False, None
+
+
+def is_supported_op(op_type: str) -> bool:
+    """Return ``True`` when ``op_type`` is supported by the Awkward Array backend.
+
+    Args:
+        op_type (str): Canonical IR operation name.
+
+    Returns:
+        bool: ``True`` if supported natively or via the global eager registry.
+    """
+    from ml_switcheroo_compiler.backends.eager_registry import global_eager_registry
+
+    fn_name = op_type.lower()
+    if fn_name in AK_OPS_MAP or fn_name in _BINARY_OPS or fn_name in _UNARY_OPS or fn_name in _MATH_UFUNCS:
+        return True
+    if fn_name in ("raggedsum", "raggedmean", "raggedcount", "identity"):
+        return True
+    return global_eager_registry.get(op_type) is not None
 
 
 def execute_op(
@@ -468,4 +488,4 @@ def execute_op(
         return registered_func(ak_mod, *actual_args, **kwargs)
 
     msg = f"Operation '{op_type}' not supported in Awkward backend."
-    raise BackendNotSupportedError(msg)
+    raise_backend_capability_fault("awkward", op_type, msg)

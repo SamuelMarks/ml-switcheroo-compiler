@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.registry import get_util
 
 _emit_shape_node = get_util("_emit_shape_node")
@@ -28,7 +29,7 @@ def scatter(input: Tensor, axis: int, index: Tensor, src: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Scatter", input.data, index.data, src.data, axis=axis)
+        data = execute_eager_backend_op(backend, "Scatter", input.data, index.data, src.data, axis=axis)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input, index, src]
     attributes = {"axis": axis}
@@ -56,7 +57,7 @@ def scatter_nd(indices: Tensor, updates: Tensor, shape: Sequence[int]) -> OpValu
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ScatterNd", indices.data, updates.data, shape=shape)
+        data = execute_eager_backend_op(backend, "ScatterNd", indices.data, updates.data, shape=shape)
         return Tensor(backend.array(data), TensorConfig(tuple(shape), updates.dtype, updates.device))
     inputs = [indices, updates]
     attributes = {"shape": shape}
@@ -83,7 +84,7 @@ def scatter_add(input: Tensor, axis: int, index: Tensor, src: Tensor) -> OpValue
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ScatterAdd", input.data, index.data, src.data, axis=axis)
+        data = execute_eager_backend_op(backend, "ScatterAdd", input.data, index.data, src.data, axis=axis)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input, index, src]
     attributes = {"axis": axis}
@@ -111,7 +112,7 @@ def tensor_scatter_update(tensor: Tensor, indices: Tensor, updates: Tensor) -> O
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TensorScatterUpdate", tensor.data, indices.data, updates.data)
+        data = execute_eager_backend_op(backend, "TensorScatterUpdate", tensor.data, indices.data, updates.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), tensor.dtype, tensor.device),
@@ -141,7 +142,7 @@ def tensor_scatter_max(tensor: Tensor, indices: Tensor, updates: Tensor) -> OpVa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TensorScatterMax", tensor.data, indices.data, updates.data)
+        data = execute_eager_backend_op(backend, "TensorScatterMax", tensor.data, indices.data, updates.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), tensor.dtype, tensor.device),
@@ -171,7 +172,7 @@ def tensor_scatter_min(tensor: Tensor, indices: Tensor, updates: Tensor) -> OpVa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TensorScatterMin", tensor.data, indices.data, updates.data)
+        data = execute_eager_backend_op(backend, "TensorScatterMin", tensor.data, indices.data, updates.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), tensor.dtype, tensor.device),
@@ -201,7 +202,7 @@ def tensor_scatter_add(tensor: Tensor, indices: Tensor, updates: Tensor) -> OpVa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TensorScatterAdd", tensor.data, indices.data, updates.data)
+        data = execute_eager_backend_op(backend, "TensorScatterAdd", tensor.data, indices.data, updates.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), tensor.dtype, tensor.device),

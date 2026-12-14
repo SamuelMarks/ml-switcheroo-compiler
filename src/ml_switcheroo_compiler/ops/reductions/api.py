@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 from .api_pool import (
@@ -62,7 +63,7 @@ def sum(
         Tensor: Resulting reduced tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Sum", extract_data(a), axis=axis, keepdims=keepdims)
+        data = execute_eager_backend_op(get_active_backend(), "Sum", extract_data(a), axis=axis, keepdims=keepdims)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     return _emit_shape_node("Sum", [a], {"axis": axis, "keepdims": keepdims}, (None,), extract_dtype(a, "float32"))
 
@@ -83,7 +84,7 @@ def max(
         Tensor: Resulting reduced tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Max", extract_data(a), axis=axis, keepdims=keepdims)
+        data = execute_eager_backend_op(get_active_backend(), "Max", extract_data(a), axis=axis, keepdims=keepdims)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     return _emit_shape_node("Max", [a], {"axis": axis, "keepdims": keepdims}, (None,), extract_dtype(a, "float32"))
 
@@ -104,7 +105,7 @@ def min(
         Tensor: Resulting reduced tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Min", extract_data(a), axis=axis, keepdims=keepdims)
+        data = execute_eager_backend_op(get_active_backend(), "Min", extract_data(a), axis=axis, keepdims=keepdims)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     return _emit_shape_node("Min", [a], {"axis": axis, "keepdims": keepdims}, (None,), extract_dtype(a, "float32"))
 

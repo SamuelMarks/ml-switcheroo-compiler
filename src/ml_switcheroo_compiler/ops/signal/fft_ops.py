@@ -14,6 +14,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .common_ops import _emit_signal_node
 
@@ -50,7 +51,7 @@ def fftconvolve(in1: Tensor, in2: Tensor, mode: str = "full", axes: OpValue = No
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Fftconvolve", in1.data, in2.data, mode=mode, axes=axes)
+        data = execute_eager_backend_op(backend, "Fftconvolve", in1.data, in2.data, mode=mode, axes=axes)
         return Tensor(data, TensorConfig(extract_shape(data), in1.dtype, in1.device))
 
     return _emit_signal_node(
@@ -105,7 +106,7 @@ def fft(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Fft", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Fft", input.data, *args, **kwargs)
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     return _emit_signal_node("Fft", [input], kwargs, input.shape, input.dtype)
 
@@ -239,7 +240,7 @@ def ifft(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Ifft", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Ifft", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -282,7 +283,7 @@ def fftn(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Fftn", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Fftn", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -325,7 +326,7 @@ def ifftn(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Ifftn", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Ifftn", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -368,7 +369,7 @@ def rfftn(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Rfftn", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Rfftn", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -411,7 +412,7 @@ def irfftn(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Irfftn", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Irfftn", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -454,7 +455,7 @@ def ifft2(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Ifft2", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Ifft2", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -497,7 +498,7 @@ def rfft2(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Rfft2", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Rfft2", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -540,7 +541,7 @@ def irfft2(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Irfft2", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Irfft2", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -583,7 +584,7 @@ def fftnd(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Fftnd", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Fftnd", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -626,7 +627,7 @@ def ifftnd(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Ifftnd", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Ifftnd", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -669,7 +670,7 @@ def rfftnd(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Rfftnd", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Rfftnd", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -712,7 +713,7 @@ def irfftnd(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Irfftnd", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Irfftnd", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -755,7 +756,7 @@ def fftshift(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Fftshift", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Fftshift", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -798,7 +799,7 @@ def ifftshift(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Ifftshift", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Ifftshift", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -841,7 +842,7 @@ def hfft(input: Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Hfft", input.data, *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Hfft", input.data, *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(
@@ -884,7 +885,7 @@ def rfftfreq(input: int | Tensor, *args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Rfftfreq", extract_data(input), *args, **kwargs)
+        data = execute_eager_backend_op(backend, "Rfftfreq", extract_data(input), *args, **kwargs)
         return Tensor(
             data,
             TensorConfig(

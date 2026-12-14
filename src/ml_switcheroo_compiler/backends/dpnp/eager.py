@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
 from ml_switcheroo_compiler.backends.dpnp.types import _get_dpnp_module
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, require_callable
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 _DPNP_OP_ALIASES: dict[str, str] = {
     # Unary arithmetic & elementary functions
@@ -229,6 +230,23 @@ def _resolve_dpnp_callable(dpnp_mod: BackendArg, fn_name: str) -> BackendArg | N
     return None
 
 
+def is_supported_op(op_type: str) -> bool:
+    """Return ``True`` when ``op_type`` is supported by the DPNP backend.
+
+    Args:
+        op_type (str): Canonical IR operation name.
+
+    Returns:
+        bool: ``True`` if resolvable on DPNP or the global eager registry.
+    """
+    from ml_switcheroo_compiler.backends.eager_registry import global_eager_registry
+
+    dpnp_mod = _get_dpnp_module()
+    return (
+        _resolve_dpnp_callable(dpnp_mod, op_type.lower()) is not None or global_eager_registry.get(op_type) is not None
+    )
+
+
 def execute_op(
     op_type: str,
     *args: BackendArg,
@@ -260,4 +278,4 @@ def execute_op(
     if registered_func is not None:
         return registered_func(dpnp_mod, *actual_args, **kwargs)
 
-    raise BackendNotSupportedError(f"Operation '{op_type}' not supported in DPNP backend.")
+    raise_backend_capability_fault("dpnp", op_type, f"Operation '{op_type}' not supported in DPNP backend.")

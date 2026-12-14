@@ -16,8 +16,11 @@ if typing.TYPE_CHECKING:
     import sphinx.application
 
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
 from ml_playground_directive import setup as setup_directive
+
+from ml_switcheroo_compiler import __version__
 
 # All target directories relative to the current conf.py
 projects: list[str] = [
@@ -55,8 +58,8 @@ if not fast_build:
 project: str = "ML Switcheroo"
 copyright: str = "2026, ML Switcheroo Authors"
 author: str = "ML Switcheroo Authors"
-version: str = "0.1"
-release: str = "0.1"
+version: str = __version__
+release: str = __version__
 
 # -- General configuration ---------------------------------------------------
 

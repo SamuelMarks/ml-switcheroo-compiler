@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -71,7 +72,8 @@ def crop_and_resize(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "CropAndResize",
             images.data,
             boxes.data,
@@ -110,7 +112,8 @@ def _extract_bounding_boxes_eager(
     from ml_switcheroo_compiler.backends.registry import get_active_backend
 
     backend = get_active_backend()
-    data = backend.execute_op(
+    data = execute_eager_backend_op(
+        backend,
         "ExtractBoundingBoxes",
         images.data,
         boxes.data,
@@ -192,7 +195,8 @@ def crop(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Crop",
             images.data,
             offset_height=offset_height,
@@ -241,7 +245,8 @@ def pad_to_bounding_box(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "PadToBoundingBox",
             images.data,
             offset_height=offset_height,
@@ -289,7 +294,9 @@ def draw_bounding_boxes(
 
         backend = get_active_backend()
         colors_data = colors.data if colors is not None else None
-        data = backend.execute_op("DrawBoundingBoxes", images.data, boxes.data, colors=colors_data, texts=texts)
+        data = execute_eager_backend_op(
+            backend, "DrawBoundingBoxes", images.data, boxes.data, colors=colors_data, texts=texts
+        )
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -322,7 +329,8 @@ def crop_images(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "CropImages",
             images.data,
             top_cropping=cropping[0],
@@ -372,7 +380,8 @@ def extract_patches(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "ExtractPatches",
             images.data,
             size=size,
@@ -421,7 +430,8 @@ def pad_images(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "PadImages",
             images.data,
             top_padding=padding[0],

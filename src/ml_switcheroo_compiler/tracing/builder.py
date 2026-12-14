@@ -23,7 +23,7 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.shape_inference import infer_shape
 from ml_switcheroo_compiler.ops.type_inference import resolve_output_dtype_and_device
-from ml_switcheroo_compiler.tracing.state import global_tracing_state
+from ml_switcheroo_compiler.tracing.state import global_tracing_state, resolve_tracing_op_domain
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
 
@@ -109,9 +109,11 @@ class TracingNodeBuilder:
         attrs: dict[str, AttributeValue] = {"value": _coerce_attr_val(val)}
         from ml_switcheroo_compiler.ir.core import normalize_shape_metadata
 
+        canon_domain, canon_op = resolve_tracing_op_domain("Constant")
         node = LogicalNode(
             id=out_id,
-            op_type="Constant",
+            op_type=canon_op,
+            domain=canon_domain,
             attributes=attrs,
             shape_metadata=normalize_shape_metadata(shape),
         )
@@ -149,16 +151,11 @@ class TracingNodeBuilder:
             tuple[str | list[str], ShapeTuple | list[ShapeTuple]]: A tuple containing the node ID and its shape.
         """
         if isinstance(a, (list, tuple)) and any(describe_type_name(x) in ("ProxyTensor", "Tensor") for x in a):
-            ids: list[str] = []
-            shapes: list[ShapeTuple] = []
-            for x in a:
-                if isinstance(x, ProxyTensor) or is_traced_data(x):
-                    ids.append(str(x.id))
-                    shapes.append(tuple(x.shape))
-                else:
-                    oid, oshape = TracingNodeBuilder.extract_from_constant(x)
-                    ids.append(oid if isinstance(oid, str) else str(oid[0]))
-                    shapes.append(oshape if isinstance(oshape, tuple) else tuple(oshape[0]))
+            sub_ids, sub_shapes, _ = TracingNodeBuilder.extract_proxy_inputs(a)
+            ids: list[str] = [oid if isinstance(oid, str) else str(oid[0]) for oid in sub_ids]
+            shapes: list[ShapeTuple] = [
+                oshape if isinstance(oshape, tuple) else tuple(oshape[0]) for oshape in sub_shapes
+            ]
             return ids, shapes
 
         from ml_switcheroo_compiler.backends.registry import get_active_backend
@@ -218,6 +215,7 @@ class TracingNodeBuilder:
         kwargs: Mapping[str, OpValue],
         out_shape: Sequence[ShapeDim],
         node_id: str | None = None,
+        outputs: Sequence[str] | None = None,
     ) -> str:
         """Create and add a new logical node to the active tracing graph.
 
@@ -227,6 +225,7 @@ class TracingNodeBuilder:
             kwargs (Mapping[str, OpValue]): The attributes for the node.
             out_shape (Sequence[ShapeDim]): The output shape metadata.
             node_id (str | None): Optional explicit node identifier; defaults to a generated UUID.
+            outputs (Sequence[str] | None): Optional explicit output value IDs for multi-output nodes.
 
         Returns:
             str: The unique identifier of the created node.
@@ -252,15 +251,72 @@ class TracingNodeBuilder:
             )
             for d in flat_shape
         )
+        canon_domain, canon_op = resolve_tracing_op_domain(op_type)
+        out_list = list(outputs) if outputs is not None else [out_id]
         node = LogicalNode(
             id=out_id,
-            op_type=op_type,
+            op_type=canon_op,
+            domain=canon_domain,
             inputs=flat_inputs,
+            outputs=out_list,
             attributes=attrs,
             shape_metadata=norm_shape,
         )
         global_tracing_state.add_node(node)
         return out_id
+
+    @staticmethod
+    def emit_multi_output_tracing_node(
+        op_type: str,
+        args: Sequence[OpValue | ProxyTensor],
+        kwargs: Mapping[str, OpValue],
+        out_shapes: Sequence[Sequence[ShapeDim]],
+        out_dtype: DType | str | None = None,
+    ) -> tuple[Tensor, ...]:
+        """Emit a multi-output logical node and return one proxy-backed ``Tensor`` per output.
+
+        Args:
+            op_type (str): Canonical operation name (e.g. ``'Split'``).
+            args (Sequence[OpValue | ProxyTensor]): Positional input operands.
+            kwargs (Mapping[str, OpValue]): Operation attributes.
+            out_shapes (Sequence[Sequence[ShapeDim]]): Per-output shape specifications.
+            out_dtype (DType | str | None): Optional output dtype override.
+
+        Returns:
+            tuple[Tensor, ...]: Tuple of ``ProxyTensor``-backed ``Tensor`` instances matching ``out_shapes``.
+
+        Raises:
+            RuntimeError: If called outside of an active tracing context.
+        """
+        if not global_tracing_state.is_tracing:
+            msg = f"Cannot emit {op_type} node outside of a tracing context."
+            raise RuntimeError(msg)
+
+        input_ids, _, first_tensor = TracingNodeBuilder.extract_proxy_inputs(args)
+        resolved_dtype, device = resolve_output_dtype_and_device(first_tensor, dict(kwargs))
+        final_dtype: DType | str = out_dtype if out_dtype is not None else resolved_dtype
+        dtype_val = final_dtype.value if isinstance(final_dtype, DType) else str(final_dtype)
+
+        node_id = str(uuid.uuid4())
+        out_ids = [f"{node_id}_out_{idx}" for idx in range(len(out_shapes))]
+        first_shape: Sequence[ShapeDim] = out_shapes[0] if out_shapes else ()
+        TracingNodeBuilder.create_tracing_logical_node(
+            op_type,
+            [str(i) for i in input_ids],
+            kwargs,
+            first_shape,
+            node_id=node_id,
+            outputs=out_ids,
+        )
+
+        out_tensors: list[Tensor] = []
+        for oid, shape_seq in zip(out_ids, out_shapes):
+            norm_shape: tuple[int | str, ...] = tuple(
+                int(d) if isinstance(d, int) and not isinstance(d, bool) else str(d) for d in shape_seq
+            )
+            proxy = ProxyTensor(id=oid, shape=norm_shape, dtype=dtype_val)
+            out_tensors.append(Tensor(proxy, TensorConfig(norm_shape, final_dtype, device)))
+        return tuple(out_tensors)
 
     @staticmethod
     def emit_tracing_node(op_type: str, *args: OpValue | ProxyTensor, **kwargs: OpValue) -> Tensor:

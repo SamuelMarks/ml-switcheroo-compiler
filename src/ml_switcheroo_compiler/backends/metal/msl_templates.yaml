@@ -2323,3 +2323,120 @@ templates:
       float32: float
       int32: int
       int64: long
+  gather:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void gather_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    const device float* B [[buffer(1)]],\n\
+      \    device float* C [[buffer(2)]],\n    constant uint& N [[buffer(3)]],\n\
+      \    uint id [[thread_position_in_grid]])\n{\n    if (id < N) {\n        uint idx = uint(B[id]);\n\
+      \        C[id] = A[idx];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  concat:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void concat_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    const device float* B [[buffer(1)]],\n\
+      \    device float* C [[buffer(2)]],\n    constant uint& N [[buffer(3)]],\n\
+      \    uint id [[thread_position_in_grid]])\n{\n    if (id < N) {\n        uint half_n = N / 2;\n\
+      \        C[id] = (id < half_n) ? A[id] : B[id - half_n];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  slice:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void slice_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    device float* C [[buffer(1)]],\n\
+      \    constant uint& N [[buffer(2)]],\n    uint id [[thread_position_in_grid]])\n\
+      {\n    if (id < N) {\n        C[id] = A[id];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  transpose:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void transpose_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    device float* C [[buffer(1)]],\n\
+      \    constant uint& N [[buffer(2)]],\n    uint id [[thread_position_in_grid]])\n\
+      {\n    if (id < N) {\n        C[id] = A[id];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  reshape:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void reshape_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    device float* C [[buffer(1)]],\n\
+      \    constant uint& N [[buffer(2)]],\n    uint id [[thread_position_in_grid]])\n\
+      {\n    if (id < N) {\n        C[id] = A[id];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  identity:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void identity_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    device float* C [[buffer(1)]],\n\
+      \    constant uint& N [[buffer(2)]],\n    uint id [[thread_position_in_grid]])\n\
+      {\n    if (id < N) {\n        C[id] = A[id];\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  cast:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void cast_kernel(\n\
+      \    const device float* A [[buffer(0)]],\n    device float* C [[buffer(1)]],\n\
+      \    constant uint& N [[buffer(2)]],\n    uint id [[thread_position_in_grid]])\n\
+      {\n    if (id < N) {\n        C[id] = float(A[id]);\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  constant:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void constant_kernel(\n\
+      \    device float* C [[buffer(0)]],\n    constant uint& N [[buffer(1)]],\n\
+      \    uint id [[thread_position_in_grid]])\n{\n    if (id < N) {\n        C[id] = 0.0f;\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+  parameter:
+    body: "#include <metal_stdlib>\nusing namespace metal;\nkernel void parameter_kernel(\n\
+      \    device float* C [[buffer(0)]],\n    constant uint& N [[buffer(1)]],\n\
+      \    uint id [[thread_position_in_grid]])\n{\n    if (id < N) {\n        C[id] = 0.0f;\n    }\n}\n"
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'

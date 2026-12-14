@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import get_op
 from ml_switcheroo_compiler.ops.configs import BlurConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -36,7 +37,8 @@ def gaussian_blur(images: Tensor, config_obj: OpValue = None, **kwargs: OpValue)
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "GaussianBlur",
             images.data,
             config=config_obj,
@@ -74,7 +76,8 @@ def median_filter(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "MedianFilter",
             images.data,
             kernel_size=kernel_size,
@@ -112,7 +115,8 @@ def iou(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "IoU",
             boxes1.data,
             boxes2.data,
@@ -152,7 +156,8 @@ def non_max_suppression(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "NonMaxSuppression",
             boxes.data,
             scores.data,
@@ -187,7 +192,7 @@ def sharpen(images: Tensor, factor: float = 1.0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Sharpen", images.data, factor=factor)
+        data = execute_eager_backend_op(backend, "Sharpen", images.data, factor=factor)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -215,7 +220,8 @@ def random_gaussian_blur(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomGaussianBlur",
             images.data,
             kernel_size=kernel_size,
@@ -252,7 +258,8 @@ def random_sharpness(images: Tensor, factor: float | tuple[float, float], **kwar
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomSharpness",
             images.data,
             factor=factor,

@@ -358,7 +358,7 @@ def _test_operator_fusion_extra_coverage_part_5(_state: _TestOperatorFusionExtra
         import yaml
 
         with patch(
-            "builtins.open",
+            "ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml.open",
             mock_open(
                 read_data=yaml.dump(
                     {
@@ -385,6 +385,7 @@ def _test_operator_fusion_extra_coverage_part_5(_state: _TestOperatorFusionExtra
                     }
                 )
             ),
+            create=True,
         ):
             g3 = IRGraph()
             # To hit apply_passes(graph) returning True, we need a matching pattern

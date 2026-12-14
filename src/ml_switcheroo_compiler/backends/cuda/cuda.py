@@ -138,6 +138,9 @@ class CudaCodeGenerator(_CudaCodeGenBase):
         Returns:
             str: Generated CUDA strings.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+
+        self.graph = lower_graph_for_backend(self.graph, "cuda")
         has_collectives: bool = any(
             str(adapt_backend_module(n).get_symbol("op_type", "")).lower()
             in ("allreduce", "ncclallreduce", "allgather", "reducescatter", "broadcast")

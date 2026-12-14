@@ -19,6 +19,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .utils import _emit_linalg_node, _extract_linalg_shape
 
@@ -344,7 +345,7 @@ def solve(a: Tensor, b: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Solve", extract_data(a), extract_data(b))
+        data = execute_eager_backend_op(backend, "Solve", extract_data(a), extract_data(b))
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
     return _emit_linalg_node("Solve", [a, b], {}, [b.shape], [a.dtype])
 
@@ -363,7 +364,7 @@ def solve_ex(a: Tensor, b: Tensor, check_errors: bool = False) -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         sol, info = unpack_pair(
-            backend.execute_op("SolveEx", extract_data(a), extract_data(b), check_errors=check_errors)
+            execute_eager_backend_op(backend, "SolveEx", extract_data(a), extract_data(b), check_errors=check_errors)
         )
         return (
             Tensor(sol, TensorConfig(extract_shape(sol), a.dtype, a.device)),
@@ -397,7 +398,8 @@ def solve_triangular(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "TriangularSolve",
             a.data,
             b.data,
@@ -435,7 +437,8 @@ def triangular_solve(
         OpValue: Solution tensor `x`.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "TriangularSolve",
             matrix.data,
             rhs.data,
@@ -467,7 +470,7 @@ def lu_solve(lu_and_piv: tuple[Tensor, Tensor], b: Tensor) -> OpValue:
     lu_mat, piv = lu_and_piv
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("LuSolve", lu_mat.data, piv.data, b.data)
+        data = execute_eager_backend_op(backend, "LuSolve", lu_mat.data, piv.data, b.data)
         return Tensor(data, TensorConfig(extract_shape(data), b.dtype, b.device))
     return _emit_linalg_node("LuSolve", [lu_mat, piv, b], {}, [b.shape], [b.dtype])
 
@@ -486,7 +489,7 @@ def tridiagonal_solve(dl: Tensor, d: Tensor, du: Tensor, b: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TridiagonalSolve", dl.data, d.data, du.data, b.data)
+        data = execute_eager_backend_op(backend, "TridiagonalSolve", dl.data, d.data, du.data, b.data)
         return Tensor(data, TensorConfig(extract_shape(data), b.dtype, b.device))
     return _emit_linalg_node("TridiagonalSolve", [dl, d, du, b], {}, [b.shape], [b.dtype])
 
@@ -502,7 +505,7 @@ def cholesky_solve(chol: Tensor, rhs: Tensor) -> OpValue:
         OpValue: Solution tensor `X`.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("CholeskySolve", chol.data, rhs.data)
+        data = execute_eager_backend_op(get_active_backend(), "CholeskySolve", chol.data, rhs.data)
         return Tensor(data, TensorConfig(extract_shape(data), rhs.dtype, rhs.device))
     out_shape = CholeskySolve().infer_shape(chol, rhs)
     return _emit_linalg_node("CholeskySolve", [chol, rhs], {}, [tuple(out_shape)], [rhs.dtype])
@@ -526,8 +529,8 @@ def banded_triangular_solve(
         OpValue: Solution tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
-            "BandedTriangularSolve", bands.data, rhs.data, lower=lower, adjoint=adjoint
+        data = execute_eager_backend_op(
+            get_active_backend(), "BandedTriangularSolve", bands.data, rhs.data, lower=lower, adjoint=adjoint
         )
         return Tensor(data, TensorConfig(extract_shape(data), rhs.dtype, rhs.device))
     out_shape = BandedTriangularSolve().infer_shape(bands, rhs)
@@ -578,7 +581,7 @@ def lstsq(
         OpValue: Least-squares solution tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Lstsq", a.data, b.data, rcond=rcond)
+        data = execute_eager_backend_op(get_active_backend(), "Lstsq", a.data, b.data, rcond=rcond)
         if isinstance(data, tuple) or isinstance(data, _LstsqResultProtocol):
             data = data.solution if isinstance(data, _LstsqResultProtocol) else data[0]
         return Tensor(data, TensorConfig(extract_shape(data), b.dtype, b.device))
@@ -604,7 +607,8 @@ def lu_matrix_inverse(
         OpValue: Inverted matrix tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "LuMatrixInverse",
             lower_upper.data,
             perm.data,
@@ -639,7 +643,8 @@ def lu_reconstruct(
         OpValue: Reconstructed matrix tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "LuReconstruct",
             lower_upper.data,
             perm.data,
@@ -669,7 +674,7 @@ def tensorinv(a: Tensor, ind: OpValue = 2, name: OpValue = None) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Tensorinv", a.data, ind=ind)
+        data = execute_eager_backend_op(backend, "Tensorinv", a.data, ind=ind)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
     return _emit_linalg_node("Tensorinv", [a], {"ind": ind}, [()], [a.dtype])
 
@@ -693,6 +698,6 @@ def tensorsolve(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Tensorsolve", a.data, b.data, axes=axes)
+        data = execute_eager_backend_op(backend, "Tensorsolve", a.data, b.data, axes=axes)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
     return _emit_linalg_node("Tensorsolve", [a, b], {"axes": axes}, [()], [a.dtype])

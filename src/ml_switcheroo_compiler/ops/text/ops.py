@@ -23,6 +23,7 @@ from ml_switcheroo_compiler.ops.base import (
     get_op,
     register_op,
 )
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def _extract_shape(arg: OpValue) -> tuple[int, ...]:
@@ -366,7 +367,7 @@ def string_to_hash(inputs: Tensor, **kwargs: OpValue) -> Tensor:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Hashing", inputs.data, **kwargs)
+        data = execute_eager_backend_op(backend, "Hashing", inputs.data, **kwargs)
 
         return Tensor(
             backend.array(data),
@@ -388,7 +389,7 @@ def lookup(inputs: Tensor, **kwargs: OpValue) -> Tensor:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringLookup", inputs.data, **kwargs)
+        data = execute_eager_backend_op(backend, "StringLookup", inputs.data, **kwargs)
 
         return Tensor(
             backend.array(data),
@@ -410,7 +411,7 @@ def text_vectorization(inputs: Tensor, **kwargs: OpValue) -> Tensor:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TextVectorization", inputs.data, **kwargs)
+        data = execute_eager_backend_op(backend, "TextVectorization", inputs.data, **kwargs)
 
         return Tensor(
             backend.array(data),

@@ -64,6 +64,8 @@ def _copy_graph(graph: LogicalGraph) -> LogicalGraph:
         LogicalGraph: Cloned graph.
     """
     new_graph = LogicalGraph(name=f"{graph.name}_grad")
+    new_graph.inputs = list(graph.inputs)
+    new_graph.input_specs = dict(graph.input_specs)
     for nid, node in graph.nodes.items():
         new_graph.nodes[nid] = clone_logical_node(node)
     return new_graph
@@ -81,7 +83,8 @@ def _get_reachable_from_output(sorted_nodes: list[LogicalNode], output_id: str) 
     """
     reachable_from_output: set[str] = {output_id}
     for node in reversed(sorted_nodes):
-        if node.id in reachable_from_output:
+        if node.id in reachable_from_output or any(out_id in reachable_from_output for out_id in node.outputs):
+            reachable_from_output.add(node.id)
             for inp in node.inputs:
                 reachable_from_output.add(inp)
     return reachable_from_output
@@ -243,6 +246,52 @@ def _accumulate_gradients(
             adjoints[inp_id] = str(inp_adj_id)
 
 
+def _accumulate_multi_output_split(
+    new_graph: LogicalGraph,
+    node: LogicalNode,
+    adjoints: dict[str, str],
+) -> None:
+    """Concatenate upstream cotangents across multi-output ``Split`` outputs and accumulate onto ``node.inputs[0]``.
+
+    Args:
+        new_graph (LogicalGraph): Target reverse-mode graph.
+        node (LogicalNode): Multi-output ``Split`` node.
+        adjoints (dict[str, str]): Mutable node-ID to cotangent-ID map.
+    """
+    chunk_adjs: list[str] = []
+    for out_id in node.outputs:
+        if out_id in adjoints:
+            chunk_adjs.append(adjoints[out_id])
+        else:
+            z_id = f"split_zero_{uuid.uuid4().hex[:6]}"
+            new_graph.nodes[z_id] = LogicalNode(
+                id=z_id,
+                op_type="Constant",
+                domain="ai.onnx",
+                attributes={"value": 0.0},
+                shape_metadata=node.shape_metadata,
+            )
+            chunk_adjs.append(z_id)
+
+    inp_id = node.inputs[0]
+    inp_node = new_graph.nodes.get(inp_id)
+    inp_shape = inp_node.shape_metadata if inp_node is not None else node.shape_metadata
+    axis_val = node.attributes.get("axis", 0)
+    concat_id = f"split_vjp_concat_{uuid.uuid4().hex[:6]}"
+    new_graph.nodes[concat_id] = LogicalNode(
+        id=concat_id,
+        op_type="Concat",
+        domain="ai.onnx",
+        inputs=chunk_adjs,
+        attributes={"axis": axis_val},
+        shape_metadata=inp_shape,
+    )
+    if inp_id in adjoints:
+        adjoints[inp_id] = _ad_mod._add_nodes(new_graph, adjoints[inp_id], concat_id)
+    else:
+        adjoints[inp_id] = concat_id
+
+
 def _backward_pass(
     new_graph: LogicalGraph,
     sorted_nodes: list[LogicalNode],
@@ -259,7 +308,14 @@ def _backward_pass(
     """
     for node in reversed(sorted_nodes):
         nid = node.id
-        if nid not in reachable_from_output or nid not in adjoints:
+        if nid not in reachable_from_output:
+            continue
+
+        if node.op_type == "Split" and len(node.outputs) > 1 and any(o in adjoints for o in node.outputs):
+            _accumulate_multi_output_split(new_graph, node, adjoints)
+            continue
+
+        if nid not in adjoints:
             continue
 
         if node.op_type == "Output":

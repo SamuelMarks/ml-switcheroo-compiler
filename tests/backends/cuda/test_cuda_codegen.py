@@ -6,9 +6,11 @@ import re
 import typing
 
 import numpy as np
+import pytest
 from ml_switcheroo_ir import IRGraph, IRNode, NodeDict
 
 from ml_switcheroo_compiler.backends.cuda.cuda import CUDA_SYNTH_MATH_MAP, CudaCodeGenerator, _synthesize_cuda_kernel
+from ml_switcheroo_compiler.core.errors import BackendCapabilityFault, BackendNotSupportedError
 from tests.testing_utils import adapt_backend_module
 
 if typing.TYPE_CHECKING:
@@ -16,24 +18,15 @@ if typing.TYPE_CHECKING:
 
 
 def test_no_synthetic_copy_add_fallback_loops() -> None:
-    """Verify that template synthesis never uses placeholder loops."""
-    # Unary synthesis
-    unary_src = _synthesize_cuda_kernel("custom_unary", ["in0"])
-    assert "C[id] = A[id];" not in unary_src
-    assert "custom_unary_op(A[id])" in unary_src
-    assert "__device__ inline float custom_unary_op(float a)" in unary_src
-
-    # Binary synthesis
-    binary_src = _synthesize_cuda_kernel("custom_binary", ["in0", "in1"])
-    assert "C[id] = A[id] + B[id];" not in binary_src
-    assert "custom_binary_op(A[id], B[id])" in binary_src
-    assert "__device__ inline float custom_binary_op(float a, float b)" in binary_src
-
-    # Ternary synthesis
-    ternary_src = _synthesize_cuda_kernel("custom_ternary", ["in0", "in1", "in2"])
-    assert "C[id] = in_0[id];" not in ternary_src
-    assert "custom_ternary_op(in_0[id], in_1[id], in_2[id])" in ternary_src
-    assert "__device__ inline float custom_ternary_op(" in ternary_src
+    """Verify unmapped CUDA ops raise typed BackendCapabilityFault instead of placeholder loops."""
+    for op_name, inps in (
+        ("custom_unary", ["in0"]),
+        ("custom_binary", ["in0", "in1"]),
+        ("custom_ternary", ["in0", "in1", "in2"]),
+    ):
+        with pytest.raises(BackendNotSupportedError) as exc_info:
+            _synthesize_cuda_kernel(op_name, inps)
+        assert isinstance(exc_info.value.domain_error, BackendCapabilityFault)
 
 
 def test_known_cuda_math_expressions_synthesized_properly() -> None:

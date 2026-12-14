@@ -17,6 +17,7 @@ from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 # Base logic implementation
 from ml_switcheroo_compiler.core.tensor import Tensor as CoreTensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 class SamplingConfig(pydantic.BaseModel):
@@ -85,7 +86,8 @@ def all_candidate_sampler(true_classes: OpValue, config: NLPOpsConfig) -> OpValu
 
         backend = get_active_backend()
         sampled, true_exp, sampled_exp = unpack_triple(
-            backend.execute_op(
+            execute_eager_backend_op(
+                backend,
                 "AllCandidateSampler",
                 extract_data(true_classes),
                 num_sampled=config.sampling.num_sampled,
@@ -363,7 +365,8 @@ def ctc_beam_search_decoder(
 
         backend = get_active_backend()
         decoded, log_probs = unpack_pair(
-            backend.execute_op(
+            execute_eager_backend_op(
+                backend,
                 "CtcBeamSearchDecoder",
                 extract_data(inputs),
                 extract_data(sequence_length),
@@ -447,7 +450,9 @@ def ctc_loss(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("CtcLoss", labels.data, logits.data, label_length.data, logit_length.data)
+        data = execute_eager_backend_op(
+            backend, "CtcLoss", labels.data, logits.data, label_length.data, logit_length.data
+        )
         return CoreTensor(data, TensorConfig(extract_shape(data, (1,)), logits.dtype, logits.device))
     from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
 
@@ -480,7 +485,9 @@ def ctc_unique_labels(labels: OpValue, name: OpValue = None) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        unique, indices = unpack_pair(backend.execute_op("CtcUniqueLabels", extract_data(labels), name=name))
+        unique, indices = unpack_pair(
+            execute_eager_backend_op(backend, "CtcUniqueLabels", extract_data(labels), name=name)
+        )
         return (
             Tensor(unique, TensorConfig(extract_shape(unique, lbl_shape), "int32", "cpu")),
             Tensor(indices, TensorConfig(extract_shape(indices, lbl_shape), "int32", "cpu")),

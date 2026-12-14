@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.contracts.conversion_pipeline import (
     DialectConversionOutput,
     convert_between_dialects,
     convert_tensor_between_dialects,
+    trace_functionalized_module_to_proven_graph,
     verify_dialect_conversion_commutativity,
 )
 from ml_switcheroo_compiler.contracts.frontend_dialect import (
@@ -56,6 +57,7 @@ __all__ = [
     "invert_checked_iso",
     "tensor_tree_leaves",
     "tensor_tree_map",
+    "trace_functionalized_module_to_proven_graph",
     "verify_backend_algebra_bundle",
     "verify_checked_iso_laws",
     "verify_dialect_conversion_commutativity",

@@ -683,9 +683,16 @@ def test_rocm_emitter_branches() -> None:
 def test_rocm_synthesized_kernels_and_fused_elementwise() -> None:
     """Verify BackendNotSupportedError for unknown ops, and FusedElementwise template handling."""
     g = IRGraph()
-    n_unary = IRNode(id="n_un", op_type="CustomSynthUnary", inputs=["in0"])
-    n_bin = IRNode(id="n_bin", op_type="CustomSynthBinary", inputs=["in0", "in1"])
-    n_tri = IRNode(id="n_tri", op_type="CustomSynthTernary", inputs=["in0", "in1", "in2"])
+    n_unary = IRNode(id="n_un", op_type="CustomSynthUnary", inputs=["in0"], attributes={"scalar_expr": "A[id] * 2.0f"})
+    n_bin = IRNode(
+        id="n_bin", op_type="CustomSynthBinary", inputs=["in0", "in1"], attributes={"scalar_expr": "A[id] + B[id]"}
+    )
+    n_tri = IRNode(
+        id="n_tri",
+        op_type="CustomSynthTernary",
+        inputs=["in0", "in1", "in2"],
+        attributes={"scalar_expr": "in_0[id] * in_1[id] + in_2[id]"},
+    )
     g.nodes = NodeDict({"n_un": n_unary, "n_bin": n_bin, "n_tri": n_tri})
     gen = RocmCodeGenerator(g)
     tpl_unary = gen._ensure_template(n_unary, 0)

@@ -23,7 +23,6 @@ from ml_switcheroo_compiler.backends.hardware_config_models import (
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 
 
 class _CudaCodeGenBase(BaseGenerator):
@@ -233,14 +232,26 @@ class _CudaCodeGenBase(BaseGenerator):
         Raises:
             BackendNotSupportedError: If `_ensure_template` encounters an unsupported operation or missing template.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import HARDWARE_OP_TEMPLATE_ALIASES
+
         op_type = str(adapt_backend_module(node).get_symbol("op_type", ""))
-        if op_type.lower() in ("input", "output", "fusedelementwise", "loop", "whileloop"):
+        op_key = HARDWARE_OP_TEMPLATE_ALIASES.get(op_type.lower(), op_type.lower())
+        if op_key in (
+            "input",
+            "output",
+            "fusedelementwise",
+            "loop",
+            "whileloop",
+            "allreduce",
+            "ncclallreduce",
+            "allgather",
+            "reducescatter",
+            "broadcast",
+        ):
             return None
-        if "unsupported" in op_type.lower():
-            raise BackendNotSupportedError(f"Operation '{op_type}' is not supported by cuda backend.")
-        tpl = self.config.templates.get(op_type.lower())
+        tpl = self.config.templates.get(op_key)
         if not tpl:
-            clean_op = op_type.lower().replace("-", "_").replace(".", "_")
+            clean_op = op_key.replace("-", "_").replace(".", "_")
             inps = [str(x) for x in coerce_operand_list(adapt_backend_module(node).get_symbol("inputs", []) or [])]
             raw_se = _as_eager_dict(adapt_backend_module(node).get_symbol("attributes", {})).get("scalar_expr")
             scalar_expr = str(raw_se) if raw_se is not None else None
@@ -252,5 +263,5 @@ class _CudaCodeGenBase(BaseGenerator):
                 ),
                 workgroup_size=[256, 1, 1],
             )
-            self.config.templates[op_type.lower()] = tpl
+            self.config.templates[op_key] = tpl
         return tpl

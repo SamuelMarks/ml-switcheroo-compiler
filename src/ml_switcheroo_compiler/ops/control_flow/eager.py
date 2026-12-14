@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.vmap import vmap
 
 _StateT = typing.TypeVar("_StateT")
@@ -114,7 +115,7 @@ def _stack_scan_outputs(
         Tensor: Computed `Tensor` output.
     """
     if len(ys) > 0 and isinstance(ys[0], tuple):
-        stacked_ys = get_active_backend().execute_op("Stack", ys)
+        stacked_ys = execute_eager_backend_op(get_active_backend(), "Stack", ys)
         return Tensor(
             stacked_ys,
             TensorConfig(
@@ -222,7 +223,7 @@ def _map_fn_eager_stack(ys: OpValue, elems: Tensor, dtype: DType | None) -> OpVa
     """
     ys_list = ys if isinstance(ys, (list, tuple)) else _ensure_cf_list(ys)
     if len(ys_list) > 0 and isinstance(ys_list[0], tuple):
-        stacked_ys = get_active_backend().execute_op("Stack", ys_list)
+        stacked_ys = execute_eager_backend_op(get_active_backend(), "Stack", ys_list)
         return Tensor(stacked_ys, TensorConfig(extract_shape(stacked_ys), elems.dtype, elems.device))
 
     stacked_ys = get_active_backend().array(ys_list)

@@ -181,7 +181,7 @@ ROCM_SYNTH_MATH_MAP: dict[str, str] = {
 
 
 def _synthesize_rocm_kernel(clean_op: str, inps: list[str], scalar_expr: str | None = None) -> str:
-    """Synthesize a C++ ROCm HIP kernel without fallback placeholder loops.
+    """Synthesize a C++ ROCm HIP kernel for mapped math ops or explicit ``scalar_expr``.
 
     Args:
         clean_op (str): Normalized op identifier.
@@ -190,42 +190,36 @@ def _synthesize_rocm_kernel(clean_op: str, inps: list[str], scalar_expr: str | N
 
     Returns:
         str: Synthesized C++ ROCm HIP kernel source.
+
+    Raises:
+        BackendNotSupportedError: Carrying ``BackendCapabilityFault`` when ``clean_op`` has no math mapping.
     """
-    if len(inps) <= 1:
-        expr = scalar_expr or ROCM_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op(A[id])")
-        helper = (
-            f"__device__ inline float {clean_op}_op(float a) {{ return a; }}\n"
-            if clean_op not in ROCM_SYNTH_MATH_MAP and not scalar_expr
-            else ""
+    expr = scalar_expr or ROCM_SYNTH_MATH_MAP.get(clean_op)
+    if expr is None:
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
+        from ml_switcheroo_compiler.core.errors import CapabilityKind
+
+        raise_backend_capability_fault(
+            "rocm",
+            clean_op,
+            f"Operation '{clean_op}' is not supported by rocm backend.",
+            capability=CapabilityKind.HARDWARE_KERNEL,
         )
+    if len(inps) <= 1:
         return (
-            f"{helper}__global__ void {clean_op}_kernel(const float* A, float* C, int N) {{\n    int id = "
+            f"__global__ void {clean_op}_kernel(const float* A, float* C, int N) {{\n    int id = "
             f"hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {{\n        C[id] = {expr};"
             f"\n    }}\n}}\n"
         )
     if len(inps) == 2:
-        expr = scalar_expr or ROCM_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op(A[id], B[id])")
-        helper = (
-            f"__device__ inline float {clean_op}_op(float a, float b) {{ return a + b; }}\n"
-            if clean_op not in ROCM_SYNTH_MATH_MAP and not scalar_expr
-            else ""
-        )
         return (
-            f"{helper}__global__ void {clean_op}_kernel(const float* A, const float* B, float* C, int N) "
+            f"__global__ void {clean_op}_kernel(const float* A, const float* B, float* C, int N) "
             f"{{\n    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {{\n      "
             f"  C[id] = {expr};\n    }}\n}}\n"
         )
     params = ", ".join([f"const float* in_{i}" for i in range(len(inps))])
-    call_args = ", ".join([f"in_{i}[id]" for i in range(len(inps))])
-    fn_params = ", ".join([f"float in{i}" for i in range(len(inps))])
-    expr = scalar_expr or ROCM_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op({call_args})")
-    helper = (
-        f"__device__ inline float {clean_op}_op({fn_params}) {{ return in0; }}\n"
-        if clean_op not in ROCM_SYNTH_MATH_MAP and not scalar_expr
-        else ""
-    )
     return (
-        f"{helper}__global__ void {clean_op}_kernel({params}, float* C, int N) {{\n    int id = "
+        f"__global__ void {clean_op}_kernel({params}, float* C, int N) {{\n    int id = "
         f"hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {{\n        C[id] = {expr};"
         f"\n    }}\n}}\n"
     )

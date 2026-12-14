@@ -189,7 +189,11 @@ def test_onehot_infer_shape() -> None:
 
 
 def test_activations_non_eager_mode() -> None:
-    """Verify the behavior and output invariants of test activations non eager mode."""
+    """Verify non-eager activation tracing emits Tensor(ProxyTensor(...)) for softmax, log_softmax, and sigmoid."""
+    from ml_switcheroo_compiler.core.dtype import DType
+    from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+    from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, TracerSession
+
     config.eager_mode = False
 
     class DummyNode(MockTensorStub):
@@ -204,20 +208,28 @@ def test_activations_non_eager_mode() -> None:
 
         shape_metadata = DummyShape()
 
-    res = softmax(DummyNode())
-    assert str(res).startswith("softmax")
+    with TracerSession(name="ActTrace"):
+        x_traced = Tensor(ProxyTensor("x_0", (2, 4), "float32"), TensorConfig((2, 4), DType.Float32, None))
+        res_sm = softmax(x_traced, axis=-1)
+        assert isinstance(res_sm, Tensor)
+        assert isinstance(res_sm.data, ProxyTensor)
+        assert tuple(res_sm.shape) == (2, 4)
 
-    res = log_softmax(DummyNode())
-    assert str(res).startswith("logsoftmax")
+        res_lsm = log_softmax(x_traced, axis=-1)
+        assert isinstance(res_lsm, Tensor)
+        assert isinstance(res_lsm.data, ProxyTensor)
+        assert tuple(res_lsm.shape) == (2, 4)
 
-    res = sigmoid(DummyNode())
-    assert tuple(res.shape) == ()
+        res_sig = sigmoid(x_traced)
+        assert isinstance(res_sig, Tensor)
+        assert isinstance(res_sig.data, ProxyTensor)
+        assert tuple(res_sig.shape) == (2, 4)
 
-    res = one_hot(DummyNode(), 5)
-    assert str(res).startswith("onehot")
+    res_oh = one_hot(DummyNode(), 5)
+    assert str(res_oh).startswith("onehot")
 
-    res = rrelu(DummyNode())
-    assert str(res).startswith("rrelu")
+    res_rr = rrelu(DummyNode())
+    assert str(res_rr).startswith("rrelu")
 
 
 def test_activations_infer_shape_missing() -> None:

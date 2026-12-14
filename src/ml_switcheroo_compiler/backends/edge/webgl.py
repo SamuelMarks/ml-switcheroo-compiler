@@ -390,6 +390,9 @@ class WebGLCodeGenerator(BaseGenerator):
         Returns:
             str: Generated JS code.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+
+        self.graph = lower_graph_for_backend(self.graph, "edge_webgl")
         js: list[str] = [self.config.js_orchestration.get("init", "")]
         js.append(self.config.js_orchestration.get("create_program", ""))
         js.append(self.config.js_orchestration.get("create_texture", ""))
@@ -412,12 +415,17 @@ class WebGLCodeGenerator(BaseGenerator):
             if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) == "Input":
                 input_map[coerce_str(adapt_backend_module(node).get_symbol("id", ""))] = input_idx
                 input_idx += 1
+        if not input_map:
+            raw_inps = adapt_backend_module(self.graph).get_symbol("inputs", []) or []
+            for inp_name in raw_inps if isinstance(raw_inps, (list, tuple)) else []:
+                input_map[str(inp_name)] = input_idx
+                input_idx += 1
 
         last_width: int = 32
         last_height: int = 32
 
         for node in _graph_nodes_map(self.graph).values():
-            if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) == "Input":
+            if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) in ("Input", "Output"):
                 continue
 
             last_width, last_height = self._emit_node(node, input_map, js)

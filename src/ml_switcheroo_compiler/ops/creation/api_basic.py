@@ -17,6 +17,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.tracing.builder import TracingNodeBuilder
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
@@ -431,7 +432,8 @@ def zeros(
     concrete_shape = tuple(coerce_int(d) for d in unpacked_shape if isinstance(d, int))
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Zeros",
             concrete_shape,
             dtype=_dtype_to_str(dtype),
@@ -461,7 +463,8 @@ def ones(
     concrete_shape = tuple(coerce_int(d) for d in unpacked_shape if isinstance(d, int))
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Ones",
             concrete_shape,
             dtype=_dtype_to_str(dtype),
@@ -517,7 +520,7 @@ def _full_eager(shape: tuple[int, ...], fill_value: OpValue, dtype: DType, devic
         Tensor: Computed `Tensor` output.
     """
     dt_val = _dtype_to_str(dtype)
-    data = get_active_backend().execute_op("Full", shape, fill_value, dtype=dt_val)
+    data = execute_eager_backend_op(get_active_backend(), "Full", shape, fill_value, dtype=dt_val)
     return Tensor(data, TensorConfig(shape, dtype, device))
 
 
@@ -575,7 +578,8 @@ def zeros_like(
     dtype = dtype or input.dtype
     device = device or input.device
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Zeros_like",
             input.data,
             dtype=_dtype_to_str(dtype),
@@ -602,7 +606,8 @@ def ones_like(
     dtype = dtype or input.dtype
     device = device or input.device
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Ones_like",
             input.data,
             dtype=_dtype_to_str(dtype),
@@ -631,7 +636,8 @@ def full_like(
     dtype = dtype or input.dtype
     device = device or input.device
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Full_like",
             input.data,
             fill_value,
@@ -669,7 +675,8 @@ def empty(
     concrete_shape = tuple(coerce_int(d) for d in unpacked_shape if isinstance(d, int))
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Empty",
             concrete_shape,
             dtype=_dtype_to_str(dtype),
@@ -748,7 +755,8 @@ def frombuffer(
     """
     dtype = dtype or config.default_float_dtype
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Frombuffer",
             buffer,
             dtype=_dtype_to_str(dtype),

@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import multiply, subtract
 from ml_switcheroo_compiler.ops.creation.api import arange
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.api import expand_dims
 from ml_switcheroo_compiler.ops.shape.joining import concatenate
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -57,7 +58,8 @@ def rope(
         The tensor with RoPE applied.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Rope",
             extract_data(input),
             axis=axis,

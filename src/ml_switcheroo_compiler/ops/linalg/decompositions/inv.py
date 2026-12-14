@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.constants import MATRIX_RANK
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeProtocol, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node, _extract_linalg_shape
 
 if typing.TYPE_CHECKING:
@@ -116,7 +117,7 @@ def inv(input: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Inv", input.data)
+        data = execute_eager_backend_op(backend, "Inv", input.data)
         arr = backend.array(data)
         return Tensor(arr, TensorConfig(extract_shape(arr), input.dtype, input.device))
     return _emit_linalg_node("Inv", [input], {}, [input.shape], [input.dtype])
@@ -136,7 +137,7 @@ def inv_ex(input: Tensor, check_errors: bool = False) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        inv_out, info = unpack_pair(backend.execute_op("InvEx", input.data, check_errors=check_errors))
+        inv_out, info = unpack_pair(execute_eager_backend_op(backend, "InvEx", input.data, check_errors=check_errors))
         return (
             Tensor(inv_out, TensorConfig(extract_shape(inv_out), input.dtype, input.device)),
             Tensor(info, TensorConfig(extract_shape(info), "int32", input.device)),
@@ -160,7 +161,7 @@ def pinv(input: Tensor, rcond: float = 1e-15) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Pinv", input.data, rcond=rcond)
+        data = execute_eager_backend_op(backend, "Pinv", input.data, rcond=rcond)
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     return _emit_linalg_node("Pinv", [input], {"rcond": rcond}, [input.shape], [input.dtype])
 
@@ -179,7 +180,7 @@ def tri_inv(a: Tensor, lower: bool = False) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("TriInv", a.data, lower=lower)
+        data = execute_eager_backend_op(backend, "TriInv", a.data, lower=lower)
         return Tensor(data, TensorConfig(a.shape, a.dtype, a.device))
     return _emit_linalg_node(
         "TriInv",

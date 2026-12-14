@@ -41,9 +41,21 @@ operations:
   bitwise_xor:
     scalar_expr: (float)((int)in0_val ^ (int)in1_val)
     template: binary
+  cast:
+    scalar_expr: in0_val
+    template: unary
   cbrt:
     scalar_expr: std::cbrt(in0_val)
     template: unary
+  identity:
+    scalar_expr: in0_val
+    template: unary
+  max:
+    scalar_expr: std::max(in0_val, in1_val)
+    template: binary
+  where:
+    scalar_expr: '(in0_val != 0.0f) ? in1_val : in2_val'
+    template: ternary
   ceil:
     scalar_expr: std::ceil(in0_val)
     template: unary

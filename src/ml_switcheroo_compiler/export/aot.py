@@ -393,10 +393,11 @@ def _trace_function_graph(
         LogicalGraph | None: Optimized graph if tracing succeeded with outputs, else None.
     """
     tape = TracerTape()
+    was_eager = config.eager_mode
+    config.eager_mode = False
     tape.start_tracing()
-    proxy_args = _prepare_proxy_args(args)
-
     try:
+        proxy_args = _prepare_proxy_args(args)
         _callable_fn_2 = require_variadic_callable(fn, "export.aot", "_trace_and_optimize")
         out = _callable_fn_2(*proxy_args, **kw)
         _capture_outputs(out)
@@ -413,6 +414,8 @@ def _trace_function_graph(
     ):
         tape.stop_tracing()
         return None
+    finally:
+        config.eager_mode = was_eager
 
     graph = tape.stop_tracing()
     if not graph or not graph.outputs:
@@ -618,7 +621,7 @@ def _compile_with_generator_instance(
     """
     from ml_switcheroo_compiler.core.errors import CompilationError
 
-    strict = bool(kwargs.get("strict", False))
+    strict = bool(kwargs.get("strict", True))
 
     try:
         _callable_fn_5 = require_variadic_callable(generator_cls, "export.aot", "generator_cls")
@@ -667,17 +670,25 @@ def _compile_with_generator_instance(
     return _execute_generated_code(code, generator_cls, backend, key, strict, fn, args, kw)
 
 
-def compile_function(fn: OpValue, backend: str = "numpy", **kwargs: IRAttrValue) -> OpValue:
+def compile_function(
+    fn: OpValue,
+    backend: str = "numpy",
+    strict: bool = True,
+    **kwargs: IRAttrValue,
+) -> OpValue:
     """Compile a Python function into an optimized backend execution callable.
 
     Args:
         fn (OpValue): Function to trace and compile.
         backend (str): Target backend name.
-        **kwargs (IRAttrValue): Additional compilation options (e.g., `strict=True`).
+        strict (bool): When ``True`` (default), raise ``CompilationError`` on tracing, backend, or execution
+            failure instead of silently falling back to eager mode.
+        **kwargs (IRAttrValue): Additional compilation options.
 
     Returns:
         OpValue: Compiled callable wrapper.
     """
+    compile_kwargs: dict[str, IRAttrValue] = {**kwargs, "strict": strict}
 
     def compiled_wrapper(*args: OpValue, **kw: IRAttrValue) -> OpValue:
         """Trace and compile `fn` on first call for a given input signature.
@@ -687,33 +698,35 @@ def compile_function(fn: OpValue, backend: str = "numpy", **kwargs: IRAttrValue)
             **kw (IRAttrValue): Keyword arguments for `fn`.
 
         Returns:
-            OpValue: Evaluated output of the compiled (or fallback eager) function.
+            OpValue: Evaluated output of the compiled (or explicit non-strict fallback) function.
 
         Raises:
-            CompilationError: If compilation or binary verification fails in `compiled_wrapper`.
+            CompilationError: If strict mode is enabled and tracing, compilation, or execution fails.
         """
+        from ml_switcheroo_compiler.core.errors import CompilationError
+
         key = _build_signature_key(fn, backend, args)
         if key in _COMPILATION_CACHE:
             return _COMPILATION_CACHE[key](*args, **kw)
 
         graph = _trace_function_graph(fn, args, kw)
         if graph is None:
+            if strict:
+                raise CompilationError("Failed to trace function into a valid LogicalGraph.")
             return _fallback_eager(fn, args, kw)
 
         try:
             generator_cls = BackendRegistry.get(backend)
         except ValueError as e:
-            if kwargs.get("strict", False):
-                from ml_switcheroo_compiler.core.errors import CompilationError
-
+            if strict:
                 raise CompilationError(f"Target backend '{backend}' not found: {e}") from e
             return _fallback_eager(fn, args, kw)
 
-        static_fn = _try_static_compile_aot(generator_cls, graph, kwargs)
+        static_fn = _try_static_compile_aot(generator_cls, graph, compile_kwargs)
         if static_fn is not None:
             _COMPILATION_CACHE[key] = static_fn
             return static_fn(*args, **kw)
 
-        return _compile_with_generator_instance(generator_cls, graph, backend, key, kwargs, fn, args, kw)
+        return _compile_with_generator_instance(generator_cls, graph, backend, key, compile_kwargs, fn, args, kw)
 
     return compiled_wrapper

@@ -63,6 +63,31 @@ from ml_switcheroo_compiler.ir.core import as_opt_graph
 class CppGenerator(_CppGenDispatch):
     """High-performance C++17 backend generator compiling kernels via system compilers (clang++/g++)."""
 
+    def _emit_undeclared_graph_inputs(self, graph_to_use: IRGraph) -> int:
+        """Emit ``NDArrayView`` declarations for ``graph_to_use.inputs`` lacking explicit ``Input`` nodes.
+
+        Args:
+            graph_to_use (IRGraph): Target lowered computation graph.
+
+        Returns:
+            int: Next available input buffer index.
+        """
+        inp_idx = 0
+        declared_inputs: set[str] = {n.id for n in graph_to_use.nodes.values() if n.op_type == "Input"}
+        for raw_inp in graph_to_use.inputs:
+            if raw_inp not in declared_inputs:
+                spec = graph_to_use.input_specs.get(raw_inp)
+                dims = [int(d) if isinstance(d, int) else 1 for d in spec.shape] if spec is not None else [1]
+                shape_str = "{" + ",".join(map(str, dims or [1])) + "}"
+                self.lines.append(f"    NDArrayView<float> {raw_inp}({shape_str}); // Input")
+                self.lines.append(f"    if (inputs && inputs[{inp_idx}]) {{")
+                self.lines.append(
+                    f"        std::memcpy({raw_inp}.data.data(), inputs[{inp_idx}], {raw_inp}.size() * sizeof(float));"
+                )
+                self.lines.append("    }")
+                inp_idx += 1
+        return inp_idx
+
     def generate(self, graph: IRGraph | None = None) -> str:
         """Generate C++ code from an IR graph.
 
@@ -86,8 +111,17 @@ class CppGenerator(_CppGenDispatch):
         graph_to_use: IRGraph | None = graph if graph is not None else self.graph
         if not graph_to_use:
             graph_to_use = IRGraph()
+        else:
+            from ml_switcheroo_compiler.transforms.passes.decompose_composite_nn import (
+                canonicalize_op_names_pass,
+                decompose_composite_nn_ops_pass,
+            )
 
-        # Determine maximum memory offset required
+            graph_to_use = decompose_composite_nn_ops_pass(
+                canonicalize_op_names_pass(graph_to_use, target_backend="llvm_cpp"),
+                capability_bundle="llvm_cpp",
+            )
+
         max_offset: int = 0
         for node in graph_to_use.nodes.values():
             raw_offset = node.attributes.get("buffer_offset")
@@ -101,7 +135,7 @@ class CppGenerator(_CppGenDispatch):
             self.lines.append(f"    // Allocate global arena buffer of size {max_offset} bytes")
             self.lines.append(f"    AlignedBuffer<uint8_t> global_arena({max_offset});")
 
-        inp_idx = 0
+        inp_idx = self._emit_undeclared_graph_inputs(graph_to_use)
         for _, node in graph_to_use.nodes.items():
             if node.op_type == "Input":
                 self._visit_node(node, graph_to_use)
@@ -257,7 +291,7 @@ class CppGenerator(_CppGenDispatch):
             out_shape_str: str = "{" + ",".join(map(str, self._get_shape(node))) + "}"
             self.lines.append(f"    NDArrayView<float> {node.id}({out_shape_str}{offset_str}); // Input")
             return
-        if op == "Constant":
+        if op in ("Constant", "Parameter"):
             raw_val = node.attributes.get("value", 0.0)
             val: float = float(raw_val) if isinstance(raw_val, (int, float, str)) else 0.0
             out_shape_str = "{" + ",".join(map(str, self._get_shape(node))) + "}"

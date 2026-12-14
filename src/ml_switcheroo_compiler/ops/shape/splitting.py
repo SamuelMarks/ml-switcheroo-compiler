@@ -22,6 +22,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node, _extract_shape_dtype
 from ml_switcheroo_compiler.tracing import builder
 
@@ -85,6 +86,94 @@ def _validate_split_axis(input: OpValue, axis: int) -> OpValue:  #
 # pylint: disable=too-many-locals
 
 
+def _compute_even_split_shapes(
+    in_shape: Sequence[int | str],
+    split_size: int,
+    axis: int,
+    num_splits: int,
+) -> list[tuple[int | str, ...]]:
+    """Compute exact per-output shapes for an even ``Split`` along ``axis``.
+
+    Args:
+        in_shape (Sequence[int | str]): Input tensor shape (preserving symbolic tokens).
+        split_size (int): Requested split size or section count.
+        axis (int): Split axis (positive or negative).
+        num_splits (int): Number of output chunks.
+
+    Returns:
+        list[tuple[int | str, ...]]: Per-output shape tuples of length ``num_splits``.
+    """
+    count = max(1, num_splits)
+    if not in_shape:
+        return [() for _ in range(count)]
+    rank = len(in_shape)
+    norm_axis = axis if axis >= 0 else axis + rank
+    if not 0 <= norm_axis < rank:
+        return [tuple(in_shape) for _ in range(count)]
+
+    axis_dim = in_shape[norm_axis]
+    out_shapes: list[tuple[int | str, ...]] = []
+    if isinstance(axis_dim, int) and not isinstance(axis_dim, bool):
+        base, rem = divmod(axis_dim, count)
+        for idx in range(count):
+            chunk_dim: int | str = base + (1 if idx < rem else 0)
+            out_shapes.append(tuple(in_shape[:norm_axis]) + (chunk_dim,) + tuple(in_shape[norm_axis + 1 :]))
+        return out_shapes
+
+    sym_dim: int | str = split_size if split_size > 0 else f"({axis_dim} // {count})"
+    return [tuple(in_shape[:norm_axis]) + (sym_dim,) + tuple(in_shape[norm_axis + 1 :]) for _ in range(count)]
+
+
+def _compute_section_split_shapes(
+    in_shape: Sequence[int | str],
+    sections: Sequence[int],
+    axis: int,
+    num_splits: int,
+) -> list[tuple[int | str, ...]]:
+    """Compute exact per-output shapes for a section-indexed ``Split`` along ``axis``.
+
+    Args:
+        in_shape (Sequence[int | str]): Input tensor shape (preserving symbolic tokens).
+        sections (Sequence[int]): Split indices or explicit chunk sizes.
+        axis (int): Split axis (positive or negative).
+        num_splits (int): Number of output chunks.
+
+    Returns:
+        list[tuple[int | str, ...]]: Per-output shape tuples of length ``num_splits``.
+    """
+    count = max(1, num_splits)
+    if not in_shape:
+        return [() for _ in range(count)]
+    rank = len(in_shape)
+    norm_axis = axis if axis >= 0 else axis + rank
+    if not 0 <= norm_axis < rank:
+        return [tuple(in_shape) for _ in range(count)]
+
+    axis_dim = in_shape[norm_axis]
+    if len(sections) == count:
+        chunk_dims: list[int | str] = [int(s) for s in sections]
+    elif isinstance(axis_dim, int) and not isinstance(axis_dim, bool):
+        bounds = [0, *[int(s) for s in sections], axis_dim]
+        chunk_dims = [max(0, b - a) for a, b in zip(bounds, bounds[1:])]
+    else:
+        chunk_dims = [f"split_{idx}" for idx in range(count)]
+    return [tuple(in_shape[:norm_axis]) + (dim_val,) + tuple(in_shape[norm_axis + 1 :]) for dim_val in chunk_dims]
+
+
+def _extract_raw_split_shape(inp: OpValue) -> tuple[int | str, ...]:
+    """Extract input shape preserving symbolic ``ShapeDim`` tokens when available.
+
+    Args:
+        inp (OpValue): Input tensor or shape-bearing value.
+
+    Returns:
+        tuple[int | str, ...]: Shape tuple with concrete ``int`` or symbolic ``str`` dimensions.
+    """
+    if isinstance(inp, Tensor):
+        return tuple(d if isinstance(d, int) and not isinstance(d, bool) else str(d) for d in inp.shape)
+    return extract_shape(inp)
+
+
 def _split_even(input: OpValue, split_size: int, axis: int, num_splits: int) -> OpValue:
     """Handle splitting when an integer split_size_or_sections is provided.
 
@@ -100,28 +189,23 @@ def _split_even(input: OpValue, split_size: int, axis: int, num_splits: int) -> 
     if config.eager_mode:
         backend = get_active_backend()
         input_data = extract_data(input)
-        datas = backend.execute_op("Split", input_data, split_size, axis=axis)
+        datas = execute_eager_backend_op(backend, "Split", input_data, split_size, axis=axis)
         input_dtype = _extract_shape_dtype(input, _extract_shape_dtype(backend.array(input_data), None))
         input_device = extract_device(input, config.default_device)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), input_dtype, input_device)) for d in coerce_operand_list(datas)
         )
 
-    inputs = [input]
-    out_shape = extract_shape(inputs[0]) if len(inputs) > 0 else ()
-    node = _emit_shape_node(
+    in_shape = _extract_raw_split_shape(input)
+    out_shapes = _compute_even_split_shapes(in_shape, split_size, axis, num_splits)
+    out_dtype = _extract_shape_dtype(input, DType.Float32) or DType.Float32
+    return builder.TracingNodeBuilder.emit_multi_output_tracing_node(
         "Split",
-        inputs,
-        {"split_size_or_sections": split_size, "axis": axis},
-        out_shape,
-        _extract_shape_dtype(inputs[0], DType.Float32) if len(inputs) > 0 else DType.Float32,
+        [input],
+        {"axis": axis, "num_outputs": len(out_shapes)},
+        out_shapes,
+        out_dtype=out_dtype,
     )
-
-    out_tensors = []
-    for i in range(num_splits):
-        item_node = builder.TracingNodeBuilder.emit_tracing_node("GetItem", node, output_index=i, key=str(i))
-        out_tensors.append(item_node)
-    return tuple(out_tensors)
 
 
 def _split_sections(  # pylint: disable=too-many-locals
@@ -144,28 +228,23 @@ def _split_sections(  # pylint: disable=too-many-locals
     if config.eager_mode:
         backend = get_active_backend()
         input_data = extract_data(input)
-        datas = backend.execute_op("Split", input_data, sections, axis=axis)
+        datas = execute_eager_backend_op(backend, "Split", input_data, sections, axis=axis)
         input_dtype = _extract_shape_dtype(input, _extract_shape_dtype(backend.array(input_data), None))
         input_device = extract_device(input, config.default_device)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), input_dtype, input_device)) for d in coerce_operand_list(datas)
         )
 
-    inputs = [input]
-    out_shape = extract_shape(inputs[0]) if len(inputs) > 0 else ()
-    node = _emit_shape_node(
+    in_shape = _extract_raw_split_shape(input)
+    out_shapes = _compute_section_split_shapes(in_shape, sections, axis, num_splits)
+    out_dtype = _extract_shape_dtype(input, DType.Float32) or DType.Float32
+    return builder.TracingNodeBuilder.emit_multi_output_tracing_node(
         "Split",
-        inputs,
-        {"split_size_or_sections": sections, "axis": axis},
-        out_shape,
-        _extract_shape_dtype(inputs[0], DType.Float32) if len(inputs) > 0 else DType.Float32,
+        [input],
+        {"axis": axis, "num_outputs": len(out_shapes)},
+        out_shapes,
+        out_dtype=out_dtype,
     )
-
-    out_tensors = []
-    for i in range(num_splits):
-        item_node = builder.TracingNodeBuilder.emit_tracing_node("GetItem", node, output_index=i, key=str(i))
-        out_tensors.append(item_node)
-    return tuple(out_tensors)
 
 
 def split(
@@ -206,9 +285,9 @@ def unstack(input: OpValue, axis: int = 0) -> OpValue:
         act_backend = get_active_backend()
         in_data = extract_data(input)
         datas = (
-            act_backend.execute_op("Unstack", in_data, axis=axis)
+            execute_eager_backend_op(act_backend, "Unstack", in_data, axis=axis)
             if isinstance(backend, _UnstackBackendProtocol)
-            else act_backend.execute_op("Moveaxis", in_data, axis, 0)
+            else execute_eager_backend_op(act_backend, "Moveaxis", in_data, axis, 0)
         )
         input_dtype = _extract_shape_dtype(input, _extract_shape_dtype(act_backend.array(in_data), None))
         input_device = extract_device(input, config.default_device)
@@ -254,7 +333,7 @@ def array_split(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        datas = backend.execute_op("ArraySplit", extract_data(ary), indices_or_sections, axis=axis)
+        datas = execute_eager_backend_op(backend, "ArraySplit", extract_data(ary), indices_or_sections, axis=axis)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), _extract_shape_dtype(ary, None), extract_device(ary, None)))
             for d in coerce_operand_list(datas)
@@ -282,7 +361,7 @@ def vsplit(ary: OpValue, indices_or_sections: int | Sequence[int]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        datas = backend.execute_op("Vsplit", extract_data(ary), indices_or_sections)
+        datas = execute_eager_backend_op(backend, "Vsplit", extract_data(ary), indices_or_sections)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), _extract_shape_dtype(ary, None), extract_device(ary, None)))
             for d in coerce_operand_list(datas)
@@ -326,7 +405,7 @@ def hsplit(ary: OpValue, indices_or_sections: int | Sequence[int]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        datas = backend.execute_op("Hsplit", extract_data(ary), indices_or_sections)
+        datas = execute_eager_backend_op(backend, "Hsplit", extract_data(ary), indices_or_sections)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), _extract_shape_dtype(ary, None), extract_device(ary, None)))
             for d in coerce_operand_list(datas)
@@ -368,7 +447,7 @@ def dsplit(ary: OpValue, indices_or_sections: int | Sequence[int]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        datas = backend.execute_op("Dsplit", extract_data(ary), indices_or_sections)
+        datas = execute_eager_backend_op(backend, "Dsplit", extract_data(ary), indices_or_sections)
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), _extract_shape_dtype(ary, None), extract_device(ary, None)))
             for d in coerce_operand_list(datas)

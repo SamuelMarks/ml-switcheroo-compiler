@@ -120,22 +120,7 @@ def test_getitem_indexerror() -> None:
     orig = config.eager_mode
     config.eager_mode = False
 
-    class FakeProxy:
-        """Test class FakeProxy."""
-
-        data = None
-
-        def __index__(self) -> int:
-            """Test function __index__.
-
-            Returns:
-                int: Unreachable return annotation.
-
-            Raises:
-                IndexError: When raised during `__index__` (only integers).
-            """
-            raise IndexError("only integers")
-
+    t_1d = Tensor([1, 2], TensorConfig(device=Device("cpu"), dtype=DType("float32"), shape=(2,)))
     import ml_switcheroo_compiler.tracing.state as state
 
     orig_tracing = state.global_tracing_state.is_tracing
@@ -143,8 +128,11 @@ def test_getitem_indexerror() -> None:
     orig_add_node = state.global_tracing_state.add_node
     pytest.MonkeyPatch().setattr(state.global_tracing_state, "add_node", lambda node: None, raising=False)
     try:
-        res = t[FakeProxy()]
+        res = t_1d[0]
         assert res is not None
+        assert tuple(res.shape) == ()
+        with pytest.raises(IndexError, match="too many indices for array"):
+            _ = t[0]
     finally:
         config.eager_mode = orig
         state.global_tracing_state.is_tracing = orig_tracing

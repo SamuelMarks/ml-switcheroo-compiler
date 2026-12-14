@@ -20,6 +20,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.shape import broadcast_shapes as _bs
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 ShapeHolder = namedtuple("ShapeHolder", ["shape"])
 
@@ -743,7 +744,7 @@ def clip(x: OpValue, min_val: OpValue = None, max_val: OpValue = None, **kwargs:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Clip", x, min=min_val, max=max_val, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Clip", x, min=min_val, max=max_val, **kwargs)
     from ml_switcheroo_compiler.ops.base import emit_ir_node
 
     kwargs["a_min"] = min_val

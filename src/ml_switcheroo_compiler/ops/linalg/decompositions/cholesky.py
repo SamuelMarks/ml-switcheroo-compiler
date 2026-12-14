@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node, _extract_linalg_shape
 
 if typing.TYPE_CHECKING:
@@ -48,7 +49,7 @@ def cholesky(input: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Cholesky", input.data)
+        data = execute_eager_backend_op(backend, "Cholesky", input.data)
         arr = backend.array(data)
         return Tensor(arr, TensorConfig(extract_shape(arr), input.dtype, input.device))
     return _emit_linalg_node("Cholesky", [input], {}, [input.shape], [input.dtype])
@@ -92,7 +93,7 @@ def cholesky_ex(input: Tensor, check_errors: bool = False) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        L, info = unpack_pair(backend.execute_op("CholeskyEx", input.data, check_errors=check_errors))
+        L, info = unpack_pair(execute_eager_backend_op(backend, "CholeskyEx", input.data, check_errors=check_errors))
         return (
             Tensor(L, TensorConfig(extract_shape(L), input.dtype, input.device)),
             Tensor(info, TensorConfig(extract_shape(info), "int32", input.device)),

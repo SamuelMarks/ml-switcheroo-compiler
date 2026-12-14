@@ -9,6 +9,7 @@ import pydantic
 
 from ml_switcheroo_compiler.backends.registry import unpack_pair
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 if typing.TYPE_CHECKING:
     pass
@@ -58,7 +59,7 @@ def string_to_hash(input_tensor: Tensor, num_buckets: int) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringToHash", input_tensor.data, num_buckets=num_buckets)
+        data = execute_eager_backend_op(backend, "StringToHash", input_tensor.data, num_buckets=num_buckets)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -86,7 +87,7 @@ def regex_replace(input_tensor: Tensor, pattern: str, rewrite: str) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RegexReplace", input_tensor.data, pattern=pattern, rewrite=rewrite)
+        data = execute_eager_backend_op(backend, "RegexReplace", input_tensor.data, pattern=pattern, rewrite=rewrite)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -113,7 +114,7 @@ def regex_full_match(input_tensor: Tensor, pattern: str) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RegexFullMatch", input_tensor.data, pattern=pattern)
+        data = execute_eager_backend_op(backend, "RegexFullMatch", input_tensor.data, pattern=pattern)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -140,7 +141,7 @@ def string_join(inputs: list[Tensor], separator: str = "") -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringJoin", [t.data for t in inputs], separator=separator)
+        data = execute_eager_backend_op(backend, "StringJoin", [t.data for t in inputs], separator=separator)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -166,7 +167,7 @@ def string_length(input_tensor: Tensor) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringLength", input_tensor.data)
+        data = execute_eager_backend_op(backend, "StringLength", input_tensor.data)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -194,7 +195,7 @@ def string_substr(input_tensor: Tensor, pos: int, len: int) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringSubstr", input_tensor.data, pos=pos, len=len)
+        data = execute_eager_backend_op(backend, "StringSubstr", input_tensor.data, pos=pos, len=len)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -220,7 +221,9 @@ def _string_split_eager(input_tensor: Tensor, delimiter: str) -> OpValue:
         tuple: Computed `tuple` output.
     """
     backend = get_active_backend()
-    tokens, lengths = unpack_pair(backend.execute_op("StringSplit", input_tensor.data, delimiter=delimiter))
+    tokens, lengths = unpack_pair(
+        execute_eager_backend_op(backend, "StringSplit", input_tensor.data, delimiter=delimiter)
+    )
     tokens_arr = backend.array(tokens)
     lengths_arr = backend.array(lengths)
     return (
@@ -303,7 +306,7 @@ def lookup(input_tensor: Tensor, vocabulary: Tensor) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Lookup", input_tensor.data, vocabulary=vocabulary.data)
+        data = execute_eager_backend_op(backend, "Lookup", input_tensor.data, vocabulary=vocabulary.data)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -330,7 +333,7 @@ def text_vectorization(input_tensor: Tensor, **kwargs: OpValue) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("TextVectorization", input_tensor.data, **kwargs)
+        data = execute_eager_backend_op(backend, "TextVectorization", input_tensor.data, **kwargs)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -357,7 +360,7 @@ def string_to_number(input_tensor: Tensor, dtype: DType = DType.Float32) -> OpVa
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringToNumber", input_tensor.data, dtype=dtype)
+        data = execute_eager_backend_op(backend, "StringToNumber", input_tensor.data, dtype=dtype)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -383,7 +386,7 @@ def string_lower(input_tensor: Tensor) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringLower", input_tensor.data)
+        data = execute_eager_backend_op(backend, "StringLower", input_tensor.data)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -409,7 +412,7 @@ def string_upper(input_tensor: Tensor) -> OpValue:
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("StringUpper", input_tensor.data)
+        data = execute_eager_backend_op(backend, "StringUpper", input_tensor.data)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -437,7 +440,7 @@ def edit_distance(hypothesis: Tensor, truth: Tensor, normalize: bool = True) -> 
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("EditDistance", hypothesis.data, truth.data, normalize=normalize)
+        data = execute_eager_backend_op(backend, "EditDistance", hypothesis.data, truth.data, normalize=normalize)
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -487,7 +490,7 @@ def as_string(
     kwargs = _as_string_config_to_dict(config)
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AsString", input_tensor.data, **kwargs)
+        data = execute_eager_backend_op(backend, "AsString", input_tensor.data, **kwargs)
         arr = backend.array(data)
         return Tensor(
             arr,

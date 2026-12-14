@@ -295,6 +295,8 @@ scalars:
   lessequal: "return (a <= b) ? 1.0f : 0.0f;"
   floordivide: "return std::floor(a / b);"
   power: "return std::pow(a, b);"
+  pow: "return std::pow(a, b);"
+  identity: "return a;"
   sign: "return (a > 0.0f) ? 1.0f : ((a < 0.0f) ? -1.0f : 0.0f);"
   ceil: "return std::ceil(a);"
   floor: "return std::floor(a);"

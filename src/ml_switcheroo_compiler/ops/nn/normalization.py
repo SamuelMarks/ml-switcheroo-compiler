@@ -31,6 +31,7 @@ from ml_switcheroo_compiler.ops.base import register_op
 from ml_switcheroo_compiler.ops.binary import add, divide, power, subtract
 from ml_switcheroo_compiler.ops.configs import WindowConfig
 from ml_switcheroo_compiler.ops.creation import full_like
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.normalization.basic import GroupNorm
 from ml_switcheroo_compiler.ops.reductions import (
     mean,
@@ -316,7 +317,9 @@ def normalize_moments(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("NormalizeMoments", counts, mean_ss, variance_ss, shift, name=name)
+        return execute_eager_backend_op(
+            get_active_backend(), "NormalizeMoments", counts, mean_ss, variance_ss, shift, name=name
+        )
     import uuid
 
     from ml_switcheroo_ir import LogicalNode
@@ -372,8 +375,8 @@ def sufficient_statistics(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op(
-            "SufficientStatistics", x, axes, shift=shift, keepdims=keepdims, name=name
+        return execute_eager_backend_op(
+            get_active_backend(), "SufficientStatistics", x, axes, shift=shift, keepdims=keepdims, name=name
         )
     import uuid
 
@@ -439,8 +442,8 @@ def weighted_moments(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op(
-            "WeightedMoments", x, axes, frequency_weights, name=name, keepdims=keepdims
+        return execute_eager_backend_op(
+            get_active_backend(), "WeightedMoments", x, axes, frequency_weights, name=name, keepdims=keepdims
         )
     import uuid
 

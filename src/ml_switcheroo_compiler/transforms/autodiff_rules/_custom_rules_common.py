@@ -107,7 +107,13 @@ def _node_shape_meta(graph: IRGraph, node_id: str) -> tuple[int, ...]:
     return tuple(int(d) for d in target.shape_metadata if isinstance(d, int))
 
 
-for op_name in [
+_ZERO_GRAD_OPS: tuple[str, ...] = (
+    "FullLike",
+    "OnesLike",
+    "Zeros",
+    "Ones",
+    "Arange",
+    "OneHot",
     "CudaKernel",
     "MetalKernel",
     "PrecompiledCudaKernel",
@@ -147,9 +153,14 @@ for op_name in [
     "Ifftshift",
     "Hfft",
     "Rfftfreq",
-]:
+)
+
+for op_name in _ZERO_GRAD_OPS:
     register_vjp(op_name)(make_zero_vjp(op_name))
     register_jvp(op_name)(make_zero_jvp(op_name))
+
+# ZerosLike JVP is registered explicitly in _custom_rules_indexing_loss.py; register its zero VJP here.
+register_vjp("ZerosLike")(make_zero_vjp("ZerosLike"))
 
 
 def _inline_subgraph(

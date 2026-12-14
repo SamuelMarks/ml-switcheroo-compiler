@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, extract_device, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import (
     _emit_linalg_node,
     _extract_linalg_dtype,
@@ -104,7 +105,9 @@ def eigh(input: Tensor, UPLO: str = "L") -> OpValue:
 
         backend = get_active_backend()
         w, v = unpack_pair(
-            backend.execute_op("Eigh", (input.data if describe_type_name(input) == "Tensor" else input), UPLO=UPLO)
+            execute_eager_backend_op(
+                backend, "Eigh", (input.data if describe_type_name(input) == "Tensor" else input), UPLO=UPLO
+            )
         )
         return (
             Tensor(w, TensorConfig(extract_shape(w), _extract_linalg_dtype(input, None), extract_device(input, None))),
@@ -129,8 +132,8 @@ def eigvalsh(input: Tensor, UPLO: str = "L") -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
-            "Eigvalsh", (input.data if describe_type_name(input) == "Tensor" else input), UPLO=UPLO
+        data = execute_eager_backend_op(
+            backend, "Eigvalsh", (input.data if describe_type_name(input) == "Tensor" else input), UPLO=UPLO
         )
         arr = backend.array(data)
         return Tensor(
@@ -176,7 +179,9 @@ def eigvals(input: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Eigvals", (input.data if describe_type_name(input) == "Tensor" else input))
+        data = execute_eager_backend_op(
+            backend, "Eigvals", (input.data if describe_type_name(input) == "Tensor" else input)
+        )
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -198,7 +203,9 @@ def eig(input: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        w, v = unpack_pair(backend.execute_op("Eig", (input.data if describe_type_name(input) == "Tensor" else input)))
+        w, v = unpack_pair(
+            execute_eager_backend_op(backend, "Eig", (input.data if describe_type_name(input) == "Tensor" else input))
+        )
         return (
             Tensor(w, TensorConfig(extract_shape(w), _extract_linalg_dtype(input, None), extract_device(input, None))),
             Tensor(v, TensorConfig(extract_shape(v), _extract_linalg_dtype(input, None), extract_device(input, None))),

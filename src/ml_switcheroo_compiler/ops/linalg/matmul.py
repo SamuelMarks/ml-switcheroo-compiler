@@ -21,6 +21,7 @@ from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, as_opt_tens
 from ml_switcheroo_compiler.ir.shape_system import matmul_shape
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import add, multiply
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 from .einsum_api import _infer_dot_general_shape
@@ -39,7 +40,8 @@ def matmul(input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Matmul",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (other.data if describe_type_name(other) == "Tensor" else other),
@@ -66,7 +68,8 @@ def dot(input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Dot",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (other.data if describe_type_name(other) == "Tensor" else other),
@@ -94,7 +97,8 @@ def vdot(input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Vdot",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (other.data if describe_type_name(other) == "Tensor" else other),
@@ -122,7 +126,8 @@ def inner(input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Inner",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (other.data if describe_type_name(other) == "Tensor" else other),
@@ -150,7 +155,8 @@ def outer(input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Outer",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (other.data if describe_type_name(other) == "Tensor" else other),
@@ -184,7 +190,8 @@ def dot_general(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "DotGeneral",
             (lhs.data if describe_type_name(lhs) == "Tensor" else lhs),
             (rhs.data if describe_type_name(rhs) == "Tensor" else rhs),
@@ -217,7 +224,8 @@ def convolve(a: OpValue, v: OpValue, mode: str = "full") -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Convolve",
             (extract_data(a) if describe_type_name(a) == "Tensor" else a),
             (extract_data(v) if describe_type_name(v) == "Tensor" else v),
@@ -266,8 +274,8 @@ def multi_dot(arrays: OpValue, name: OpValue = None) -> OpValue:
     first_arr = arr_list[0]
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
-            "MultiDot", [(extract_data(a) if describe_type_name(a) == "Tensor" else a) for a in arr_list]
+        data = execute_eager_backend_op(
+            backend, "MultiDot", [(extract_data(a) if describe_type_name(a) == "Tensor" else a) for a in arr_list]
         )
         return Tensor(
             data,
@@ -290,7 +298,8 @@ def vecdot(x: OpValue, y: OpValue, axis: OpValue = -1, name: OpValue = None) -> 
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Vecdot",
             (extract_data(x) if describe_type_name(x) == "Tensor" else x),
             (extract_data(y) if describe_type_name(y) == "Tensor" else y),
@@ -392,7 +401,7 @@ def block_masked_mm(
         for k in ("mask_out", "mask_lhs", "mask_rhs"):
             if masks.get(k) is not None:
                 kwargs[k] = _unwrap(masks[k])
-        data = backend.execute_op("BlockMaskedMm", _unwrap(a), _unwrap(b), **kwargs)
+        data = execute_eager_backend_op(backend, "BlockMaskedMm", _unwrap(a), _unwrap(b), **kwargs)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), _extract_linalg_dtype(a, None), extract_device(a, None)),
@@ -493,7 +502,7 @@ def gather_mm(
         for k, v in (("lhs_indices", lhs_indices), ("rhs_indices", rhs_indices)):
             if v is not None:
                 kwargs[k] = _unwrap(as_opt_tensor_obj(v))
-        data = backend.execute_op("GatherMm", _unwrap(a), _unwrap(b), **kwargs)
+        data = execute_eager_backend_op(backend, "GatherMm", _unwrap(a), _unwrap(b), **kwargs)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), _extract_linalg_dtype(a, None), extract_device(a, None)),
@@ -546,7 +555,8 @@ def segmented_mm(a: Tensor, b: Tensor, segments: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "SegmentedMm",
             (a.data if describe_type_name(a) == "Tensor" else a),
             (b.data if describe_type_name(b) == "Tensor" else b),

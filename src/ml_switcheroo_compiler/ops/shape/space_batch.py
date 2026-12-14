@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 @register_op("SpaceToBatchND")
@@ -83,7 +84,9 @@ def space_to_batch(input: OpValue, block_size: OpValue, paddings: OpValue, **kwa
     from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("SpaceToBatch", extract_data(input), block_size, paddings, **kwargs)
+        data = execute_eager_backend_op(
+            get_active_backend(), "SpaceToBatch", extract_data(input), block_size, paddings, **kwargs
+        )
         return Tensor(
             data, TensorConfig(extract_shape(data), extract_dtype(input, "float32"), extract_device(input, None))
         )
@@ -117,7 +120,9 @@ def space_to_batch_nd(input: OpValue, block_shape: OpValue, paddings: OpValue, *
     from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("SpaceToBatchND", extract_data(input), block_shape, paddings, **kwargs)
+        data = execute_eager_backend_op(
+            get_active_backend(), "SpaceToBatchND", extract_data(input), block_shape, paddings, **kwargs
+        )
         return Tensor(
             data, TensorConfig(extract_shape(data), extract_dtype(input, "float32"), extract_device(input, None))
         )

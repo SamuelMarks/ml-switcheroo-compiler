@@ -12,6 +12,7 @@ from ml_switcheroo_compiler.core.constants import MATRIX_RANK
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_data
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .api_utils import _emit_reduction_node
 
@@ -73,7 +74,8 @@ def adaptive_avg_pool2d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "AdaptiveAvgPool2D",
             operand.data,
             output_size=output_size,
@@ -109,7 +111,8 @@ def adaptive_max_pool2d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "AdaptiveMaxPool2D",
             operand.data,
             output_size=output_size,
@@ -191,7 +194,8 @@ def fractional_max_pool3d(
     if config.eager_mode:
         backend = get_active_backend()
         data, indices = unpack_pair(
-            backend.execute_op(
+            execute_eager_backend_op(
+                backend,
                 "FractionalMaxPool3D",
                 operand.data,
                 output_size=output_size,
@@ -246,7 +250,8 @@ def adaptive_avg_pool3d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "AdaptiveAvgPool3D",
             operand.data,
             output_size=output_size,
@@ -287,7 +292,8 @@ def adaptive_max_pool3d(
         backend = get_active_backend()
         if return_indices:
             data, indices = unpack_pair(
-                backend.execute_op(
+                execute_eager_backend_op(
+                    backend,
                     "AdaptiveMaxPool3D",
                     operand.data,
                     output_size=output_size,
@@ -298,7 +304,8 @@ def adaptive_max_pool3d(
                 backend.array(indices), TensorConfig(tuple(out_shape), "int64", operand.device)
             )
         else:
-            single_data = backend.execute_op(
+            single_data = execute_eager_backend_op(
+                backend,
                 "AdaptiveMaxPool3D",
                 operand.data,
                 output_size=output_size,
@@ -346,7 +353,8 @@ def max_unpool1d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "MaxUnpool1D",
             operand.data,
             indices=indices.data,
@@ -393,7 +401,8 @@ def max_unpool2d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "MaxUnpool2D",
             operand.data,
             indices=indices.data,
@@ -441,7 +450,8 @@ def max_unpool3d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "MaxUnpool3D",
             operand.data,
             indices=indices.data,

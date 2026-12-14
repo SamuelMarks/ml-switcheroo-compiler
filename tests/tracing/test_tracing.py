@@ -310,12 +310,12 @@ def _test_tracing_state_full_branch_coverage_part_2(_state: _TestTracingStateFul
     node_no_domain = LogicalNode(id="n_no_dom", op_type="Relu")
     pytest.MonkeyPatch().setattr(node_no_domain, "domain", "", raising=False)
     state.add_node(node_no_domain)
-    assert node_no_domain.domain == ""
+    assert node_no_domain.domain == "ai.onnx"
     pytest.MonkeyPatch().setattr(state.active_graph, "name", "Inner", raising=False)
     node_empty_domain = LogicalNode(id="n_emp_dom", op_type="Relu")
     pytest.MonkeyPatch().setattr(node_empty_domain, "domain", "", raising=False)
     state.add_node(node_empty_domain)
-    assert node_empty_domain.domain == "Inner"
+    assert node_empty_domain.domain == "ai.onnx"
     old_stream = real_config.current_stream
     _state.update({"config": real_config, "old_stream": old_stream})
     _state.update({"LogicalNode": LogicalNode, "state": state, "sys": sys})

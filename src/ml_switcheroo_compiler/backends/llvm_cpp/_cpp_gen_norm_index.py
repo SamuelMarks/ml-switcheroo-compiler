@@ -251,3 +251,108 @@ class _CppGenNormIndex(_CppGenConv3D):
         body: str = str(template["body"]).format(**expr_args)
         for line in body.split("\n"):
             self.lines.append(f"    {line}")
+
+    def visit_Gather(self, node: IRNode, graph_to_use: IRGraph | None = None) -> None:
+        """Generate C++17 axis-aware Gather/Take embedding lookup loop.
+
+        Args:
+            node (IRNode): Target Gather or Take IR node.
+            graph_to_use (IRGraph | None): Enclosing computation graph.
+        """
+        del graph_to_use
+        inputs_list: list[str] = _node_inputs_list(node)
+        in0 = inputs_list[0] if len(inputs_list) > 0 else "dummy"
+        in1 = inputs_list[1] if len(inputs_list) > 1 else in0
+        shape: list[int] = self._get_shape(node)
+        out_shape_str = "{" + ", ".join(map(str, shape)) + "}"
+        clean_id = node.id.replace("-", "_")
+        row_width = shape[-1] if len(shape) > 1 else 1
+        self.lines.append(f"    NDArrayView<float> {clean_id}({out_shape_str});")
+        self.lines.append(f"    const size_t {clean_id}_row = {row_width};")
+        self.lines.append(f"    for (size_t i = 0; i < {clean_id}.size(); ++i) {{")
+        self.lines.append(f"        size_t idx_pos = i / {clean_id}_row;")
+        self.lines.append(f"        size_t col_pos = i % {clean_id}_row;")
+        self.lines.append(
+            f"        size_t row_idx = (idx_pos < {in1}.size()) ? static_cast<size_t>({in1}.data[idx_pos]) : 0;"
+        )
+        self.lines.append(f"        size_t src_off = row_idx * {clean_id}_row + col_pos;")
+        self.lines.append(f"        {clean_id}.data[i] = (src_off < {in0}.size()) ? {in0}.data[src_off] : 0.0f;")
+        self.lines.append("    }")
+
+    def visit_Concat(self, node: IRNode, graph_to_use: IRGraph | None = None) -> None:
+        """Generate C++17 tensor concatenation loop copying all input buffers sequentially.
+
+        Args:
+            node (IRNode): Target Concat or Concatenate IR node.
+            graph_to_use (IRGraph | None): Enclosing computation graph.
+        """
+        del graph_to_use
+        inputs_list: list[str] = _node_inputs_list(node)
+        shape: list[int] = self._get_shape(node)
+        out_shape_str = "{" + ", ".join(map(str, shape)) + "}"
+        clean_id = node.id.replace("-", "_")
+        self.lines.append(f"    NDArrayView<float> {clean_id}({out_shape_str});")
+        self.lines.append(f"    size_t {clean_id}_offset = 0;")
+        for inp_var in inputs_list:
+            self.lines.append(
+                f"    for (size_t i = 0; i < {inp_var}.size() && {clean_id}_offset < {clean_id}.size(); ++i) {{"
+            )
+            self.lines.append(f"        {clean_id}.data[{clean_id}_offset++] = {inp_var}.data[i];")
+            self.lines.append("    }")
+
+    def visit_Transpose(self, node: IRNode, graph_to_use: IRGraph | None = None) -> None:
+        """Generate C++17 N-D tensor transpose loop using explicit stride permutation.
+
+        Args:
+            node (IRNode): Target Transpose IR node.
+            graph_to_use (IRGraph | None): Enclosing computation graph.
+        """
+        inputs_list: list[str] = _node_inputs_list(node)
+        in0 = inputs_list[0] if len(inputs_list) > 0 else "dummy"
+        in0_node = graph_to_use.nodes.get(in0) if graph_to_use else None
+        in_shape = self._get_shape(in0_node) if in0_node else self._get_shape(node)
+        out_shape = self._get_shape(node)
+        clean_id = node.id.replace("-", "_")
+        out_shape_str = "{" + ", ".join(map(str, out_shape)) + "}"
+        in_strides = self._get_strides(in_shape)
+        out_strides = self._get_strides(out_shape)
+        rank = len(out_shape)
+        attrs = _node_attrs_dict(node)
+        raw_perm = attrs.get("perm", attrs.get("axes"))
+        if isinstance(raw_perm, (list, tuple)) and len(raw_perm) == rank:
+            perm = [int(p) % rank for p in raw_perm if isinstance(p, (int, float))]
+        else:
+            perm = list(reversed(range(rank)))
+        if len(perm) != rank:
+            perm = list(reversed(range(rank)))
+        self.lines.append(f"    NDArrayView<float> {clean_id}({out_shape_str});")
+        self.lines.append(f"    const int {clean_id}_out_st[{rank}] = {{" + ", ".join(map(str, out_strides)) + "};")
+        self.lines.append(f"    const int {clean_id}_in_st[{rank}] = {{" + ", ".join(map(str, in_strides)) + "};")
+        self.lines.append(f"    const int {clean_id}_perm[{rank}] = {{" + ", ".join(map(str, perm)) + "};")
+        self.lines.append(f"    for (size_t i = 0; i < {clean_id}.size(); ++i) {{")
+        self.lines.append("        size_t rem = i, src_idx = 0;")
+        self.lines.append(f"        for (int d = 0; d < {rank}; ++d) {{")
+        self.lines.append(f"            size_t c = rem / {clean_id}_out_st[d];")
+        self.lines.append(f"            rem %= {clean_id}_out_st[d];")
+        self.lines.append(f"            src_idx += c * {clean_id}_in_st[{clean_id}_perm[d]];")
+        self.lines.append("        }")
+        self.lines.append(f"        {clean_id}.data[i] = (src_idx < {in0}.size()) ? {in0}.data[src_idx] : 0.0f;")
+        self.lines.append("    }")
+
+    def visit_Reshape(self, node: IRNode, graph_to_use: IRGraph | None = None) -> None:
+        """Generate C++17 Reshape view/copy into target output dimensions.
+
+        Args:
+            node (IRNode): Target Reshape IR node.
+            graph_to_use (IRGraph | None): Enclosing computation graph.
+        """
+        del graph_to_use
+        inputs_list: list[str] = _node_inputs_list(node)
+        in0 = inputs_list[0] if len(inputs_list) > 0 else "dummy"
+        shape = self._get_shape(node)
+        out_shape_str = "{" + ", ".join(map(str, shape)) + "}"
+        clean_id = node.id.replace("-", "_")
+        self.lines.append(f"    NDArrayView<float> {clean_id}({out_shape_str});")
+        self.lines.append(f"    for (size_t i = 0; i < {clean_id}.size(); ++i) {{")
+        self.lines.append(f"        {clean_id}.data[i] = (i < {in0}.size()) ? {in0}.data[i] : 0.0f;")
+        self.lines.append("    }")

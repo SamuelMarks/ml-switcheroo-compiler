@@ -190,7 +190,9 @@ class BackendExecuteOpStrategy(EvaluationStrategy):
                     )
                 )
             )
-        return raw_backend.execute_op(ctx.op_type, *ctx.args, **ctx.kwargs)
+        from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
+
+        return evaluate_eager_op_ir(ctx.op_type, ctx.args, ctx.kwargs, backend=ctx.backend)
 
 
 class EagerEvaluator:

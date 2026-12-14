@@ -20,6 +20,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -54,7 +55,8 @@ def gather(input: Tensor, axis: int, index: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "TakeAlongAxis",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (index.data if describe_type_name(index) == "Tensor" else index),
@@ -85,7 +87,8 @@ def gather_nd(input: Tensor, indices: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "GatherNd",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (indices.data if describe_type_name(indices) == "Tensor" else indices),
@@ -121,7 +124,8 @@ def take(input: Tensor, indices: Tensor, axis: int | None = None) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Take",
             (input.data if describe_type_name(input) == "Tensor" else input),
             (indices.data if describe_type_name(indices) == "Tensor" else indices),
@@ -129,10 +133,14 @@ def take(input: Tensor, indices: Tensor, axis: int | None = None) -> OpValue:
         )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input, indices]
-    in_shape = extract_shape(input)
-    idx_shape = extract_shape(indices)
+    in_shape: tuple[int | str, ...] = tuple(
+        d if isinstance(d, int) and not isinstance(d, bool) else str(d) for d in input.shape
+    )
+    idx_shape: tuple[int | str, ...] = tuple(
+        d if isinstance(d, int) and not isinstance(d, bool) else str(d) for d in indices.shape
+    )
     if axis is None:
-        out_shape = idx_shape
+        out_shape: tuple[int | str, ...] = idx_shape
     else:
         rank = len(in_shape)
         norm_axis = axis if axis >= 0 else axis + rank
@@ -140,10 +148,11 @@ def take(input: Tensor, indices: Tensor, axis: int | None = None) -> OpValue:
             out_shape = in_shape[:norm_axis] + idx_shape + in_shape[norm_axis + 1 :]
         else:
             out_shape = in_shape
+    take_attrs: dict[str, OpValue] = {"axis": axis} if axis is not None else {}
     return _emit_shape_node(
         "Take",
         inputs,
-        {},
+        take_attrs,
         out_shape,
         inputs[0].dtype if len(inputs) > 0 else DType.Float32,
     )
@@ -160,7 +169,8 @@ def take_along_axis(arr: OpValue, indices: OpValue, axis: int) -> OpValue:
     Returns: Tensor: The selected values.
     """
     backend = get_active_backend()
-    return backend.execute_op(
+    return execute_eager_backend_op(
+        backend,
         "TakeAlongAxis",
         (
             (extract_data(arr) if describe_type_name(arr) == "Tensor" else arr)
@@ -191,7 +201,8 @@ def searchsorted(a: Tensor, v: Tensor, side: str = "left") -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Searchsorted",
             (a.data if describe_type_name(a) == "Tensor" else a),
             (v.data if describe_type_name(v) == "Tensor" else v),
@@ -220,7 +231,8 @@ def where(condition: Tensor, input: Tensor, other: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Where",
             (condition.data if describe_type_name(condition) == "Tensor" else condition),
             (input.data if describe_type_name(input) == "Tensor" else input),
@@ -286,7 +298,8 @@ def boolean_mask(tensor: Tensor, mask: Tensor, axis: int | None = None) -> OpVal
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "BooleanMask",
             (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
             (mask.data if describe_type_name(mask) == "Tensor" else mask),
@@ -319,7 +332,9 @@ def invert_permutation(x: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("InvertPermutation", (x.data if describe_type_name(x) == "Tensor" else x))
+        data = execute_eager_backend_op(
+            backend, "InvertPermutation", (x.data if describe_type_name(x) == "Tensor" else x)
+        )
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), x.dtype, x.device),
@@ -787,7 +802,8 @@ def put_along_axis(arr: Tensor, indices: Tensor, values: Tensor, axis: int) -> O
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "PutAlongAxis",
             (arr.data if describe_type_name(arr) == "Tensor" else arr),
             (indices.data if describe_type_name(indices) == "Tensor" else indices),

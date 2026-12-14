@@ -470,7 +470,13 @@ class SparseGenerator(PythonStringGenerator):
             BackendArg: Executable compiled artifact.
         """
         from ml_switcheroo_compiler.backends.base_generator import CompiledArtifact
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import (
+            bind_aot_positional_inputs,
+            validate_domain_graph_ops,
+        )
+        from ml_switcheroo_compiler.backends.sparse.eager import is_supported_op
 
+        validate_domain_graph_ops(graph, "sparse", is_supported_op)
         source_code = self.generate()
         compiled_fn = self.compile_fn()
 
@@ -495,10 +501,7 @@ class SparseGenerator(PythonStringGenerator):
             from ml_switcheroo_compiler.backends.registry import BackendRegistry, get_active_backend
             from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph
 
-            feed_dict: dict[str, BackendArg] = {}
-            for idx, arg in enumerate(args):
-                if idx < len(graph.inputs):
-                    feed_dict[graph.inputs[idx]] = extract_data(arg)
+            feed_dict = bind_aot_positional_inputs(graph, args, extract_data)
             active_be = get_active_backend()
             eval_be = (
                 BackendRegistry.get("pure_python")

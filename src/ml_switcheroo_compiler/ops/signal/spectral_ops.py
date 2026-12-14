@@ -16,6 +16,7 @@ from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
@@ -93,7 +94,8 @@ def welch(
     if config.eager_mode:
         backend = get_active_backend()
         f, Pxx = unpack_pair(
-            backend.execute_op(
+            execute_eager_backend_op(
+                backend,
                 "Welch",
                 x.data,
                 fs=config_params.window_config.fs,
@@ -257,7 +259,7 @@ def window_hann(length: int) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("WindowHann", length)
+        data = execute_eager_backend_op(backend, "WindowHann", length)
         return Tensor(data, TensorConfig(extract_shape(data, (length,)), "float32", None))
     return _emit_shape_node("WindowHann", [], {"length": length}, (length,), "float32")
 
@@ -273,7 +275,7 @@ def window_hamming(length: int) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("WindowHamming", length)
+        data = execute_eager_backend_op(backend, "WindowHamming", length)
         return Tensor(data, TensorConfig(extract_shape(data, (length,)), "float32", None))
     return _emit_shape_node("WindowHamming", [], {"length": length}, (length,), "float32")
 
@@ -291,8 +293,8 @@ def stft(x: Tensor, nfft: int, noverlap: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
-            "Stft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
+        data = execute_eager_backend_op(
+            backend, "Stft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
         )
         out_shape = extract_shape(data, coerce_shape(Stft().infer_shape(x, nfft=nfft, noverlap=noverlap)))
         return Tensor(data, TensorConfig(out_shape, x.dtype, x.device))
@@ -319,8 +321,8 @@ def istft(x: Tensor, nfft: int, noverlap: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
-            "Istft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
+        data = execute_eager_backend_op(
+            backend, "Istft", (x.data if describe_type_name(x) == "Tensor" else x), nfft=nfft, noverlap=noverlap
         )
         out_shape = extract_shape(data, coerce_shape(Istft().infer_shape(x, nfft=nfft, noverlap=noverlap)))
         return Tensor(data, TensorConfig(out_shape, x.dtype, x.device))

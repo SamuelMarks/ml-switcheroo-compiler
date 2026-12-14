@@ -33,6 +33,7 @@ def _activity_regularization(
     return x
 
 
+@global_eager_registry.register("LayerNormalization")
 @global_eager_registry.register("LayerNorm")
 def _layer_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -58,6 +59,7 @@ def _layer_norm(
     return norm * gamma + beta
 
 
+@global_eager_registry.register("BatchNormalization")
 @global_eager_registry.register("BatchNorm")
 def _batch_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -88,6 +90,7 @@ def _batch_norm(
     return norm * gamma + beta
 
 
+@global_eager_registry.register("RmsNorm")
 @global_eager_registry.register("RMSNorm")
 def _rms_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg

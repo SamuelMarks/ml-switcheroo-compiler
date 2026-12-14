@@ -16,6 +16,7 @@ from ml_switcheroo_compiler.core.constants import MATRIX_RANK, MIN_CONV_RANK
 from ml_switcheroo_compiler.core.shape import OpValue, extract_data, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
 from ml_switcheroo_compiler.ops.configs import ConvConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.conv import conv_general_dilated
 from ml_switcheroo_compiler.ops.linalg.conv import conv_general_dilated as conv_general
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
@@ -332,7 +333,8 @@ def conv_transpose(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             op_name,
             extract_data(lhs),
             extract_data(rhs),

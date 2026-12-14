@@ -128,6 +128,7 @@ LuReconstruct: jnp.take_along_axis(jnp.matmul(jnp.tril({0}, -1) + jnp.eye({0}.sh
   axis=-1), -1), {0}.shape), axis=-2)
 LuSolve: jax.scipy.linalg.lu_solve(({0}, {1}), {2})
 Matmul: jnp.matmul({0}, {1})
+MatMul: jnp.matmul({0}, {1})
 MatrixExponential: jax.scipy.linalg.expm({0})
 MatrixNorm: jnp.linalg.norm({0}, keepdims={keepdims})
 MatrixPower: jnp.linalg.matrix_power({0}, {n})

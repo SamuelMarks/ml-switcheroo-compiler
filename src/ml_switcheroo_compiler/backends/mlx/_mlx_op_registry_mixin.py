@@ -21,6 +21,7 @@ class MLXOpRegistryMixin:
         "Pmean": "{0}.pmean({1})",
         "Psum": "{0}.psum({1})",
         "Matmul": "mx.matmul({0}, {1})",
+        "MatMul": "mx.matmul({0}, {1})",
         "Trace": "mx.trace({0}, offset={offset}, axis1={axis1}, axis2={axis2})",
         "Outer": "mx.outer({0}, {1})",
         "Svdvals": "mx.linalg.svd({0}, compute_uv=False)",

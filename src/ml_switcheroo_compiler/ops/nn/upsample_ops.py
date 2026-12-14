@@ -12,6 +12,7 @@ from collections.abc import (
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops import image
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def _resolve_scale_factor(
@@ -195,7 +196,7 @@ def pixel_shuffle(input: Tensor, upscale_factor: int) -> OpValue:
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("PixelShuffle", input.data, upscale_factor=upscale_factor)
+        data = execute_eager_backend_op(backend, "PixelShuffle", input.data, upscale_factor=upscale_factor)
         from ml_switcheroo_compiler.core.tensor import TensorConfig
 
         return Tensor(
@@ -233,7 +234,9 @@ def upsample_nearest(
     target_size = _upsample_resolve_size(input, size, scale_factor)
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("UpsampleNearest", input.data, size=target_size, scale_factor=scale_factor)
+        data = execute_eager_backend_op(
+            backend, "UpsampleNearest", input.data, size=target_size, scale_factor=scale_factor
+        )
         from ml_switcheroo_compiler.core.tensor import TensorConfig
 
         return Tensor(
@@ -271,7 +274,9 @@ def upsample_bilinear(
     target_size = _upsample_resolve_size(input, size, scale_factor)
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("UpsampleBilinear", input.data, size=target_size, scale_factor=scale_factor)
+        data = execute_eager_backend_op(
+            backend, "UpsampleBilinear", input.data, size=target_size, scale_factor=scale_factor
+        )
         from ml_switcheroo_compiler.core.tensor import TensorConfig
 
         return Tensor(
@@ -309,7 +314,9 @@ def upsample_bicubic(
     target_size = _upsample_resolve_size(input, size, scale_factor)
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("UpsampleBicubic", input.data, size=target_size, scale_factor=scale_factor)
+        data = execute_eager_backend_op(
+            backend, "UpsampleBicubic", input.data, size=target_size, scale_factor=scale_factor
+        )
         from ml_switcheroo_compiler.core.tensor import TensorConfig
 
         return Tensor(

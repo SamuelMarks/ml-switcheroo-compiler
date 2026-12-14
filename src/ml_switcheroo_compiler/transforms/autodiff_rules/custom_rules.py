@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from ml_switcheroo_compiler.transforms.autodiff_rules import (
+    _custom_rules_composite_nn as _custom_rules_composite_nn,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules import (
+    _custom_rules_shape_window as _custom_rules_shape_window,
+)
 from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_cf_jvp import (
     _assoc_scan_jvp as _assoc_scan_jvp,
 )

@@ -23,6 +23,7 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import get_op
 from ml_switcheroo_compiler.ops.creation.api import asarray
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.api import reshape
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
@@ -84,7 +85,7 @@ def concatenate(tensors: Sequence[Tensor], axis: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Concatenate", [extract_data(t) for t in tensors], axis=axis)
+        data = execute_eager_backend_op(backend, "Concatenate", [extract_data(t) for t in tensors], axis=axis)
         return Tensor(
             data,
             TensorConfig(
@@ -126,7 +127,7 @@ def stack(tensors: Sequence[Tensor], axis: int = 0) -> OpValue:
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Stack", [extract_data(t) for t in tensors], axis=axis)
+        data = execute_eager_backend_op(backend, "Stack", [extract_data(t) for t in tensors], axis=axis)
         return Tensor(
             data,
             TensorConfig(
@@ -167,7 +168,7 @@ def vstack(tup: Sequence[Tensor]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Vstack", [t.data for t in tup])
+        data = execute_eager_backend_op(backend, "Vstack", [t.data for t in tup])
         return Tensor(data, TensorConfig(extract_shape(data), tup[0].dtype, tup[0].device))
     inputs = list(tup)
     out_shape = get_op("Vstack")().dispatch_infer_shape([t.shape for t in inputs])
@@ -185,7 +186,7 @@ def hstack(tup: Sequence[Tensor]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Hstack", [t.data for t in tup])
+        data = execute_eager_backend_op(backend, "Hstack", [t.data for t in tup])
         return Tensor(data, TensorConfig(extract_shape(data), tup[0].dtype, tup[0].device))
     inputs = list(tup)
     out_shape = get_op("Hstack")().dispatch_infer_shape([t.shape for t in inputs])
@@ -203,7 +204,7 @@ def dstack(tup: Sequence[Tensor]) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Dstack", [t.data for t in tup])
+        data = execute_eager_backend_op(backend, "Dstack", [t.data for t in tup])
         return Tensor(data, TensorConfig(extract_shape(data), tup[0].dtype, tup[0].device))
     inputs = list(tup)
     out_shape = get_op("Dstack")().dispatch_infer_shape([t.shape for t in inputs])
@@ -224,7 +225,7 @@ def append(arr: OpValue, values: OpValue, axis: int | None = None) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Append", extract_data(arr), extract_data(values), axis=axis)
+        data = execute_eager_backend_op(backend, "Append", extract_data(arr), extract_data(values), axis=axis)
         arr_dtype = extract_dtype(arr, extract_dtype(values, "float32"))
         arr_device = extract_device(arr, None)
         return Tensor(data, TensorConfig(extract_shape(data), arr_dtype, arr_device))

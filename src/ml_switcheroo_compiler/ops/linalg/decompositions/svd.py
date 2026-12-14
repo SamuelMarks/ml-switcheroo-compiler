@@ -12,6 +12,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
 
 if typing.TYPE_CHECKING:
@@ -69,7 +70,8 @@ def svd(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        res = backend.execute_op(
+        res = execute_eager_backend_op(
+            backend,
             "Svd",
             input.data,
             full_matrices=full_matrices,
@@ -142,7 +144,7 @@ def polar(a: Tensor, side: str = "right") -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        u, p = unpack_pair(backend.execute_op("Polar", a.data, side=side))
+        u, p = unpack_pair(execute_eager_backend_op(backend, "Polar", a.data, side=side))
         return (
             Tensor(u, TensorConfig(extract_shape(u), a.dtype, a.device)),
             Tensor(p, TensorConfig(extract_shape(p), a.dtype, a.device)),

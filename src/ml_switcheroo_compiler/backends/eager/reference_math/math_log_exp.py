@@ -99,7 +99,15 @@ def _np_expand_dims_(
 
     Returns: EagerTensorProtocol: The computed result.
     """
-    return adapt_backend_module(backend_module).require_symbol("expand_dims")(*args, **kwargs)
+    kw = dict(kwargs)
+    if "axes" in kw and "axis" not in kw:
+        raw_axes = kw.pop("axes")
+        kw["axis"] = (
+            tuple(int(a) for a in raw_axes if isinstance(a, int))
+            if isinstance(raw_axes, (list, tuple))
+            else (int(raw_axes) if isinstance(raw_axes, int) else 0)
+        )
+    return adapt_backend_module(backend_module).require_symbol("expand_dims")(*args, **kw)
 
 
 @global_eager_registry.register("LogSoftmax")

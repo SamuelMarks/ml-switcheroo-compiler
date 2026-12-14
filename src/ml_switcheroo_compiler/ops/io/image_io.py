@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 @typing.runtime_checkable
@@ -216,7 +217,8 @@ def decode_image(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op(
+        return execute_eager_backend_op(
+            get_active_backend(),
             "DecodeImage",
             contents,
             channels=channels,

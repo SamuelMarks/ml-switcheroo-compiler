@@ -362,15 +362,18 @@ class BaseGenerator(
         Returns:
             str: The computed result.
         """
-        op_type = node.op_type
-        method_name = f"visit_{op_type}"
-        for visitor in self.visitors:
-            method = _resolve_visitor_method(visitor, method_name)
-            if method is not None:
-                return coerce_str(method(node, input_vars, **kwargs))
-        self_method = _resolve_visitor_method(self, method_name) if method_name != "visit_OpNode" else None
-        if self_method is not None:
-            return coerce_str(self_method(node, input_vars, **kwargs))
+        from ml_switcheroo_compiler.backends.eager_registry import CANONICAL_OP_CASING_ALIASES
+
+        candidate_ops = (node.op_type, *CANONICAL_OP_CASING_ALIASES.get(node.op_type, ()))
+        for cand_op in candidate_ops:
+            method_name = f"visit_{cand_op}"
+            for visitor in self.visitors:
+                method = _resolve_visitor_method(visitor, method_name)
+                if method is not None:
+                    return coerce_str(method(node, input_vars, **kwargs))
+            self_method = _resolve_visitor_method(self, method_name) if method_name != "visit_OpNode" else None
+            if self_method is not None:
+                return coerce_str(self_method(node, input_vars, **kwargs))
         op_node_method = _resolve_visitor_method(self, "visit_OpNode")
         if op_node_method is not None:
             return coerce_str(op_node_method(node, input_vars, **kwargs))

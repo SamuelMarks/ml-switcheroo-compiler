@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from ml_switcheroo_compiler.core.config import ConfigContext
 from ml_switcheroo_compiler.core.device import Device, DeviceType
 from ml_switcheroo_compiler.core.dtype import DType
@@ -14,18 +12,15 @@ from ml_switcheroo_compiler.tracing.state import global_tracing_state
 
 
 def test_conv_tracing() -> None:
-    """Test the conv tracing behavior.
-
-    Returns:
-        OpValue: The inferred shape or computed result.
-    """
-    with pytest.raises(ValueError):
-        device = Device(DeviceType.CPU, 0)
-        with ConfigContext(eager_mode=False):
-            global_tracing_state.start_tracing()
-            try:
-                lhs = Tensor("dummy1", TensorConfig((1, 3, 4, 4), DType.Float32, device))
-                rhs = Tensor("dummy2", TensorConfig((3, 3, 3, 3), DType.Float32, device))
-                conv_general_dilated(lhs, rhs, ConvConfig(window_strides=(1, 1), padding="SAME"))
-            finally:
-                global_tracing_state.stop_tracing()
+    """Test the conv tracing behavior with string SAME padding."""
+    device = Device(DeviceType.CPU, 0)
+    with ConfigContext(eager_mode=False):
+        global_tracing_state.start_tracing()
+        try:
+            lhs = Tensor("dummy1", TensorConfig((1, 3, 4, 4), DType.Float32, device))
+            rhs = Tensor("dummy2", TensorConfig((3, 3, 3, 3), DType.Float32, device))
+            out = conv_general_dilated(lhs, rhs, ConvConfig(window_strides=(1, 1), padding="SAME"))
+            assert isinstance(out, Tensor)
+            assert out.shape == (1, 3, 4, 4)
+        finally:
+            global_tracing_state.stop_tracing()

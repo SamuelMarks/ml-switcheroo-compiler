@@ -169,9 +169,23 @@ class _CppGenBase(BaseGenerator):
             UnimplementedMathError: When strict mode is enabled.
         """
         if self.strict:
-            from ml_switcheroo_compiler.core.errors import UnimplementedMathError
+            from ml_switcheroo_ir import NodeId, OpName
 
-            raise UnimplementedMathError(f"C++ code generator does not support operation: {op}")
+            from ml_switcheroo_compiler.core.errors import BackendEmitFault, UnimplementedMathError
+
+            msg = f"C++ code generator does not support operation: {op}"
+            raise UnimplementedMathError(
+                msg,
+                node_id=node.id,
+                op_type=op,
+                backend_target="llvm_cpp",
+                domain_error=BackendEmitFault(
+                    backend="llvm_cpp",
+                    node_id=NodeId(node.id),
+                    op_type=OpName(op),
+                    reason=msg,
+                ),
+            )
 
         import warnings
 

@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_data
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -105,7 +106,8 @@ def _eager_custom_kernel(
     Returns:
         list[Tensor]: The output tensors.
     """
-    data = get_active_backend().execute_op(
+    data = execute_eager_backend_op(
+        get_active_backend(),
         ctx.op_type,
         ctx.code_or_binary,
         [extract_data(t) for t in inputs],

@@ -37,6 +37,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpArgValue, get_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node
 
 
@@ -56,7 +57,7 @@ def _sparse_op(op_name: str, *args: OpArgValue, **kwargs: OpArgValue) -> Tensor 
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(op_name, *[extract_data(a) for a in args], **kwargs)
+        data = execute_eager_backend_op(backend, op_name, *[extract_data(a) for a in args], **kwargs)
         return Tensor(
             data,
             TensorConfig(

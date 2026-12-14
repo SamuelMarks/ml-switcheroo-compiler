@@ -22,6 +22,23 @@ UNIVERSAL_FALLBACK_OP_TABLE: dict[str, str] = {
     "truedivide": "divide",
 }
 
+CANONICAL_OP_CASING_ALIASES: dict[str, tuple[str, ...]] = {
+    "MatMul": ("Matmul",),
+    "Matmul": ("MatMul",),
+    "RMSNorm": ("RmsNorm",),
+    "RmsNorm": ("RMSNorm",),
+    "RoPE": ("Rope",),
+    "Rope": ("RoPE",),
+    "BatchNormalization": ("BatchNorm",),
+    "BatchNorm": ("BatchNormalization",),
+    "LayerNormalization": ("LayerNorm",),
+    "LayerNorm": ("LayerNormalization",),
+    "Silu": ("SiLU",),
+    "SiLU": ("Silu",),
+    "Gelu": ("GELU",),
+    "GELU": ("Gelu",),
+}
+
 
 class EagerOpRegistry:
     """Registry mapping canonical IR operation names to eager runtime implementations."""
@@ -73,6 +90,24 @@ class EagerOpRegistry:
 
         return decorator
 
+    def get_local(self, op_type: str) -> EagerRegisteredCallable | None:
+        """Look up `op_type` (or any canonical casing alias) strictly within this registry.
+
+        Args:
+            op_type (str): Canonical operation identifier.
+
+        Returns:
+            EagerRegisteredCallable | None: Registered eager callable or `None`.
+        """
+        local_fn = self._registry.get(op_type)
+        if local_fn is not None:
+            return local_fn
+        for alias in CANONICAL_OP_CASING_ALIASES.get(op_type, ()):
+            alias_fn = self._registry.get(alias)
+            if alias_fn is not None:
+                return alias_fn
+        return None
+
     def get(self, op_type: str) -> EagerRegisteredCallable | None:
         """Look up a registered eager operation by canonical name, falling back to `global_eager_registry`.
 
@@ -82,7 +117,7 @@ class EagerOpRegistry:
         Returns:
             EagerRegisteredCallable | None: Registered eager callable or `None`.
         """
-        local_fn = self._registry.get(op_type)
+        local_fn = self.get_local(op_type)
         if local_fn is not None or self is global_eager_registry:
             return local_fn
         return global_eager_registry.get(op_type)

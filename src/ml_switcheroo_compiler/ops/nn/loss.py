@@ -35,6 +35,7 @@ from ml_switcheroo_compiler.ops.binary import (
 from ml_switcheroo_compiler.ops.binary import power as op_pow
 from ml_switcheroo_compiler.ops.creation.api import ones_like
 from ml_switcheroo_compiler.ops.creation.api_basic import zeros
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.nn.activations import log_softmax, one_hot, softplus
 from ml_switcheroo_compiler.ops.nn.nlp import CtcLoss, ctc_loss
 from ml_switcheroo_compiler.ops.nn.normalization import l2_normalize
@@ -740,7 +741,8 @@ def adaptive_log_softmax_with_loss(
 
         backend = _get_active_backend()
         out, loss = unpack_pair(
-            backend.execute_op(
+            execute_eager_backend_op(
+                backend,
                 "AdaptiveLogSoftmaxWithLoss",
                 input.data,
                 target.data,
@@ -849,7 +851,7 @@ def in_top_k(
         backend = get_active_backend()
         t_data = extract_data(targets)
         p_data = extract_data(predictions)
-        data = backend.execute_op("InTopK", t_data, p_data, k=k, name=name)
+        data = execute_eager_backend_op(backend, "InTopK", t_data, p_data, k=k, name=name)
         return Tensor(data, TensorConfig(target_shape, "bool", extract_device(targets, "cpu")))
     return _emit_shape_node("InTopK", [targets, predictions], {"k": k, "name": name}, target_shape, "bool")
 

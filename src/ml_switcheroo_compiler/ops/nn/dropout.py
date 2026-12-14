@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, get_op, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -193,7 +194,7 @@ def dropout1d(x: Tensor, p: float = 0.5, training: bool = True) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Dropout1d", x.data, p=p, training=training)
+        data = execute_eager_backend_op(backend, "Dropout1d", x.data, p=p, training=training)
         return Tensor(data, TensorConfig(x.shape, x.dtype, x.device))
     return _emit_shape_node(
         "Dropout1d",
@@ -239,7 +240,7 @@ def dropout2d(x: Tensor, p: float = 0.5, training: bool = True) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Dropout2d", extract_data(x), p=p, training=training)
+        data = execute_eager_backend_op(backend, "Dropout2d", extract_data(x), p=p, training=training)
         return Tensor(
             data,
             TensorConfig(
@@ -293,7 +294,7 @@ def dropout3d(x: Tensor, p: float = 0.5, training: bool = True) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("Dropout3d", extract_data(x), p=p, training=training)
+        return execute_eager_backend_op(backend, "Dropout3d", extract_data(x), p=p, training=training)
 
     return _emit_shape_node(
         "Dropout3d",

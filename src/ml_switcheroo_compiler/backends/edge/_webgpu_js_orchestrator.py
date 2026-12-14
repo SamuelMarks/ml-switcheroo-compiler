@@ -352,7 +352,14 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
         Returns:
             str: Complete, executable JavaScript orchestration code wrapper around WGSL compute shader.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
         from ml_switcheroo_compiler.backends.edge.wgsl.wgsl_provider import get_js_orchestration_template
+        from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+        lowered = lower_graph_for_backend(self.graph, "webgpu")
+        if lowered is not self.graph:
+            self.graph = lowered
+            self.sorted_nodes = topological_sort(self.graph)
 
         raw_outs = adapt_backend_module(self.graph).get_symbol("outputs", []) or []
         output_ids: list[str] = [str(x) for x in raw_outs] if isinstance(raw_outs, (list, tuple)) else []

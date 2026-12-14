@@ -21,6 +21,7 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ir.core import ensure_attrs
 from ml_switcheroo_compiler.ops.configs import WindowConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, global_tracing_state
 
 
@@ -119,7 +120,8 @@ def _reduce_window_eager(
     """
     backend = get_active_backend()
     init_val_data = init_value.data if isinstance(init_value, Tensor) else init_value
-    data = backend.execute_op(
+    data = execute_eager_backend_op(
+        backend,
         "ReduceWindow",
         operand.data,
         init_val_data,

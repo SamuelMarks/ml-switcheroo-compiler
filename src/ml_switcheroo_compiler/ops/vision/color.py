@@ -8,6 +8,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, get_op, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -22,7 +23,7 @@ def rgb_to_hsv(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RgbToHsv", images.data)
+        data = execute_eager_backend_op(backend, "RgbToHsv", images.data)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     return get_op("RgbToHsv")()(images, dtype=DType.Int32)
@@ -39,7 +40,7 @@ def hsv_to_rgb(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("HsvToRgb", images.data)
+        data = execute_eager_backend_op(backend, "HsvToRgb", images.data)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     return get_op("HsvToRgb")()(images, dtype=DType.Int32)
@@ -57,7 +58,7 @@ def adjust_hue(images: Tensor, delta: float) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AdjustHue", images.data, delta=delta)
+        data = execute_eager_backend_op(backend, "AdjustHue", images.data, delta=delta)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     kwargs = {"delta": delta}
@@ -76,7 +77,7 @@ def adjust_saturation(images: Tensor, saturation_factor: float) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AdjustSaturation", images.data, saturation_factor=saturation_factor)
+        data = execute_eager_backend_op(backend, "AdjustSaturation", images.data, saturation_factor=saturation_factor)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
     return _emit_shape_node("AdjustSaturation", [images], {"saturation_factor": saturation_factor}, (), DType.Int32)
 
@@ -93,7 +94,7 @@ def adjust_contrast(images: Tensor, contrast_factor: float) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AdjustContrast", images.data, contrast_factor=contrast_factor)
+        data = execute_eager_backend_op(backend, "AdjustContrast", images.data, contrast_factor=contrast_factor)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
     return _emit_shape_node("AdjustContrast", [images], {"contrast_factor": contrast_factor}, (), DType.Int32)
 
@@ -110,7 +111,7 @@ def adjust_brightness(images: Tensor, delta: float) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AdjustBrightness", images.data, delta=delta)
+        data = execute_eager_backend_op(backend, "AdjustBrightness", images.data, delta=delta)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     kwargs = {"delta": delta}
@@ -129,7 +130,7 @@ def rgb_to_grayscale(images: Tensor, data_format: str = "channels_last") -> OpVa
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RgbToGrayscale", images.data, data_format=data_format)
+        data = execute_eager_backend_op(backend, "RgbToGrayscale", images.data, data_format=data_format)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -152,7 +153,8 @@ def random_color_jitter(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomColorJitter",
             images.data,
             **kwargs,
@@ -185,7 +187,7 @@ def solarize(images: Tensor, threshold: float = 0.5, value_range: OpValue = (0, 
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Solarize", images.data, threshold=threshold)
+        data = execute_eager_backend_op(backend, "Solarize", images.data, threshold=threshold)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -207,7 +209,7 @@ def invert(images: Tensor, value_range: OpValue = (0, 255)) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Invert", images.data)
+        data = execute_eager_backend_op(backend, "Invert", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -228,7 +230,7 @@ def posterize(images: Tensor, bits: int) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Posterize", images.data, bits=bits)
+        data = execute_eager_backend_op(backend, "Posterize", images.data, bits=bits)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -250,7 +252,7 @@ def degeneration(images: Tensor, factor: float = 0.0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Degeneration", images.data, factor=factor)
+        data = execute_eager_backend_op(backend, "Degeneration", images.data, factor=factor)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -272,7 +274,7 @@ def augmix(images: Tensor, factor: float = 0.3) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AugMix", images.data, factor=factor)
+        data = execute_eager_backend_op(backend, "AugMix", images.data, factor=factor)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -294,7 +296,7 @@ def auto_contrast(images: Tensor, value_range: OpValue = (0, 255)) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AutoContrast", images.data)
+        data = execute_eager_backend_op(backend, "AutoContrast", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -315,7 +317,7 @@ def rand_augment(images: Tensor, factor: float = 0.5) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RandAugment", images.data, factor=factor)
+        data = execute_eager_backend_op(backend, "RandAugment", images.data, factor=factor)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -337,7 +339,7 @@ def random_erasing(images: Tensor, factor: float = 1.0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RandomErasing", images.data, factor=factor)
+        data = execute_eager_backend_op(backend, "RandomErasing", images.data, factor=factor)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -358,7 +360,7 @@ def equalization(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Equalization", images.data)
+        data = execute_eager_backend_op(backend, "Equalization", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -378,7 +380,7 @@ def rgb_to_yiq(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RgbToYiq", images.data)
+        data = execute_eager_backend_op(backend, "RgbToYiq", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -397,7 +399,7 @@ def yiq_to_rgb(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("YiqToRgb", images.data)
+        data = execute_eager_backend_op(backend, "YiqToRgb", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -416,7 +418,7 @@ def rgb_to_yuv(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RgbToYuv", images.data)
+        data = execute_eager_backend_op(backend, "RgbToYuv", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -435,7 +437,7 @@ def yuv_to_rgb(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("YuvToRgb", images.data)
+        data = execute_eager_backend_op(backend, "YuvToRgb", images.data)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),

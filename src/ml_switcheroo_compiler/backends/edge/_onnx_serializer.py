@@ -79,6 +79,20 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
                 shape: list[int | str | None] = list(_node_shape_tuple(n))
                 self._apply_dynamic_axes_to_shape(name, shape, dynamic_axes)
                 inputs_bytes.append(serialize_value_info(name, self._get_proto_type(dt), shape))
+        if not inputs_bytes:
+            raw_inps = adapt_backend_module(self.graph).get_symbol("inputs", []) or []
+            raw_specs = adapt_backend_module(self.graph).get_symbol("input_specs", {}) or {}
+            for inp_name in raw_inps if isinstance(raw_inps, (list, tuple)) else []:
+                spec = raw_specs.get(str(inp_name)) if isinstance(raw_specs, dict) else None
+                dt = str(adapt_backend_module(spec).get_symbol("dtype", "float32")) if spec is not None else "float32"
+                raw_sh = adapt_backend_module(spec).get_symbol("shape", ()) if spec is not None else ()
+                shape = (
+                    [d if isinstance(d, (int, str)) else None for d in raw_sh]
+                    if isinstance(raw_sh, (list, tuple))
+                    else []
+                )
+                self._apply_dynamic_axes_to_shape(str(inp_name), shape, dynamic_axes)
+                inputs_bytes.append(serialize_value_info(str(inp_name), self._get_proto_type(dt), shape))
 
         outputs_bytes: list[bytes] = []
         raw_outs = adapt_backend_module(self.graph).get_symbol("outputs", []) or []
@@ -143,7 +157,8 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
         for k, v in attrs_dict.items():
             if k not in ignored_keys:
                 attributes.append(serialize_attribute(k, v, sub_serializer))
-        return serialize_node(op_type, inputs, outputs, nid, attributes)
+        onnx_op = "Gather" if op_type == "Take" else op_type
+        return serialize_node(onnx_op, inputs, outputs, nid, attributes)
 
     def serialize_model_to_bytes(
         self,
@@ -170,6 +185,13 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
         raw_inps = adapt_backend_module(self.graph).get_symbol("inputs", []) or []
         graph_inputs = [str(x) for x in raw_inps] if isinstance(raw_inps, (list, tuple)) else []
         validate_topological_sort(self.sorted_nodes, graph_inputs)
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+        from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+        lowered = lower_graph_for_backend(self.graph, "edge_onnx")
+        if lowered is not self.graph:
+            self.graph = lowered
+            self.sorted_nodes = topological_sort(self.graph)
         inputs_bytes, outputs_bytes = self._serialize_io_value_infos(dynamic_axes)
 
         def sub_serializer(subgraph: IRGraph, sub_name: str) -> bytes:
@@ -188,7 +210,7 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
         nodes_bytes: list[bytes] = [
             self._serialize_single_ir_node(node, sub_serializer)
             for node in self.sorted_nodes
-            if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) != "Input"
+            if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) not in ("Input", "Output")
         ]
 
         graph_payload: bytes = serialize_graph("ml_switcheroo_graph", nodes_bytes, inputs_bytes, outputs_bytes)

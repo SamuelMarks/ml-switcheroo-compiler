@@ -405,9 +405,15 @@ class AwkwardGenerator(PythonStringGenerator):
         Returns:
             BackendArg: Execution callable.
         """
+        from ml_switcheroo_compiler.backends.awkward.eager import is_supported_op
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import (
+            bind_aot_positional_inputs,
+            validate_domain_graph_ops,
+        )
         from ml_switcheroo_compiler.core.tensor import Tensor
         from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph
 
+        validate_domain_graph_ops(graph, "awkward", is_supported_op)
         generator_cls = type(self)
 
         def aot_awkward_runner(*w_args: BackendArg, **w_kw: BackendArg) -> BackendArg:
@@ -420,12 +426,11 @@ class AwkwardGenerator(PythonStringGenerator):
             Returns:
                 BackendArg: Output results.
             """
-            input_nodes = [n for n in graph.nodes.values() if n.op_type == "Input"]
-            inputs: dict[str, BackendArg] = {}
-            for i, inp_node in enumerate(input_nodes):
-                if i < len(w_args):
-                    arg_val = w_args[i]
-                    inputs[inp_node.id] = arg_val.data if isinstance(arg_val, Tensor) else arg_val
+            inputs = bind_aot_positional_inputs(
+                graph,
+                w_args,
+                lambda val: val.data if isinstance(val, Tensor) else val,
+            )
             inputs.update(w_kw)
             evaluated = evaluate_graph(graph, inputs=inputs, backend=generator_cls)
             if graph.outputs:

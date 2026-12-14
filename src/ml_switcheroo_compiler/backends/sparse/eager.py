@@ -158,6 +158,21 @@ def _dispatch_sparse_linalg(
     return False, None
 
 
+def is_supported_op(op_type: str) -> bool:
+    """Return ``True`` when ``op_type`` is supported by the Sparse COO backend.
+
+    Args:
+        op_type (str): Canonical IR operation name.
+
+    Returns:
+        bool: ``True`` if handled natively, via sparse schema mappings, or eager registry.
+    """
+    if op_type in _DIRECT_OPS or op_type in ("MatMul", "matmul", "Matmul", "Dot", "dot", "Add", "add", "Sub", "sub"):
+        return True
+    schema = mapping_loader.load_backend_mappings("sparse")
+    return op_type in schema.operations or global_eager_registry.get(op_type) is not None
+
+
 def execute_op(
     cls: type[_T] | None,
     /,
@@ -215,8 +230,10 @@ def execute_op(
             return COOTensor.from_dense(res)
         return res
 
+    from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
+
     msg = f"Operation '{op_type}' is not implemented for Sparse COO backend."
-    raise BackendNotSupportedError(msg)
+    raise_backend_capability_fault("sparse", op_type, msg)
 
 
 def _extract_sparse_kernels_module_bindings(mod: ModuleType) -> dict[str, BackendOperand | ModuleType]:

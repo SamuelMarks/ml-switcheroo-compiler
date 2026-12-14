@@ -648,10 +648,11 @@ class Variable(Tensor):
         """
         if config.eager_mode:
             from ml_switcheroo_compiler.backends.registry import get_active_backend
+            from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
             backend = get_active_backend()
             val_data = value.data if isinstance(value, _DataWrapperProtocol) else value
-            self._data = backend.execute_op("Assign", self._data, val_data)
+            self._data = evaluate_eager_op_ir("Assign", (self._data, val_data), backend=backend)
         else:
             from ml_switcheroo_compiler.ops.registry import get_util
 
@@ -670,10 +671,11 @@ class Variable(Tensor):
         """
         if config.eager_mode:
             from ml_switcheroo_compiler.backends.registry import get_active_backend
+            from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
             backend = get_active_backend()
             val_data = value.data if isinstance(value, _DataWrapperProtocol) else value
-            self._data = backend.execute_op("AssignAdd", self._data, val_data)
+            self._data = evaluate_eager_op_ir("AssignAdd", (self._data, val_data), backend=backend)
         else:
             from ml_switcheroo_compiler.ops.registry import get_util
 
@@ -692,10 +694,11 @@ class Variable(Tensor):
         """
         if config.eager_mode:
             from ml_switcheroo_compiler.backends.registry import get_active_backend
+            from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
             backend = get_active_backend()
             val_data = value.data if isinstance(value, _DataWrapperProtocol) else value
-            self._data = backend.execute_op("AssignSub", self._data, val_data)
+            self._data = evaluate_eager_op_ir("AssignSub", (self._data, val_data), backend=backend)
         else:
             from ml_switcheroo_compiler.ops.registry import get_util
 

@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import typing
-import uuid
 from collections.abc import Callable, Iterator, Sequence
-
-from ml_switcheroo_ir import LogicalNode
 
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.device import Device
@@ -25,8 +22,6 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.shape import (
     TracedDataProtocol as TracedDataProtocol,
 )
-from ml_switcheroo_compiler.tracing.state import global_tracing_state
-from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.ir.shape_system import SymNode
@@ -265,14 +260,27 @@ class TensorConversionMixin(TensorPropertiesMixin):
         Returns:
             OpValue: The converted array.
         """
-        from ml_switcheroo_compiler.backends.registry import get_active_backend
+        from ml_switcheroo_ir import Err
 
-        backend = get_active_backend()
+        from ml_switcheroo_compiler.backends.registry import get_active_backend
+        from ml_switcheroo_compiler.core.errors import FrontendLiftFault, raise_compiler_boundary
 
         if is_traced_data(self.data):
-            data = backend.zeros(tuple(int(d) if isinstance(d, int) else 1 for d in self.shape))
-        else:
-            data = self.data
+            raise_compiler_boundary(
+                Err(
+                    FrontendLiftFault(
+                        source_span=None,
+                        node_type=describe_type_name(self.data),
+                        reason=(
+                            "Cannot materialize traced ProxyTensor to a concrete backend array "
+                            f"(node_id={self.data.id!r}, shape={self.shape!r})."
+                        ),
+                    )
+                )
+            )
+
+        backend = get_active_backend()
+        data = self.data
 
         try:
             return backend.array(data, dtype=dtype) if dtype is not None else backend.asarray(data)
@@ -415,6 +423,11 @@ class TensorIndexingMixin(TensorConversionMixin):
             IndexError: If the index is out of bounds or invalid.
             RuntimeError: If tracing but not in an active tracing context.
         """
+        if not config.eager_mode or is_traced_data(self.data):
+            from ml_switcheroo_compiler.core._tensor_symbolic_indexing import trace_symbolic_getitem
+
+            return trace_symbolic_getitem(self.data, self.shape, self.dtype, self.device, key)
+
         arr = self.to_backend_array()
         raw_key: OpValue = key
         if isinstance(raw_key, _DataWrapperProtocol):
@@ -422,41 +435,11 @@ class TensorIndexingMixin(TensorConversionMixin):
         elif isinstance(key, tuple):
             key = tuple(k.data if isinstance(k, _DataWrapperProtocol) else k for k in key)
 
-        res: OpValue = None
-        try:
-            raw_res = _as_mixin_subscriptable(arr)[tuple(key) if isinstance(key, list) else key]
-            res = raw_res
-            res_shape = tuple(raw_res.shape) if isinstance(raw_res, ShapeProtocol) else ()
-        except IndexError as e:
-            if config.eager_mode:
-                raise
-            res_shape = ()
-            if "too many indices for array" in str(e):
-                raise
-
-        if config.eager_mode:
-            from .tensor import Tensor, TensorConfig
-
-            return Tensor(res, TensorConfig(res_shape, self.dtype, self.device))
-
-        nid = f"getitem_{uuid.uuid4().hex[:6]}"
-        input_id = self.data.id if is_traced_data(self.data) else "const"
-
-        node = LogicalNode(
-            id=nid,
-            op_type="GetItem",
-            inputs=[input_id],
-            attributes={"key": str(key)},
-            shape_metadata=(),
-        )
-        if global_tracing_state.is_tracing:
-            global_tracing_state.add_node(node)
-        else:
-            raise RuntimeError("Cannot add node: not currently tracing.")
-
+        raw_res = _as_mixin_subscriptable(arr)[tuple(key) if isinstance(key, list) else key]
+        res_shape = tuple(raw_res.shape) if isinstance(raw_res, ShapeProtocol) else ()
         from .tensor import Tensor, TensorConfig
 
-        return Tensor(ProxyTensor(nid, (), self.dtype.value), TensorConfig((), self.dtype, self.device))
+        return Tensor(raw_res, TensorConfig(res_shape, self.dtype, self.device))
 
     def __setitem__(self, key: OpValue, value: OpValue) -> None:
         """Set elements in the tensor (only supported in eager mode).

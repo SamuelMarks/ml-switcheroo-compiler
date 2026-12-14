@@ -22,6 +22,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.tracing import ProxyTensor, global_tracing_state
 
 from .api_utils import _dtype_to_str, _emit_creation_node
@@ -52,7 +53,8 @@ def eye(
     shape = (n, m)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op(
+        data = execute_eager_backend_op(
+            get_active_backend(),
             "Eye",
             n,
             m,
@@ -93,7 +95,7 @@ def _diag_eager(input: Tensor, diagonal: int, device: OpValue, dtype: OpValue) -
     Returns:
         Tensor: Computed `Tensor` output.
     """
-    data = get_active_backend().execute_op("Diag", extract_data(input), k=diagonal)
+    data = execute_eager_backend_op(get_active_backend(), "Diag", extract_data(input), k=diagonal)
     shape = extract_shape(data)
     if dtype is None:
         dtype = extract_dtype(data, DType.Float32)

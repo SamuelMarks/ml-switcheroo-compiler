@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.tracing import ProxyTensor, global_tracing_state
 
 
@@ -34,7 +35,7 @@ def sobol_sample(dim: int, num_results: int, skip: int = 0) -> OpValue:
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("SobolSample", dim, num_results, skip)
+        data = execute_eager_backend_op(backend, "SobolSample", dim, num_results, skip)
         return Tensor(data, TensorConfig(out_shape, dtype, device))
 
     if not global_tracing_state.is_tracing:

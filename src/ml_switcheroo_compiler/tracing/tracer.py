@@ -37,12 +37,14 @@ from ml_switcheroo_compiler.core.mixins import (
 if typing.TYPE_CHECKING:
     from ml_switcheroo_ir import IRNode, NodeDict
 
+    from ml_switcheroo_compiler.contracts.iso import CheckedIso
     from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim, ShapeTuple
     from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.tracing.state import global_tracing_state as global_tracing_state
 from ml_switcheroo_compiler.tracing.tracer_mixins import ProxyMathOverloadsMixin
 
 T = typing.TypeVar("T", bound="ProxyTensor")
+FrontendOutputT = typing.TypeVar("FrontendOutputT")
 
 
 @typing.runtime_checkable
@@ -274,19 +276,41 @@ class TracerSession:
             self.graph = finalized
 
 
-def _resolve_traced_output_id(item: OnDeviceTraceTensorProtocol | Tensor) -> Result[CompilerDomainError, str]:
-    """Extract the recorded graph node ID from a ``ProxyTensor`` or traced ``Tensor``.
+def _resolve_traced_output_id(
+    item: OnDeviceTraceTensorProtocol | Tensor | FrontendOutputT,
+    tensor_iso: CheckedIso[FrontendOutputT, Tensor] | None = None,
+) -> Result[CompilerDomainError, str]:
+    """Extract the recorded graph node ID from a traced proxy, ``Tensor``, or frontend tensor via ``tensor_iso``.
 
     Args:
-        item (OnDeviceTraceTensorProtocol | Tensor): Output ``ProxyTensor`` or ``Tensor`` wrapping a ``ProxyTensor``.
+        item (OnDeviceTraceTensorProtocol | Tensor | FrontendOutputT):
+            Output ``ProxyTensor``, ``Tensor`` wrapping a ``ProxyTensor``, or frontend dialect tensor.
+        tensor_iso (CheckedIso[FrontendOutputT, Tensor] | None):
+            Optional frontend-to-compiler tensor isomorphism used to lift dialect wrappers.
 
     Returns:
         Result[CompilerDomainError, str]: ``Ok(node_id)`` or ``Err(FrontendLiftFault)``.
     """
+    from ml_switcheroo_compiler.core.tensor import Tensor as CompilerTensor
+
     if isinstance(item, OnDeviceTraceTensorProtocol):
         return Ok(item.id)
-    if isinstance(item._data, OnDeviceTraceTensorProtocol):
-        return Ok(item._data.id)
+    if isinstance(item, CompilerTensor):
+        if isinstance(item._data, OnDeviceTraceTensorProtocol):
+            return Ok(item._data.id)
+        return Err(
+            FrontendLiftFault(
+                source_span=None,
+                node_type=describe_type_name(item),
+                reason="Traced callable returned an un-traced concrete tensor without a symbolic ProxyTensor.",
+            )
+        )
+    if tensor_iso is not None:
+        lifted = tensor_iso.to_target(item)
+        if isinstance(lifted, Err):
+            return lifted
+        if isinstance(lifted.value._data, OnDeviceTraceTensorProtocol):
+            return Ok(lifted.value._data.id)
     return Err(
         FrontendLiftFault(
             source_span=None,
@@ -319,9 +343,16 @@ def trace_callable_to_proven_graph(
         proxy_args: list[ProxyTensor] = []
         for inp_id, spec in input_specs.items():
             dt_str = spec.dtype.value
-            dims: list[ShapeDim] = [d if isinstance(d, (int, str)) else str(d) for d in spec.shape]
-            session.graph.nodes[inp_id] = LogicalNode(id=inp_id, op_type="Input", inputs=[])
-            proxy_args.append(ProxyTensor(inp_id, dims, dtype=dt_str))
+            norm_dims: tuple[int | str, ...] = tuple(d if isinstance(d, (int, str)) else str(d) for d in spec.shape)
+            session.graph.nodes[inp_id] = LogicalNode(
+                id=inp_id,
+                op_type="Input",
+                domain="ai.onnx",
+                inputs=[],
+                shape_metadata=norm_dims,
+            )
+            session.graph.inputs.append(inp_id)
+            proxy_args.append(ProxyTensor(inp_id, list(norm_dims), dtype=dt_str))
         try:
             raw_out = fn(*proxy_args)
         except Exception as exc:

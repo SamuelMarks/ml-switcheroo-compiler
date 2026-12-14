@@ -19,6 +19,7 @@ from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import divide
 from ml_switcheroo_compiler.ops.configs import WindowConfig
 from ml_switcheroo_compiler.ops.creation import ones_like
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.reductions import reduce_window
 
 if typing.TYPE_CHECKING:
@@ -116,7 +117,8 @@ def _max_pool_with_indices(
 
     if _config.eager_mode:
         backend = get_active_backend()
-        raw_res = backend.execute_op(
+        raw_res = execute_eager_backend_op(
+            backend,
             "MaxPoolWithIndices",
             operand.data,
             window_shape=window_shape,
@@ -537,8 +539,8 @@ def fractional_avg_pool(
     from ml_switcheroo_compiler.core.config import config as _config
 
     if _config.eager_mode:
-        data = get_active_backend().execute_op(
-            "FractionalAvgPool", value.data, pooling_ratio=config.behavior.pooling_ratio
+        data = execute_eager_backend_op(
+            get_active_backend(), "FractionalAvgPool", value.data, pooling_ratio=config.behavior.pooling_ratio
         )
         return (
             Tensor(data, TensorConfig(extract_shape(data), value.dtype, value.device)),
@@ -575,8 +577,8 @@ def fractional_max_pool(
     from ml_switcheroo_compiler.core.config import config as _config
 
     if _config.eager_mode:
-        data = get_active_backend().execute_op(
-            "FractionalMaxPool", value.data, pooling_ratio=config.behavior.pooling_ratio
+        data = execute_eager_backend_op(
+            get_active_backend(), "FractionalMaxPool", value.data, pooling_ratio=config.behavior.pooling_ratio
         )
         return (
             Tensor(data, TensorConfig(extract_shape(data), value.dtype, value.device)),

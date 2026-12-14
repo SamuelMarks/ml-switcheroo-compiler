@@ -338,6 +338,7 @@ def _np_tril(
     return adapt_backend_module(backend_module).require_symbol("tril")(*args, **kwargs)
 
 
+@global_eager_registry.register("Unsqueeze")
 @global_eager_registry.register("ExpandDims")
 def _np_expand_dims(
     backend_module: BackendModuleProtocol | types.ModuleType | None,
@@ -355,10 +356,15 @@ def _np_expand_dims(
         **kwargs (BackendArg): Keyword args.
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        BackendArg: Expanded array with inserted unit axis(es).
     """
-    axis: int | None = coerce_opt_int(args[0] if len(args) > 0 else kwargs.get("axis"))
-    return adapt_backend_module(backend_module).require_symbol("expand_dims")(x, axis=axis)
+    raw_axis: BackendArg = args[0] if len(args) > 0 else kwargs.get("axis", kwargs.get("axes"))
+    if isinstance(raw_axis, (list, tuple)):
+        axis_arg: int | tuple[int, ...] = tuple(coerce_opt_int(a) or 0 for a in raw_axis)
+    else:
+        coerced = coerce_opt_int(raw_axis)
+        axis_arg = coerced if coerced is not None else 0
+    return adapt_backend_module(backend_module).require_symbol("expand_dims")(x, axis=axis_arg)
 
 
 @global_eager_registry.register("Atleast1d")

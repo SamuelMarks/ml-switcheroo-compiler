@@ -16,6 +16,7 @@ from ml_switcheroo_compiler.core.shape import (
 # Base logic implementation
 from ml_switcheroo_compiler.core.tensor import Tensor, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.registry import get_op, register_op
 from ml_switcheroo_compiler.ops.shape.joining import concatenate
 
@@ -97,8 +98,13 @@ def isotonic_regression(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op(
-            "IsotonicRegression", y, sample_weights=sample_weights, increasing=increasing, name=name
+        return execute_eager_backend_op(
+            get_active_backend(),
+            "IsotonicRegression",
+            y,
+            sample_weights=sample_weights,
+            increasing=increasing,
+            name=name,
         )
 
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -127,6 +133,31 @@ def softplus(x: Tensor) -> Tensor:
     return log1p(exp(x))
 
 
+def _infer_activation_broadcast_shape(*args: OpValue) -> tuple[int, ...]:
+    """Infer broadcast output shape from ``ShapeProtocol`` operands or raw shape tuples.
+
+    Args:
+        *args (OpValue): Candidate tensor operands or shape tuples.
+
+    Returns:
+        tuple[int, ...]: Broadcast output shape tuple, or ``()`` if no shapes are available.
+    """
+    from ml_switcheroo_compiler.core.shape import broadcast_shapes
+
+    shapes: list[tuple[int, ...]] = []
+    for a in args:
+        if isinstance(a, ShapeProtocol):
+            shapes.append(extract_shape(a))
+        elif isinstance(a, (tuple, list)) and all(isinstance(d, int) and not isinstance(d, bool) for d in a):
+            shapes.append(tuple(int(d) for d in a))
+    if not shapes:
+        return ()
+    res = shapes[0]
+    for s in shapes[1:]:
+        res = broadcast_shapes(res, s)
+    return res
+
+
 @register_op("Softmax")
 class Softmax(OpDef):
     """Operator Softmax."""
@@ -137,21 +168,14 @@ class Softmax(OpDef):
         """Infer shape.
 
         Args:
-        *args (OpValue): Positional args.
-        **kwargs (OpValue): Keyword args.
+            *args (OpValue): Positional args.
+            **kwargs (OpValue): Keyword args.
 
         Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+            OpValue: Computed output shape tuple.
         """
-        from ml_switcheroo_compiler.core.shape import broadcast_shapes
-
-        shapes = [extract_shape(a) for a in args if isinstance(a, ShapeProtocol)]
-        if not shapes:
-            return ()
-        res = shapes[0]
-        for s in shapes[1:]:
-            res = broadcast_shapes(res, s)
-        _typed_ret_1: OpValue = res
+        _ = kwargs
+        _typed_ret_1: OpValue = _infer_activation_broadcast_shape(*args)
         return _typed_ret_1
 
 
@@ -165,17 +189,18 @@ def softmax(x: OpValue, axis: int = -1, *args: OpValue, **kwargs: OpValue) -> Op
         **kwargs (OpValue): Keyword args.
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        OpValue: Evaluated tensor in eager mode or traced ``Tensor(ProxyTensor(...))``.
     """
+    _ = (args, kwargs)
     from ml_switcheroo_compiler.core.config import config
 
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Softmax", x, axis=axis)
-    from ml_switcheroo_compiler.ops.base import emit_ir_node
+        return execute_eager_backend_op(get_active_backend(), "Softmax", x, axis=axis)
+    from ml_switcheroo_compiler.ops.dispatcher import dispatch_op
 
-    return emit_ir_node(None, "Softmax", [coerce_str(x)], _extract_shape_meta(x), {"axis": axis})
+    return dispatch_op("Softmax", x, axis=axis)
 
 
 @register_op("LogSoftmax")
@@ -192,17 +217,10 @@ class LogSoftmax(OpDef):
             **kwargs (OpValue): Keyword args.
 
         Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+            OpValue: Computed output shape tuple.
         """
-        from ml_switcheroo_compiler.core.shape import broadcast_shapes
-
-        shapes = [extract_shape(a) for a in args if isinstance(a, ShapeProtocol)]
-        if not shapes:
-            return ()
-        res = shapes[0]
-        for s in shapes[1:]:
-            res = broadcast_shapes(res, s)
-        _typed_ret_2: OpValue = res
+        _ = kwargs
+        _typed_ret_2: OpValue = _infer_activation_broadcast_shape(*args)
         return _typed_ret_2
 
 
@@ -216,17 +234,18 @@ def log_softmax(x: OpValue, axis: int = -1, *args: OpValue, **kwargs: OpValue) -
         **kwargs (OpValue): Keyword args.
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        OpValue: Evaluated tensor in eager mode or traced ``Tensor(ProxyTensor(...))``.
     """
+    _ = (args, kwargs)
     from ml_switcheroo_compiler.core.config import config
 
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("LogSoftmax", x, axis=axis)
-    from ml_switcheroo_compiler.ops.base import emit_ir_node
+        return execute_eager_backend_op(get_active_backend(), "LogSoftmax", x, axis=axis)
+    from ml_switcheroo_compiler.ops.dispatcher import dispatch_op
 
-    return emit_ir_node(None, "LogSoftmax", [coerce_str(x)], _extract_shape_meta(x), {"axis": axis})
+    return dispatch_op("LogSoftmax", x, axis=axis)
 
 
 @register_op("Sigmoid")
@@ -243,17 +262,10 @@ class Sigmoid(OpDef):
             **kwargs (OpValue): Keyword args.
 
         Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+            OpValue: Computed output shape tuple.
         """
-        from ml_switcheroo_compiler.core.shape import broadcast_shapes
-
-        shapes = [extract_shape(a) for a in args if isinstance(a, ShapeProtocol)]
-        if not shapes:
-            return ()
-        res = shapes[0]
-        for s in shapes[1:]:
-            res = broadcast_shapes(res, s)
-        _typed_ret_3: OpValue = res
+        _ = kwargs
+        _typed_ret_3: OpValue = _infer_activation_broadcast_shape(*args)
         return _typed_ret_3
 
 
@@ -266,17 +278,18 @@ def sigmoid(x: Tensor | str, *args: int | float | str | None, **kwargs: int | fl
         **kwargs (int | float | str | None): Keyword args.
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        Tensor: Evaluated tensor in eager mode or traced ``Tensor(ProxyTensor(...))``.
     """
+    _ = (args, kwargs)
     from ml_switcheroo_compiler.core.config import config
 
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return ensure_tensor(get_active_backend().execute_op("Sigmoid", x))
-    from ml_switcheroo_compiler.ops.base import emit_ir_node
+        return ensure_tensor(execute_eager_backend_op(get_active_backend(), "Sigmoid", x))
+    from ml_switcheroo_compiler.ops.dispatcher import dispatch_op
 
-    return ensure_tensor(emit_ir_node(None, "Sigmoid", [str(x)], _extract_shape_meta(x), {}))
+    return dispatch_op("Sigmoid", x)
 
 
 @register_op("OneHot")
@@ -324,7 +337,7 @@ def one_hot(indices: OpValue, depth: int, *args: OpValue, **kwargs: OpValue) -> 
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("OneHot", indices, depth, *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "OneHot", indices, depth, *args, **kwargs)
     from ml_switcheroo_compiler.ops.base import emit_ir_node
 
     kwargs["depth"] = depth
@@ -385,7 +398,7 @@ def rrelu(x: OpValue, *args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Rrelu", x, *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Rrelu", x, *args, **kwargs)
     from ml_switcheroo_compiler.ops.base import emit_ir_node
 
     return emit_ir_node(None, "Rrelu", [coerce_str(x)], _extract_shape_meta(x), kwargs)

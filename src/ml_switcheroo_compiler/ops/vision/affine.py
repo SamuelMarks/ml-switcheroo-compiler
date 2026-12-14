@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, get_op, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -39,7 +40,9 @@ def affine_transform(images: Tensor, transforms: Tensor, interpolation: str = "n
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AffineTransform", images.data, transforms.data, interpolation=interpolation)
+        data = execute_eager_backend_op(
+            backend, "AffineTransform", images.data, transforms.data, interpolation=interpolation
+        )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
     return _emit_shape_node("AffineTransform", [images, transforms], {"interpolation": interpolation}, (), DType.Int32)
 
@@ -58,7 +61,8 @@ def affine_generator(batch_size: int, angles: Tensor, shears: Tensor, zooms: Ten
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "AffineGenerator",
             batch_size=batch_size,
             angles=angles.data,
@@ -91,7 +95,7 @@ def random_flip(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RandomFlip", images.data, mode=mode, seed=seed)
+        data = execute_eager_backend_op(backend, "RandomFlip", images.data, mode=mode, seed=seed)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -120,7 +124,8 @@ def random_rotation(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomRotation",
             images.data,
             factor=factor,
@@ -156,7 +161,7 @@ def random_crop(images: Tensor, size: OpValue, seed: OpValue = None, **kwargs: O
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("RandomCrop", images.data, size=size, seed=seed)
+        data = execute_eager_backend_op(backend, "RandomCrop", images.data, size=size, seed=seed)
         new_shape = list(extract_shape(backend.array(data)))
         return Tensor(backend.array(data), TensorConfig(tuple(new_shape), images.dtype, images.device))
 
@@ -183,7 +188,8 @@ def random_zoom(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomZoom",
             images.data,
             height_factor=height_factor,
@@ -228,7 +234,8 @@ def random_translation(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomTranslation",
             images.data,
             height_factor=height_factor,
@@ -271,7 +278,8 @@ def random_shear(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomShear",
             images.data,
             y_factor=y_factor,
@@ -312,7 +320,8 @@ def random_perspective(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomPerspective",
             images.data,
             factor=factor,
@@ -353,7 +362,8 @@ def random_elastic_transform(
     """
     if global_config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RandomElasticTransform",
             images.data,
             alpha=alpha,
@@ -390,7 +400,7 @@ def affine_grid(theta: Tensor, size: tuple[int, ...], align_corners: bool = Fals
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("AffineGrid", theta.data, size=size, align_corners=align_corners)
+        data = execute_eager_backend_op(backend, "AffineGrid", theta.data, size=size, align_corners=align_corners)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), theta.dtype, theta.device))
     return _emit_shape_node("AffineGrid", [theta], {"size": size, "align_corners": align_corners}, (), theta.dtype)
 
@@ -416,7 +426,8 @@ def grid_sample(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "GridSample",
             input.data,
             grid.data,

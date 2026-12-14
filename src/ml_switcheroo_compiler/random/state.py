@@ -126,7 +126,9 @@ def _dispatch_random_eager(func_name: str, op_name: str, *args: RandomArg, **kwa
         OpValue: Evaluated backend array or scalar.
     """
     del func_name
-    return get_active_backend().execute_op(op_name, *args, **kwargs)
+    from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
+
+    return evaluate_eager_op_ir(op_name, args, kwargs, backend=get_active_backend())
 
 
 def _dispatch_random(func_name: str, *args: RandomArg, **kwargs: RandomArg) -> Tensor:

@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .common_ops import _calculate_padding, _emit_signal_node
 
@@ -106,7 +107,7 @@ def convolve2d(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Convolve2d", in1.data, in2.data, **kwargs)
+        data = execute_eager_backend_op(backend, "Convolve2d", in1.data, in2.data, **kwargs)
         return Tensor(data, TensorConfig(extract_shape(data), in1.dtype, in1.device))
 
     return _emit_signal_node(

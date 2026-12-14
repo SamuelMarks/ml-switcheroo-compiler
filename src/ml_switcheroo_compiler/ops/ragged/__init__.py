@@ -11,6 +11,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeTuple, extract_shape, extract_symbolic_shape
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .api import boolean_mask as boolean_mask
 from .api import map_flat_values as map_flat_values
@@ -125,7 +126,8 @@ def ragged_tensor_to_dense(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "RaggedTensorToDense",
             rt_input.data,
             default_value=default_value,

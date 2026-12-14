@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import dataclasses
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ml_switcheroo_ir import (
     AcyclicSortedPhase,
     Eq,
     Err,
+    FullyVerifiedPhase,
     Invalid,
+    LogicalGraph,
     NonEmpty,
     Ok,
     ProvenGraph,
     Result,
+    TensorSpec,
     Valid,
     Validation,
+    prove_acyclic_sorted,
+    prove_fully_verified,
 )
+from ml_switcheroo_ir import DType as IRDType
 
 from ml_switcheroo_compiler.backends.typeclasses import CodeEmitterTypeclass
 from ml_switcheroo_compiler.contracts.frontend_dialect import (
@@ -28,14 +34,19 @@ from ml_switcheroo_compiler.contracts.frontend_dialect import (
     tensor_tree_map,
 )
 from ml_switcheroo_compiler.contracts.iso import compose_checked_iso, invert_checked_iso
-from ml_switcheroo_compiler.core.config import EagerMode
+from ml_switcheroo_compiler.core.config import EagerMode, config
+from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.errors import (
     CompilerDomainError,
+    FrontendLiftFault,
     InvariantViolationFault,
+    IrUpstreamFault,
     format_compiler_domain_error,
 )
-from ml_switcheroo_compiler.core.tensor import Tensor
+from ml_switcheroo_compiler.core.shape import ShapeDim
+from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.dispatcher import dispatch_op
+from ml_switcheroo_compiler.tracing.tracer import ProxyTensor, TracerSession, _resolve_traced_output_id
 
 SrcTensorT = typing.TypeVar("SrcTensorT")
 SrcDTypeT = typing.TypeVar("SrcDTypeT")
@@ -164,6 +175,18 @@ def convert_between_dialects(
     rebuilt_dst = dst_reconstruct(params_tree, buffers_tree)
     if isinstance(rebuilt_dst, Err):
         return rebuilt_dst
+    lowered_graph: ProvenGraph[AcyclicSortedPhase] | None = proven_graph
+    if proven_graph is not None:
+        from ml_switcheroo_compiler.transforms.passes.decompose_composite_nn import (
+            canonicalize_op_names_pass,
+            decompose_composite_nn_ops_pass,
+        )
+
+        canon_g = canonicalize_op_names_pass(proven_graph.graph, target_backend=dst_contract.dialect_name)
+        decomp_g = decompose_composite_nn_ops_pass(canon_g, capability_bundle=dst_contract.dialect_name)
+        reproven = prove_acyclic_sorted(decomp_g)
+        if isinstance(reproven, Ok):
+            lowered_graph = reproven.value
     emitted = code_emitter.generate() if code_emitter is not None else None
     return Ok(
         DialectConversionOutput(
@@ -171,7 +194,7 @@ def convert_between_dialects(
             target_dialect=dst_contract.dialect_name,
             target_module=rebuilt_dst.value,
             layout_transposed=needs_perm,
-            proven_graph=proven_graph,
+            proven_graph=lowered_graph,
             emitted_source=emitted,
         )
     )
@@ -256,9 +279,160 @@ def verify_dialect_conversion_commutativity(
     return Valid(None)
 
 
+def _register_proxy_input_node(
+    graph: LogicalGraph,
+    node_id: str,
+    shape: Sequence[ShapeDim],
+    dtype: DType,
+    device: str | None,
+) -> Tensor:
+    """Register an ``Input`` node on ``graph`` and return a ``ProxyTensor``-backed ``Tensor``.
+
+    Args:
+        graph (LogicalGraph): Active tracing logical graph.
+        node_id (str): Unique input node identifier.
+        shape (Sequence[ShapeDim]): Input tensor shape preserving symbolic dimensions.
+        dtype (DType): Compiler data type.
+        device (str | None): Optional device label.
+
+    Returns:
+        Tensor: Symbolic ``Tensor`` wrapping ``ProxyTensor(node_id, ...)``.
+    """
+    norm_shape: tuple[int | str, ...] = tuple(
+        d if isinstance(d, int) and not isinstance(d, bool) else str(d) for d in shape
+    )
+    graph.inputs.append(node_id)
+    ir_dtype = IRDType(dtype.value) if dtype.value in {m.value for m in IRDType} else IRDType("float32")
+    graph.input_specs[node_id] = TensorSpec(shape=tuple(norm_shape), dtype=ir_dtype)
+    proxy = ProxyTensor(id=node_id, shape=norm_shape, dtype=dtype.value)
+    return Tensor(proxy, TensorConfig(norm_shape, dtype, device))
+
+
+def _pack_tree_as_proxies(
+    tree: TensorTree,
+    prefix: str,
+    graph: LogicalGraph,
+    counter: list[int],
+) -> TensorTree:
+    """Replace every concrete ``Tensor`` leaf in ``tree`` with a graph-registered ``ProxyTensor`` leaf.
+
+    Args:
+        tree (TensorTree): Input parameter or buffer ``TensorTree``.
+        prefix (str): Deterministic node ID prefix (e.g. ``'param'`` or ``'buffer'``).
+        graph (LogicalGraph): Active tracing logical graph.
+        counter (list[int]): Mutable single-element leaf index counter.
+
+    Returns:
+        TensorTree: Structurally isomorphic ``TensorTree`` populated with symbolic ``ProxyTensor`` leaves.
+    """
+    if isinstance(tree, Tensor):
+        idx = counter[0]
+        counter[0] += 1
+        node_id = f"{prefix}_{idx}"
+        dev_str = str(tree.device)
+        return _register_proxy_input_node(graph, node_id, tree.shape, tree.dtype, dev_str)
+    if isinstance(tree, Mapping):
+        return {k: _pack_tree_as_proxies(tree[k], prefix, graph, counter) for k in sorted(tree.keys())}
+    if isinstance(tree, tuple):
+        return tuple(_pack_tree_as_proxies(item, prefix, graph, counter) for item in tree)
+    return [_pack_tree_as_proxies(item, prefix, graph, counter) for item in tree]
+
+
+def _collect_traced_output_ids(out_tree: TensorTree, name: str) -> Result[CompilerDomainError, list[str]]:
+    """Extract ordered graph output node IDs from a traced module's output ``TensorTree``.
+
+    Args:
+        out_tree (TensorTree): Primary output ``TensorTree`` produced by ``pure_forward``.
+        name (str): Module graph name for fault reporting.
+
+    Returns:
+        Result[CompilerDomainError, list[str]]: ``Ok(out_ids)`` or ``Err(CompilerDomainError)``.
+    """
+    out_leaves = tensor_tree_leaves(out_tree)
+    if not out_leaves:
+        return Err(
+            FrontendLiftFault(
+                source_span=None,
+                node_type=name,
+                reason="Functionalized module pure_forward returned no output tensor leaves.",
+            )
+        )
+    out_ids: list[str] = []
+    for leaf in out_leaves:
+        id_res = _resolve_traced_output_id(leaf)
+        if isinstance(id_res, Err):
+            return id_res
+        out_ids.append(id_res.value)
+    return Ok(out_ids)
+
+
+def trace_functionalized_module_to_proven_graph(
+    contract: FrontendDialectContract[SrcTensorT, SrcDTypeT, SrcDeviceT, SrcModuleT, SrcRNGT],
+    module: SrcModuleT,
+    input_specs: Sequence[TensorSpec],
+    name: str = "TracedModule",
+) -> Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]:
+    """Trace a functionalized frontend module into a ``ProvenGraph[FullyVerifiedPhase]``.
+
+    Automatically packs ``trainable_params``, ``non_trainable_buffers``, and ``input_specs`` into
+    ``ProxyTensor`` inputs, executes ``FunctionalizedModule.pure_forward`` in tracing mode, unpacks
+    output leaves, and certifies the resulting graph with ``prove_fully_verified``.
+
+    Args:
+        contract (FrontendDialectContract[SrcTensorT, SrcDTypeT, SrcDeviceT, SrcModuleT, SrcRNGT]):
+            Frontend dialect contract owning ``module``.
+        module (SrcModuleT): Stateful or functional frontend module instance.
+        input_specs (Sequence[TensorSpec]): Ordered input tensor specifications for ``pure_forward``.
+        name (str): Name assigned to the traced ``LogicalGraph``.
+
+    Returns:
+        Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]:
+            ``Ok(ProvenGraph[FullyVerifiedPhase])`` or ``Err(CompilerDomainError)``.
+    """
+    split_res = contract.functionalize_module(module)
+    if isinstance(split_res, Err):
+        return split_res
+    f_mod = split_res.value
+
+    prev_eager = config.eager_mode
+    config.eager_mode = False
+    try:
+        with TracerSession(name=name) as session:
+            proxy_params = _pack_tree_as_proxies(f_mod.trainable_params, "param", session.graph, [0])
+            proxy_buffers = _pack_tree_as_proxies(f_mod.non_trainable_buffers, "buffer", session.graph, [0])
+            proxy_inputs: list[Tensor] = []
+            for idx, spec in enumerate(input_specs):
+                dt_val = spec.dtype.value
+                comp_dt = DType(dt_val) if dt_val in DType._value2member_map_ else DType.Float32
+                spec_dims: list[ShapeDim] = [d if isinstance(d, (int, str)) else str(d) for d in spec.shape]
+                proxy_inputs.append(_register_proxy_input_node(session.graph, f"input_{idx}", spec_dims, comp_dt, None))
+
+            try:
+                fwd_res = f_mod.pure_forward(proxy_params, proxy_buffers, tuple(proxy_inputs))
+            except Exception as exc:
+                return Err(FrontendLiftFault(source_span=None, node_type=name, reason=str(exc)))
+            else:
+                if isinstance(fwd_res, Err):
+                    return fwd_res
+
+                ids_res = _collect_traced_output_ids(fwd_res.value[0], name)
+                if isinstance(ids_res, Err):
+                    return ids_res
+                session.graph.outputs = ids_res.value
+        traced_graph = session.graph
+    finally:
+        config.eager_mode = prev_eager
+
+    verified_res = prove_fully_verified(traced_graph)
+    if isinstance(verified_res, Err):
+        return Err(IrUpstreamFault(verified_res.error))
+    return verified_res
+
+
 __all__ = [
     "DialectConversionOutput",
     "convert_between_dialects",
     "convert_tensor_between_dialects",
+    "trace_functionalized_module_to_proven_graph",
     "verify_dialect_conversion_commutativity",
 ]

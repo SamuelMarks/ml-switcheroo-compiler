@@ -284,9 +284,15 @@ class PyArrowComputeGenerator(PythonStringGenerator):
         Returns:
             BackendArg: Execution callable.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import (
+            bind_aot_positional_inputs,
+            validate_domain_graph_ops,
+        )
+        from ml_switcheroo_compiler.backends.pyarrow_compute.eager import is_supported_op
         from ml_switcheroo_compiler.backends.pyarrow_compute.types import is_arrow_object, to_arrow
         from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph
 
+        validate_domain_graph_ops(graph, "pyarrow_compute", is_supported_op)
         zero_copy = self.zero_copy
 
         def aot_arrow_runner(*w_args: BackendArg, **w_kw: BackendArg) -> BackendArg:
@@ -299,10 +305,7 @@ class PyArrowComputeGenerator(PythonStringGenerator):
             Returns:
                 BackendArg: Output results.
             """
-            input_nodes = [n for n in graph.nodes.values() if n.op_type == "Input"]
-            inputs: dict[str, BackendArg] = {
-                inp_node.id: _unwrap_input_val(w_args[i]) for i, inp_node in enumerate(input_nodes) if i < len(w_args)
-            }
+            inputs = bind_aot_positional_inputs(graph, w_args, _unwrap_input_val)
             for k, val in w_kw.items():
                 inputs[k] = _unwrap_input_val(val)
 

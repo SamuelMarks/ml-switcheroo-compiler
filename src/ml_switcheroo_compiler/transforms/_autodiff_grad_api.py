@@ -49,7 +49,7 @@ def _extract_gradients(
     monoid = build_graph_cotangent_monoid(new_graph)
     grad_outputs: list[str] = []
     for w in wrt:
-        if w not in new_graph.nodes:
+        if w not in new_graph.nodes and w not in new_graph.inputs:
             msg = f"Target node '{w}' not found in graph."
             raise ValueError(msg)
 
@@ -63,11 +63,22 @@ def _extract_gradients(
         else:
             _ = monoid.empty()
             zero_id = f"grad_zeros_{uuid.uuid4().hex[:6]}"
+            w_node = new_graph.nodes.get(w)
+            w_spec = new_graph.input_specs.get(w)
+            zero_shape = (
+                w_node.shape_metadata
+                if w_node is not None
+                else (
+                    tuple(d if isinstance(d, (int, str)) else str(d) for d in w_spec.shape)
+                    if w_spec is not None
+                    else ()
+                )
+            )
             zeros_node = LogicalNode(
                 id=zero_id,
                 op_type="Constant",
                 attributes={"value": 0.0},
-                shape_metadata=new_graph.nodes[w].shape_metadata,
+                shape_metadata=zero_shape,
             )
             new_graph.nodes[zero_id] = zeros_node
             grad_outputs.append(zero_id)
@@ -193,7 +204,7 @@ def _prove_acyclic_ad_graph(
 
 
 def grad_proven(
-    graph: LogicalGraph,
+    graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
     wrt: list[str],
     output_id: str | Sequence[str],
     cotangent_id: str | Sequence[str] | dict[str, str] | None = None,
@@ -201,7 +212,7 @@ def grad_proven(
     """Construct a proven reverse-mode gradient graph via ``DifferentiableOpDictionary`` & ``TangentMonoid``.
 
     Args:
-        graph (LogicalGraph): Forward computation graph.
+        graph (LogicalGraph | ProvenGraph[AcyclicSortedPhase]): Forward computation graph or proven witness.
         wrt (list[str]): Primal node IDs with respect to which gradients are computed.
         output_id (str | Sequence[str]): Target scalar or seeded output node ID(s).
         cotangent_id (str | Sequence[str] | dict[str, str] | None): Optional seed cotangent(s).
@@ -209,7 +220,8 @@ def grad_proven(
     Returns:
         Result[AutodiffFault, ProvenGraph[AcyclicSortedPhase]]: ``Ok(proven_grad_graph)`` or ``Err(AutodiffFault)``.
     """
-    lowered = _maybe_vectorize_graph(graph)
+    raw_graph = graph.graph if isinstance(graph, ProvenGraph) else graph
+    lowered = _maybe_vectorize_graph(raw_graph)
     output_ids: list[str] = [output_id] if isinstance(output_id, str) else list(output_id)
     missing_oid = next((oid for oid in output_ids if oid not in lowered.nodes), None)
     if missing_oid is not None:

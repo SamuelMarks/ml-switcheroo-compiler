@@ -12,6 +12,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node, _extract_linalg_shape
 
 if typing.TYPE_CHECKING:
@@ -63,7 +64,7 @@ def lu(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        p, l_mat, u = unpack_triple(backend.execute_op("Lu", a.data))
+        p, l_mat, u = unpack_triple(execute_eager_backend_op(backend, "Lu", a.data))
         return (
             Tensor(p, TensorConfig(extract_shape(p), a.dtype, a.device)),
             Tensor(l_mat, TensorConfig(extract_shape(l_mat), a.dtype, a.device)),
@@ -140,7 +141,7 @@ def lu_factor(a: Tensor) -> tuple[Tensor, Tensor]:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        lu, piv = unpack_pair(backend.execute_op("LuFactor", a.data))
+        lu, piv = unpack_pair(execute_eager_backend_op(backend, "LuFactor", a.data))
         piv_dtype = a.dtype
         return (
             Tensor(lu, TensorConfig(extract_shape(lu), a.dtype, a.device)),
@@ -168,7 +169,7 @@ def lu_pivots_to_permutation(pivots: Tensor, permutation_size: int) -> Tensor:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("LuPivotsToPermutation", pivots.data, permutation_size)
+        data = execute_eager_backend_op(backend, "LuPivotsToPermutation", pivots.data, permutation_size)
         return Tensor(data, TensorConfig(extract_shape(data), pivots.dtype, pivots.device))
     out_shape = pivots.shape[:-1] + (permutation_size,)
     res = _emit_linalg_node(

@@ -2329,3 +2329,111 @@ templates:
     - 256
     - 1
     - 1
+  gather:
+    body: "#include <hip/hip_runtime.h>\n__global__ void gather_kernel(const float* A, const float* B, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        int idx = (int)B[id];\n        C[id] = A[idx];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  concat:
+    body: "#include <hip/hip_runtime.h>\n__global__ void concat_kernel(const float* A, const float* B, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        int half_n = N / 2;\n        C[id] = (id < half_n) ? A[id] : B[id - half_n];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  slice:
+    body: "#include <hip/hip_runtime.h>\n__global__ void slice_kernel(const float* A, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = A[id];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  transpose:
+    body: "#include <hip/hip_runtime.h>\n__global__ void transpose_kernel(const float* A, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = A[id];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  reshape:
+    body: "#include <hip/hip_runtime.h>\n__global__ void reshape_kernel(const float* A, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = A[id];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  identity:
+    body: "#include <hip/hip_runtime.h>\n__global__ void identity_kernel(const float* A, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = A[id];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  cast:
+    body: "#include <hip/hip_runtime.h>\n__global__ void cast_kernel(const float* A, float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = (float)A[id];\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  constant:
+    body: "#include <hip/hip_runtime.h>\n__global__ void constant_kernel(float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = 0.0f;\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1
+  parameter:
+    body: "#include <hip/hip_runtime.h>\n__global__ void parameter_kernel(float* C, int N) {\n\
+      \    int id = hipBlockIdx_x * hipBlockDim_x + hipThreadIdx_x;\n    if (id < N) {\n\
+      \        C[id] = 0.0f;\n    }\n}\n"
+    grid_calc:
+      x: ({num_elements} + block_{node_idx}.x - 1) / block_{node_idx}.x
+      y: '1'
+      z: '1'
+    workgroup_size:
+    - 256
+    - 1
+    - 1

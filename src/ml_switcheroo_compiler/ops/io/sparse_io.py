@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 @register_op("SparsePlus")
@@ -82,7 +83,7 @@ def sparse_plus(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("SparsePlus", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "SparsePlus", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -109,7 +110,7 @@ def sparse_sigmoid(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("SparseSigmoid", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "SparseSigmoid", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(

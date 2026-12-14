@@ -199,8 +199,12 @@ op_mapping:
   ReduceMin: stablehlo.reduce
   # Tensor Reshaping & Movement
   Reshape: stablehlo.reshape
+  Squeeze: stablehlo.reshape
+  Unsqueeze: stablehlo.reshape
+  ExpandDims: stablehlo.reshape
   Transpose: stablehlo.transpose
   BroadcastTo: stablehlo.broadcast_in_dim
+  BroadcastInDim: stablehlo.broadcast_in_dim
   Broadcast: stablehlo.broadcast_in_dim
   Slice: stablehlo.slice
   Concat: stablehlo.concatenate
@@ -208,23 +212,30 @@ op_mapping:
   Reverse: stablehlo.reverse
   Pad: stablehlo.pad
   Gather: stablehlo.gather
+  Take: stablehlo.gather
   Scatter: stablehlo.scatter
   Iota: stablehlo.iota
   Convert: stablehlo.convert
   Cast: stablehlo.convert
+  Identity: stablehlo.convert
   Bitcast: stablehlo.bitcast_convert
   # Linear Algebra & Neural Network
   MatMul: stablehlo.dot_general
+  Matmul: stablehlo.dot_general
   Dot: stablehlo.dot_general
   BatchMatMul: stablehlo.dot_general
   Linear: stablehlo.dot_general
   Conv: stablehlo.convolution
   Conv2D: stablehlo.convolution
   Conv3D: stablehlo.convolution
+  ConvGeneralDilated: stablehlo.convolution
   ReduceWindow: stablehlo.reduce_window
+  MaxPool: stablehlo.reduce_window
   MaxPool2D: stablehlo.reduce_window
+  AveragePool: stablehlo.reduce_window
   AvgPool2D: stablehlo.reduce_window
   BatchNorm: stablehlo.batch_norm_inference
+  BatchNormalization: stablehlo.batch_norm_inference
   BatchNormInference: stablehlo.batch_norm_inference
   BatchNormTraining: stablehlo.batch_norm_training
   BatchNormGrad: stablehlo.batch_norm_grad

@@ -23,6 +23,75 @@ templates:
       \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
       \    float a = texelFetch(A, coord, 0).r;\n    float b = texelFetch(B, coord,\
       \ 0).r;\n    fragColor = vec4(a + b, 0.0, 0.0, 0.0);\n}\n"
+  max:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float a = texelFetch(A, coord, 0).r;\n    float b = texelFetch(B, coord,\
+      \ 0).r;\n    fragColor = vec4(max(a, b), 0.0, 0.0, 0.0);\n}\n"
+  equal:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float a = texelFetch(A, coord, 0).r;\n    float b = texelFetch(B, coord,\
+      \ 0).r;\n    fragColor = vec4((a == b) ? 1.0 : 0.0, 0.0, 0.0, 0.0);\n}\n"
+  rsqrt:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float a = texelFetch(A, coord, 0).r;\n    fragColor = vec4(inversesqrt(a), 0.0, 0.0, 0.0);\n}\n"
+  where:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nuniform sampler2D C;\nout vec4 fragColor;\nvoid main() {\n\
+      \    ivec2 coord = ivec2(gl_FragCoord.xy);\n    float cond = texelFetch(A, coord, 0).r;\n\
+      \    float x = texelFetch(B, coord, 0).r;\n    float y = texelFetch(C, coord, 0).r;\n\
+      \    fragColor = vec4((cond != 0.0) ? x : y, 0.0, 0.0, 0.0);\n}\n"
+  gather:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    int idx = int(texelFetch(B, coord, 0).r);\n    float v = texelFetch(A, ivec2(coord.x, idx), 0).r;\n\
+      \    fragColor = vec4(v, 0.0, 0.0, 0.0);\n}\n"
+  take:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    int idx = int(texelFetch(B, coord, 0).r);\n    float v = texelFetch(A, ivec2(coord.x, idx), 0).r;\n\
+      \    fragColor = vec4(v, 0.0, 0.0, 0.0);\n}\n"
+  reshape:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    fragColor = vec4(texelFetch(A, coord, 0).r, 0.0, 0.0, 0.0);\n}\n"
+  identity:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    fragColor = vec4(texelFetch(A, coord, 0).r, 0.0, 0.0, 0.0);\n}\n"
+  cast:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    fragColor = vec4(texelFetch(A, coord, 0).r, 0.0, 0.0, 0.0);\n}\n"
+  constant:
+    body: "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() {\n\
+      \    fragColor = vec4(0.0, 0.0, 0.0, 0.0);\n}\n"
+  parameter:
+    body: "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() {\n\
+      \    fragColor = vec4(0.0, 0.0, 0.0, 0.0);\n}\n"
+  conv:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
+      \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float a = texelFetch(A, coord, 0).r;\n    float b = texelFetch(B, ivec2(0, 0), 0).r;\n\
+      \    fragColor = vec4(a * b, 0.0, 0.0, 0.0);\n}\n"
+  maxpool:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float v = texelFetch(A, coord, 0).r;\n    fragColor = vec4(v, 0.0, 0.0, 0.0);\n}\n"
+  averagepool:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    float v = texelFetch(A, coord, 0).r;\n    fragColor = vec4(v, 0.0, 0.0, 0.0);\n}\n"
+  layernormalization:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    fragColor = vec4(texelFetch(A, coord, 0).r, 0.0, 0.0, 0.0);\n}\n"
+  batchnormalization:
+    body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nout vec4\
+      \ fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\
+      \    fragColor = vec4(texelFetch(A, coord, 0).r, 0.0, 0.0, 0.0);\n}\n"
   sub:
     body: "#version 300 es\nprecision highp float;\nuniform sampler2D A;\nuniform\
       \ sampler2D B;\nout vec4 fragColor;\nvoid main() {\n    ivec2 coord = ivec2(gl_FragCoord.xy);\n\

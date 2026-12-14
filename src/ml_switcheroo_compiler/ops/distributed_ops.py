@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -31,7 +32,8 @@ def shard_tensor(tensor: Tensor, device_mesh: OpValue, layout: OpValue) -> OpVal
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "ShardTensor",
             (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
             device_mesh=device_mesh,
@@ -75,8 +77,8 @@ def nccl_all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         kw_nccl: dict[str, OpValue] = {"op_type": op_type}
-        data = backend.execute_op(
-            "NcclAllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_nccl
+        data = execute_eager_backend_op(
+            backend, "NcclAllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_nccl
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("NcclAllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
@@ -114,8 +116,11 @@ def hierarchical_copy_all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValu
     if config.eager_mode:
         backend = get_active_backend()
         kw_hier: dict[str, OpValue] = {"op_type": op_type}
-        data = backend.execute_op(
-            "HierarchicalCopyAllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_hier
+        data = execute_eager_backend_op(
+            backend,
+            "HierarchicalCopyAllReduce",
+            (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
+            **kw_hier,
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("HierarchicalCopyAllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
@@ -152,8 +157,11 @@ def broadcast(tensor: Tensor, root_rank: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
-            "Broadcast", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), root_rank=root_rank
+        data = execute_eager_backend_op(
+            backend,
+            "Broadcast",
+            (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
+            root_rank=root_rank,
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("Broadcast", [tensor], {"root_rank": root_rank}, tensor.shape, tensor.dtype)
@@ -190,8 +198,8 @@ def all_gather(tensor: Tensor, axis: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
-            "AllGather", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), axis=axis
+        data = execute_eager_backend_op(
+            backend, "AllGather", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), axis=axis
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("AllGather", [tensor], {"axis": axis}, tensor.shape, tensor.dtype)  # simplified shape
@@ -235,7 +243,8 @@ def reduce(tensor: Tensor, root_rank: int = 0, op_type: str = "sum") -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         kw_red: dict[str, OpValue] = {"root_rank": root_rank, "op_type": op_type}
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "Reduce",
             (tensor.data if describe_type_name(tensor) == "Tensor" else tensor),
             **kw_red,
@@ -278,8 +287,8 @@ def all_reduce(tensor: Tensor, op_type: str = "sum") -> OpValue:
     if config.eager_mode:
         backend = get_active_backend()
         kw_ar: dict[str, OpValue] = {"op_type": op_type}
-        data = backend.execute_op(
-            "AllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_ar
+        data = execute_eager_backend_op(
+            backend, "AllReduce", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_ar
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("AllReduce", [tensor], {"op_type": op_type}, tensor.shape, tensor.dtype)
@@ -318,8 +327,8 @@ def reduce_scatter(tensor: Tensor, op_type: str = "sum", axis: int = 0) -> OpVal
     if config.eager_mode:
         backend = get_active_backend()
         kw_rs: dict[str, OpValue] = {"op_type": op_type, "axis": axis}
-        data = backend.execute_op(
-            "ReduceScatter", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_rs
+        data = execute_eager_backend_op(
+            backend, "ReduceScatter", (tensor.data if describe_type_name(tensor) == "Tensor" else tensor), **kw_rs
         )
         return Tensor(data, TensorConfig(extract_shape(data, extract_shape(tensor)), tensor.dtype, tensor.device))
     return _emit_shape_node("ReduceScatter", [tensor], {"op_type": op_type, "axis": axis}, tensor.shape, tensor.dtype)
@@ -505,7 +514,7 @@ def all_to_all(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("AllToAll", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "AllToAll", *args, **kwargs)
     return _emit_shape_node(
         "AllToAll",
         list(args),
@@ -526,7 +535,7 @@ def broadcast_arrays(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("BroadcastArrays", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "BroadcastArrays", *args, **kwargs)
     return _emit_shape_node(
         "BroadcastArrays",
         list(args),
@@ -547,7 +556,7 @@ def broadcast_to(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("BroadcastTo", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "BroadcastTo", *args, **kwargs)
     return _emit_shape_node(
         "BroadcastTo",
         list(args),
@@ -568,7 +577,7 @@ def broadcast_to_rank(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("BroadcastToRank", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "BroadcastToRank", *args, **kwargs)
     return _emit_shape_node(
         "BroadcastToRank",
         list(args),
@@ -589,7 +598,7 @@ def broadcasted_iota(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("BroadcastedIota", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "BroadcastedIota", *args, **kwargs)
     return _emit_shape_node("BroadcastedIota", list(args), kwargs, (), "int32")
 
 
@@ -604,7 +613,7 @@ def pbroadcast(*args: OpValue, **kwargs: OpValue) -> OpValue:
             tuple[int, ...]: Computed `tuple[int, ...]` output.
     """
     if config.eager_mode:
-        return get_active_backend().execute_op("Pbroadcast", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Pbroadcast", *args, **kwargs)
     return _emit_shape_node(
         "Pbroadcast",
         list(args),

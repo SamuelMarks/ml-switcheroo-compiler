@@ -34,7 +34,7 @@ def test_tracing_state() -> None:
     node = MockNode()
     state.add_node(node)
     assert node.source_ast_ref is not None
-    assert node.domain == "MyGraph"
+    assert node.domain == "ai.onnx"
     if "ml_switcheroo_compiler.core.config" in sys.modules:
         from ml_switcheroo_compiler.core.config import config as active_config
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 from ml_switcheroo_ir import (
     AcyclicAndSchemaPhase,
     AcyclicSchemaShardingPhase,
@@ -150,7 +152,7 @@ from ml_switcheroo_compiler.tree_util import (
     tree_unflatten_result,
 )
 
-__version__ = "0.0.4"
+__version__: Final[str] = "0.0.5"
 
 __all__ = [
     "AOTCompilerDictionary",

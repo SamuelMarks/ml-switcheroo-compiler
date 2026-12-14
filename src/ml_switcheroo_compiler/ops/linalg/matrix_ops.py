@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.products import (
     Adjoint,
     EighTridiagonal,
@@ -44,7 +45,7 @@ def band_part(input: Tensor, num_lower: int, num_upper: int) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("BandPart", input.data, num_lower=num_lower, num_upper=num_upper)
+        data = execute_eager_backend_op(backend, "BandPart", input.data, num_lower=num_lower, num_upper=num_upper)
         return Tensor(data, TensorConfig(input.shape, input.dtype, input.device))
     return _emit_linalg_node(
         "BandPart",
@@ -67,7 +68,7 @@ def diag(input: Tensor, k: int = 0) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Diag", extract_data(input), k=k)
+        data = execute_eager_backend_op(backend, "Diag", extract_data(input), k=k)
         return Tensor(
             backend.array(data),
             TensorConfig(
@@ -97,7 +98,7 @@ def cross(
     if config.eager_mode:
         backend = get_active_backend()
         kw = axes or {"axisa": -1, "axisb": -1, "axisc": -1, "axis": None}
-        data = backend.execute_op("Cross", a.data, b.data, **kw)
+        data = execute_eager_backend_op(backend, "Cross", a.data, b.data, **kw)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
     out_shape = a.shape
     return ensure_tensor(
@@ -124,7 +125,7 @@ def trace(a: Tensor, offset: int = 0, axis1: int = 0, axis2: int = 1) -> OpValue
         Tensor: The sum along diagonals.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Trace", a.data, offset=offset, axis1=axis1, axis2=axis2)
+        data = execute_eager_backend_op(get_active_backend(), "Trace", a.data, offset=offset, axis1=axis1, axis2=axis2)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
 
     out_shape = coerce_shape(Trace().infer_shape(a, offset=offset, axis1=axis1, axis2=axis2))
@@ -149,7 +150,7 @@ def matrix_rank(M: Tensor, tol: (float | None) = None, hermitian: bool = False) 
         Tensor: The rank of the matrix.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("MatrixRank", M.data, tol=tol, hermitian=hermitian)
+        data = execute_eager_backend_op(get_active_backend(), "MatrixRank", M.data, tol=tol, hermitian=hermitian)
         return Tensor(data, TensorConfig(extract_shape(data), M.dtype, M.device))
 
     out_shape = coerce_shape(MatrixRank().infer_shape(M, tol=tol, hermitian=hermitian))
@@ -166,7 +167,7 @@ def matrix_transpose(a: Tensor) -> OpValue:
         Tensor: The transposed tensor.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("MatrixTranspose", a.data)
+        data = execute_eager_backend_op(get_active_backend(), "MatrixTranspose", a.data)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
 
     out_shape = coerce_shape(MatrixTranspose().infer_shape(a))
@@ -183,7 +184,7 @@ def sqrtm(a: Tensor) -> OpValue:
         Tensor: The matrix square root of the input.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Sqrtm", a.data)
+        data = execute_eager_backend_op(get_active_backend(), "Sqrtm", a.data)
         return Tensor(data, TensorConfig(extract_shape(data), a.dtype, a.device))
 
     out_shape = coerce_shape(Sqrtm().infer_shape(a))
@@ -243,7 +244,7 @@ def adjoint(matrix: Tensor) -> OpValue:
         Tensor: The adjoint of the matrix.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Adjoint", matrix.data)
+        data = execute_eager_backend_op(get_active_backend(), "Adjoint", matrix.data)
         return Tensor(data, TensorConfig(extract_shape(data), matrix.dtype, matrix.device))
 
     out_shape = coerce_shape(Adjoint().infer_shape(matrix))
@@ -271,7 +272,7 @@ def eigh_tridiagonal(
             if isinstance(kwargs, dict) and kwargs
             else {"eigvals_only": True, "select": "a", "select_range": None, "tol": None}
         )
-        data = get_active_backend().execute_op("EighTridiagonal", alpha.data, beta.data, **kw)
+        data = execute_eager_backend_op(get_active_backend(), "EighTridiagonal", alpha.data, beta.data, **kw)
         return Tensor(data, TensorConfig(extract_shape(data), alpha.dtype, alpha.device))
 
     out_raw = coerce_operand_list(EighTridiagonal().infer_shape(alpha, beta))
@@ -374,7 +375,7 @@ def tridiagonal_matmul(dl: Tensor, d: Tensor, du: Tensor, b: Tensor) -> OpValue:
         Tensor: The result of the matrix multiplication.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("TridiagonalMatmul", dl.data, d.data, du.data, b.data)
+        data = execute_eager_backend_op(get_active_backend(), "TridiagonalMatmul", dl.data, d.data, du.data, b.data)
         return Tensor(data, TensorConfig(extract_shape(data), b.dtype, b.device))
 
     out_shape = coerce_shape(TridiagonalMatmul().infer_shape(dl, d, du, b))
@@ -394,7 +395,7 @@ def matrix_norm(x: Tensor, keepdims: OpValue = False, name: OpValue = None) -> O
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("MatrixNorm", x.data, keepdims=keepdims)
+        data = execute_eager_backend_op(backend, "MatrixNorm", x.data, keepdims=keepdims)
         return Tensor(data, TensorConfig(extract_shape(data), x.dtype, x.device))
     return _emit_linalg_node("MatrixNorm", [x], {"keepdims": keepdims}, [()], [x.dtype])
 
@@ -419,7 +420,7 @@ def vector_norm(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("VectorNorm", extract_data(x), axis=axis, keepdims=keepdims, ord=ord)
+        data = execute_eager_backend_op(backend, "VectorNorm", extract_data(x), axis=axis, keepdims=keepdims, ord=ord)
         return Tensor(data, TensorConfig(extract_shape(data), _extract_linalg_dtype(x, None), extract_device(x, None)))
     return _emit_linalg_node(
         "VectorNorm", [x], {"axis": axis, "keepdims": keepdims, "ord": ord}, [()], [_extract_linalg_dtype(x, None)]
@@ -459,7 +460,7 @@ def svdvals(x: Tensor, name: OpValue = None) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Svdvals", x.data)
+        data = execute_eager_backend_op(backend, "Svdvals", x.data)
         return Tensor(data, TensorConfig(extract_shape(data), x.dtype, x.device))
     out_shape = coerce_shape(Svdvals().infer_shape(x))
     return _emit_linalg_node("Svdvals", [x], {}, [tuple(out_shape)], [x.dtype])
@@ -485,7 +486,7 @@ def diagonal(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Diagonal", x.data, offset=offset, axis1=axis1, axis2=axis2)
+        data = execute_eager_backend_op(backend, "Diagonal", x.data, offset=offset, axis1=axis1, axis2=axis2)
         return Tensor(data, TensorConfig(extract_shape(data), x.dtype, x.device))
     return _emit_linalg_node("Diagonal", [x], {"offset": offset, "axis1": axis1, "axis2": axis2}, [()], [x.dtype])
 
@@ -550,6 +551,6 @@ def cond(input: Tensor, p: (str | float | None) = None) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Cond", input.data, p=p)
+        data = execute_eager_backend_op(backend, "Cond", input.data, p=p)
         return Tensor(data, TensorConfig(extract_shape(data), input.dtype, input.device))
     return _emit_linalg_node("Cond", [input], {"p": p}, [input.shape[:-2]], [input.dtype])

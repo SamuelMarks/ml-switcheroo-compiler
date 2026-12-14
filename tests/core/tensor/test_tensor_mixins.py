@@ -273,7 +273,8 @@ def test_tensor_indexing_tracing() -> None:
 
     t._data = DummyData()
 
-    assert tuple(t[0].shape) == ()
+    assert tuple(t[0].shape) == (3,)
+    state.global_tracing_state.stop_tracing()
 
 
 def test_tensor_conversion_mixin_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -347,7 +348,8 @@ def test_tensor_mixins_size_unknown() -> None:
 
 
 def test_tensor_mixins_array_with_id() -> None:
-    """Test function test_tensor_mixins_array_with_id."""
+    """Verify ``to_backend_array`` raises ``TracingError`` on traced proxy data instead of fabricating zeros."""
+    from ml_switcheroo_compiler.core.errors import TracingError
     from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 
     class DataWithId(MockTestStub):
@@ -357,16 +359,8 @@ def test_tensor_mixins_array_with_id() -> None:
 
     t = Tensor(data=DataWithId(), config=TensorConfig(dtype="int32", shape=(1,), device=None))
 
-    with patch("ml_switcheroo_compiler.backends.registry.get_active_backend") as mock_get_backend:
-        mock_backend = MagicMock()
-        mock_backend.zeros.return_value = np.zeros((1,))
-        mock_backend.array.return_value = np.zeros((1,))
-        mock_get_backend.return_value = mock_backend
-
-        from ml_switcheroo_compiler.core.errors import describe_type_name
-
-        arr = t.to_backend_array()
-        assert describe_type_name(arr) == "MagicMock"
+    with pytest.raises(TracingError, match="Cannot materialize traced ProxyTensor"):
+        t.to_backend_array()
 
 
 def test_tensor_mixins_bool() -> None:
@@ -635,24 +629,10 @@ def test_tensor_mixins_getitem_tracing() -> None:
         config=TensorConfig(dtype=MockDtype(), shape=(2,), device=None),
     )
 
-    class FakeArray:
-        """Test class FakeArray."""
-
-        def __getitem__(self, key: BackendArg) -> None:
-            """Test function __getitem__.
-
-            Args:
-                key: Test parameter `key`.
-
-            Raises:
-                IndexError: When raised during `__getitem__` (Simulated failure).
-            """
-            raise IndexError("Simulated failure")
-
-    with patch.object(t, "_" + "_array_" + "_", return_value=FakeArray()):
-        with patch.object(global_tracing_state, "add_node") as mock_add_node:
-            with patch("ml_switcheroo_compiler.core.tensor_mixins.ProxyTensor"):
-                t[0]
-                assert mock_add_node.called
+    with patch.object(global_tracing_state, "add_node") as mock_add_node:
+        res_idx = t[0]
+        assert mock_add_node.called
+        assert tuple(res_idx.shape) == ()
 
     config.eager_mode = True  # restore
+    global_tracing_state.is_tracing = False

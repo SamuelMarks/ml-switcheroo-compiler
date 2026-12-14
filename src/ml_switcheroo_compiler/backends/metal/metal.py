@@ -276,7 +276,7 @@ def _as_metal_dev_fn(val: BackendArg) -> _MetalDeviceFuncProtocol:
 
 
 def _synthesize_metal_kernel(clean_op: str, inps: list[str], scalar_expr: str | None = None) -> str:
-    """Synthesize a C++ Metal MSL kernel without fallback placeholder loops.
+    """Synthesize a C++ Metal MSL kernel for mapped math ops or explicit ``scalar_expr``.
 
     Args:
         clean_op (str): Normalized op identifier.
@@ -285,18 +285,26 @@ def _synthesize_metal_kernel(clean_op: str, inps: list[str], scalar_expr: str | 
 
     Returns:
         str: Synthesized C++ Metal MSL kernel source.
+
+    Raises:
+        BackendNotSupportedError: Carrying ``BackendCapabilityFault`` when ``clean_op`` has no math mapping.
     """
-    if len(inps) <= 1:
-        expr = scalar_expr or METAL_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op(A[id])")
-        helper = (
-            f"inline float {clean_op}_op(float a) {{ return a; }}\n"
-            if clean_op not in METAL_SYNTH_MATH_MAP and not scalar_expr
-            else ""
+    expr = scalar_expr or METAL_SYNTH_MATH_MAP.get(clean_op)
+    if expr is None:
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
+        from ml_switcheroo_compiler.core.errors import CapabilityKind
+
+        raise_backend_capability_fault(
+            "metal",
+            clean_op,
+            f"Operation '{clean_op}' is not supported by metal backend.",
+            capability=CapabilityKind.HARDWARE_KERNEL,
         )
+    if len(inps) <= 1:
         return (
             "#include <metal_stdlib>\n"
             "using namespace metal;\n"
-            f"{helper}kernel void {clean_op}_kernel(\n"
+            f"kernel void {clean_op}_kernel(\n"
             "    const device float* A [[buffer(0)]],\n"
             "    device float* C [[buffer(1)]],\n"
             "    constant uint& N [[buffer(2)]],\n"
@@ -308,16 +316,10 @@ def _synthesize_metal_kernel(clean_op: str, inps: list[str], scalar_expr: str | 
             "}\n"
         )
     if len(inps) == 2:
-        expr = scalar_expr or METAL_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op(A[id], B[id])")
-        helper = (
-            f"inline float {clean_op}_op(float a, float b) {{ return a + b; }}\n"
-            if clean_op not in METAL_SYNTH_MATH_MAP and not scalar_expr
-            else ""
-        )
         return (
             "#include <metal_stdlib>\n"
             "using namespace metal;\n"
-            f"{helper}kernel void {clean_op}_kernel(\n"
+            f"kernel void {clean_op}_kernel(\n"
             "    const device float* A [[buffer(0)]],\n"
             "    const device float* B [[buffer(1)]],\n"
             "    device float* C [[buffer(2)]],\n"
@@ -330,18 +332,10 @@ def _synthesize_metal_kernel(clean_op: str, inps: list[str], scalar_expr: str | 
             "}\n"
         )
     params = "\n".join([f"    const device float* in_{i} [[buffer({i})]]," for i in range(len(inps))])
-    call_args = ", ".join([f"in_{i}[id]" for i in range(len(inps))])
-    fn_params = ", ".join([f"float in{i}" for i in range(len(inps))])
-    expr = scalar_expr or METAL_SYNTH_MATH_MAP.get(clean_op, f"{clean_op}_op({call_args})")
-    helper = (
-        f"inline float {clean_op}_op({fn_params}) {{ return in0; }}\n"
-        if clean_op not in METAL_SYNTH_MATH_MAP and not scalar_expr
-        else ""
-    )
     return (
         "#include <metal_stdlib>\n"
         "using namespace metal;\n"
-        f"{helper}kernel void {clean_op}_kernel(\n"
+        f"kernel void {clean_op}_kernel(\n"
         f"{params}\n"
         f"    device float* C [[buffer({len(inps)})]],\n"
         f"    constant uint& N [[buffer({len(inps) + 1})]],\n"
@@ -450,14 +444,15 @@ class MetalCodeGenerator(BaseGenerator):
         Raises:
             BackendNotSupportedError: If `_ensure_template` encounters an unsupported operation or missing template.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import HARDWARE_OP_TEMPLATE_ALIASES
+
         op_type = str(adapt_backend_module(node).get_symbol("op_type", ""))
-        if op_type.lower() in ("input", "output", "fusedelementwise"):
+        op_key = HARDWARE_OP_TEMPLATE_ALIASES.get(op_type.lower(), op_type.lower())
+        if op_key in ("input", "output", "fusedelementwise"):
             return None
-        if "unsupported" in op_type.lower():
-            raise BackendNotSupportedError(f"Operation '{op_type}' is not supported by metal backend.")
-        tpl = self.config.templates.get(op_type.lower())
+        tpl = self.config.templates.get(op_key)
         if not tpl:
-            clean_op = op_type.lower().replace("-", "_").replace(".", "_")
+            clean_op = op_key.replace("-", "_").replace(".", "_")
             inps = [str(x) for x in coerce_operand_list(adapt_backend_module(node).get_symbol("inputs", []) or [])]
             raw_se = _as_eager_dict(adapt_backend_module(node).get_symbol("attributes", {})).get("scalar_expr")
             scalar_expr = str(raw_se) if raw_se is not None else None
@@ -469,7 +464,7 @@ class MetalCodeGenerator(BaseGenerator):
                 ),
                 workgroup_size=[256, 1, 1],
             )
-            self.config.templates[op_type.lower()] = tpl
+            self.config.templates[op_key] = tpl
         return tpl
 
     def _emit_node(
@@ -561,6 +556,9 @@ class MetalCodeGenerator(BaseGenerator):
         Returns:
             str: Pure MSL C++ source strings.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+
+        self.graph = lower_graph_for_backend(self.graph, "metal")
         msl: list[str] = ["// MSL Generated by ml-switcheroo-compiler"]
         msl.append("#include <metal_stdlib>")
         msl.append("using namespace metal;")

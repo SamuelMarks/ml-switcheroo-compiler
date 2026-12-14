@@ -14,6 +14,7 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.tensor import Tensor, ensure_tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
 from ml_switcheroo_compiler.ops.binary import add, multiply, subtract
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.matmul import matmul
 from ml_switcheroo_compiler.ops.shape.splitting import split
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -104,7 +105,7 @@ def gru(*args: OpValue, **kwargs: OpValue) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        return backend.execute_op("Gru", *[extract_data(a) for a in args], **kwargs)
+        return execute_eager_backend_op(backend, "Gru", *[extract_data(a) for a in args], **kwargs)
 
     t_args = [a for a in args if isinstance(a, Tensor)]
     out_shape = extract_shape(t_args[0]) if t_args else ()

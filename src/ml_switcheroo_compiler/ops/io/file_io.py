@@ -14,6 +14,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def read_file(filename: str | Tensor, name: OpValue = None) -> OpValue:
@@ -31,7 +32,7 @@ def read_file(filename: str | Tensor, name: OpValue = None) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("ReadFile", filename, name=name)
+        return execute_eager_backend_op(get_active_backend(), "ReadFile", filename, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -59,7 +60,7 @@ def write_file(filename: str | Tensor, contents: Tensor, name: str | None = None
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("WriteFile", filename, contents, name=name)
+        return execute_eager_backend_op(get_active_backend(), "WriteFile", filename, contents, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node("WriteFile", [filename, contents], {"name": name}, (), "float32")

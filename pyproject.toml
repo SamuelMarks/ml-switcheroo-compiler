@@ -28,6 +28,7 @@ ml_switcheroo_compiler = "ml_switcheroo_compiler.cli:main"
 
 [tool.hatch.version]
 path = "src/ml_switcheroo_compiler/__init__.py"
+pattern = '''(?i)^__version__(?:\s*:\s*[^=]+)?\s*=\s*(['"])v?(?P<version>.+?)\1'''
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -37,6 +38,9 @@ files = ["requirements.txt"]
 
 [tool.hatch.metadata.hooks.requirements_txt.optional-dependencies]
 dev = ["requirements-dev.txt"]
+docs = ["requirements-docs.txt"]
+build = ["requirements-build.txt"]
+binary = ["requirements-binary.txt"]
 jax = ["requirements-backend-jax.txt"]
 torch = ["requirements-backend-torch.txt"]
 mlx = ["requirements-backend-mlx.txt"]

@@ -201,16 +201,14 @@ class ONNXCodeGenerator(_OnnxSerializerMixin, BaseGenerator):
         Returns:
             dict[str, BackendArg]: Mapped input feed dictionary.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import bind_aot_positional_inputs
         from ml_switcheroo_compiler.core.tensor import Tensor
 
-        input_nodes = [
-            n for n in graph.nodes.values() if coerce_str(adapt_backend_module(n).get_symbol("op_type", "")) == "Input"
-        ]
-        input_feed: dict[str, BackendArg] = {}
-        for i, inp_node in enumerate(input_nodes):
-            if i < len(w_args):
-                arg_val = w_args[i]
-                input_feed[inp_node.id] = arg_val.data if isinstance(arg_val, Tensor) else arg_val
+        input_feed = bind_aot_positional_inputs(
+            graph,
+            w_args,
+            lambda arg_val: arg_val.data if isinstance(arg_val, Tensor) else arg_val,
+        )
         for k, v in w_kwargs.items():
             input_feed[k] = v.data if isinstance(v, Tensor) else v
         return input_feed

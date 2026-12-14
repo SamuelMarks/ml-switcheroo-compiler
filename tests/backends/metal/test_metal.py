@@ -105,7 +105,9 @@ def test_metal_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_metal_generate_missing_template_branches() -> None:
-    """Test generate with op_type missing from templates and with graph inputs."""
+    """Test generate raises typed BackendCapabilityFault for unmapped ops."""
+    from ml_switcheroo_compiler.core.errors import BackendCapabilityFault, BackendNotSupportedError
+
     graph = IRGraph()
     graph.inputs = ["in_0"]
     graph.nodes = NodeDict(
@@ -114,9 +116,9 @@ def test_metal_generate_missing_template_branches() -> None:
         }
     )
     gen = MetalCodeGenerator(graph)
-    out = gen.generate()
-    assert "evaluate_metal" in out
-    assert "buffer_out_0" not in out
+    with pytest.raises(BackendNotSupportedError) as exc_info:
+        gen.generate()
+    assert isinstance(exc_info.value.domain_error, BackendCapabilityFault)
 
 
 def test_metal_runner_init_with_metal() -> None:

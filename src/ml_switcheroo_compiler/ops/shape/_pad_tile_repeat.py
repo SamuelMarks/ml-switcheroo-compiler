@@ -15,6 +15,7 @@ from ml_switcheroo_compiler.core.shape import OpValue, extract_shape, extract_sy
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ir.shape_system import SymNode
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def _compute_tile_shape(
@@ -84,7 +85,9 @@ def tile(input: Tensor, reps: Sequence[int]) -> OpValue:
 
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
-        data = backend.execute_op("Tile", (input.data if describe_type_name(input) == "Tensor" else input), reps)
+        data = execute_eager_backend_op(
+            backend, "Tile", (input.data if describe_type_name(input) == "Tensor" else input), reps
+        )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input]
     raw_in_shape = extract_shape(inputs[0])
@@ -185,8 +188,8 @@ def repeat(
 
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
-        data = backend.execute_op(
-            "Repeat", (input.data if describe_type_name(input) == "Tensor" else input), repeats, axis=axis
+        data = execute_eager_backend_op(
+            backend, "Repeat", (input.data if describe_type_name(input) == "Tensor" else input), repeats, axis=axis
         )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input]
@@ -233,7 +236,9 @@ def triu(input: Tensor, diagonal: int = 0) -> OpValue:
 
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
-        data = backend.execute_op("Triu", (input.data if describe_type_name(input) == "Tensor" else input), k=diagonal)
+        data = execute_eager_backend_op(
+            backend, "Triu", (input.data if describe_type_name(input) == "Tensor" else input), k=diagonal
+        )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input]
     out_shape = inputs[0].shape
@@ -260,7 +265,9 @@ def tril(input: Tensor, diagonal: int = 0) -> OpValue:
 
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
-        data = backend.execute_op("Tril", (input.data if describe_type_name(input) == "Tensor" else input), k=diagonal)
+        data = execute_eager_backend_op(
+            backend, "Tril", (input.data if describe_type_name(input) == "Tensor" else input), k=diagonal
+        )
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), input.dtype, input.device))
     inputs = [input]
     out_shape = inputs[0].shape
@@ -305,8 +312,11 @@ def meshgrid(*tensors: Tensor, indexing: str = "ij") -> Sequence[Tensor]:
 
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
-        datas = backend.execute_op(
-            "Meshgrid", *[(t.data if describe_type_name(t) == "Tensor" else t) for t in tensors], indexing=indexing
+        datas = execute_eager_backend_op(
+            backend,
+            "Meshgrid",
+            *[(t.data if describe_type_name(t) == "Tensor" else t) for t in tensors],
+            indexing=indexing,
         )
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d), tensors[0].dtype, tensors[0].device))

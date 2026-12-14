@@ -146,6 +146,7 @@ def _np_max_pool2d_with_argmax_forward(
     return out
 
 
+@global_eager_registry.register("BatchNormalization")
 @global_eager_registry.register("BatchNorm")
 def _np_batch_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -270,6 +271,7 @@ def _np_batch_norm_beta_grad(
     return _ensure_arr(arr_mod.sum(d_out, axis=reduction_axes).flatten())
 
 
+@global_eager_registry.register("LayerNormalization")
 @global_eager_registry.register("LayerNorm")
 def _np_layer_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -391,6 +393,7 @@ def _np_layer_norm_beta_grad(
     return _ensure_arr(arr_mod.sum(d_out, axis=batch_axes))
 
 
+@global_eager_registry.register("RmsNorm")
 @global_eager_registry.register("RMSNorm")
 def _np_rms_norm(
     backend_module: BackendModuleProtocol | types.ModuleType | None, *args: BackendArg, **kwargs: BackendArg
@@ -890,6 +893,7 @@ def _np_time_distributed(
     return _ensure_arr(adapt_backend_module(arr_mod).require_symbol("reshape")(out, out_shape))
 
 
+@global_eager_registry.register("RoPE")
 @global_eager_registry.register("Rope")
 def _np_rope(
     backend_module: BackendModuleProtocol | types.ModuleType | None,

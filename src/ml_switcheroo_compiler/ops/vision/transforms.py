@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, get_op, register_op
 from ml_switcheroo_compiler.ops.configs import ElasticConfig, PerspectiveConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -40,7 +41,8 @@ def perspective_transform(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "PerspectiveTransform",
             images.data,
             start_points.data,
@@ -83,7 +85,8 @@ def elastic_transform(
 
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "ElasticTransform",
             images.data,
             displacement.data,
@@ -110,7 +113,7 @@ def flip_left_right(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("FlipLeftRight", images.data)
+        data = execute_eager_backend_op(backend, "FlipLeftRight", images.data)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     return get_op("FlipLeftRight")()(images, dtype=DType.Int32)
@@ -127,7 +130,7 @@ def flip_up_down(images: Tensor) -> OpValue:
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("FlipUpDown", images.data)
+        data = execute_eager_backend_op(backend, "FlipUpDown", images.data)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
 
     return get_op("FlipUpDown")()(images, dtype=DType.Int32)

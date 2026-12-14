@@ -8,6 +8,7 @@ from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, broadcast_shapes, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, dispatch_eager, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _extract_shape_or_seq
 
 
@@ -54,8 +55,12 @@ def argsort(
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
         kind = "stable" if is_stable else "quicksort"
-        data = backend.execute_op(
-            "ArgSort", (operand.data if describe_type_name(operand) == "Tensor" else operand), axis=axis, kind=kind
+        data = execute_eager_backend_op(
+            backend,
+            "ArgSort",
+            (operand.data if describe_type_name(operand) == "Tensor" else operand),
+            axis=axis,
+            kind=kind,
         )
         return Tensor(data, TensorConfig(operand.shape, DType.Int32, operand.device))
     inputs = [operand]
@@ -83,8 +88,12 @@ def sort(
     if config.eager_mode:
         backend = _pt_mod.get_active_backend()
         kind = "stable" if is_stable else "quicksort"
-        data = backend.execute_op(
-            "Sort", (operand.data if describe_type_name(operand) == "Tensor" else operand), axis=axis, kind=kind
+        data = execute_eager_backend_op(
+            backend,
+            "Sort",
+            (operand.data if describe_type_name(operand) == "Tensor" else operand),
+            axis=axis,
+            kind=kind,
         )
         return Tensor(
             backend.array(data),

@@ -8,6 +8,7 @@ import ml_switcheroo_compiler.ops.binary.math as _math
 import ml_switcheroo_compiler.ops.binary.special as _special
 from ml_switcheroo_compiler.core.shape import extract_data
 from ml_switcheroo_compiler.ops.base import OpDef, get_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op as _execute_eager_backend_op
 
 if typing.TYPE_CHECKING:
     from types import ModuleType
@@ -120,7 +121,7 @@ def polar(abs: OpValue, angle: OpValue) -> OpValue:
     from ml_switcheroo_compiler.backends.registry import get_active_backend
 
     backend = get_active_backend()
-    return backend.execute_op("Polar", extract_data(abs), extract_data(angle))
+    return _execute_eager_backend_op(backend, "Polar", extract_data(abs), extract_data(angle))
 
 
 def view_as_complex(x: OpValue) -> OpValue:
@@ -135,7 +136,7 @@ def view_as_complex(x: OpValue) -> OpValue:
     from ml_switcheroo_compiler.backends.registry import get_active_backend
 
     backend = get_active_backend()
-    return backend.execute_op("ViewAsComplex", extract_data(x))
+    return _execute_eager_backend_op(backend, "ViewAsComplex", extract_data(x))
 
 
 def view_as_real(x: OpValue) -> OpValue:
@@ -150,7 +151,7 @@ def view_as_real(x: OpValue) -> OpValue:
     from ml_switcheroo_compiler.backends.registry import get_active_backend
 
     backend = get_active_backend()
-    return backend.execute_op("ViewAsReal", extract_data(x))
+    return _execute_eager_backend_op(backend, "ViewAsReal", extract_data(x))
 
 
 truncatediv = _safe_get_op("TruncateDiv")

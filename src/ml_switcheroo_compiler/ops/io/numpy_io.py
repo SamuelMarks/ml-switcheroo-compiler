@@ -9,6 +9,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.serialization.formats.h5 import H5WeightFormat
 from ml_switcheroo_compiler.serialization.formats.safetensors import SafetensorsWeightFormat
 from ml_switcheroo_compiler.serialization.utils import load_npz
@@ -32,7 +33,7 @@ def _fallback_load(filepath: str | None) -> OpValue:
     if filepath.endswith(".npy"):
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Load", filepath)
+        return execute_eager_backend_op(get_active_backend(), "Load", filepath)
     if filepath.endswith(".h5"):
         return H5WeightFormat().load(filepath)
     return None
@@ -53,7 +54,7 @@ def load(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Load", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Load", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     _first = args[0] if args else (list(kwargs.values())[0] if kwargs else None)
@@ -81,7 +82,7 @@ def save(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Save", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Save", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node("Save", list(args), kwargs, (), "float32")
@@ -102,7 +103,7 @@ def save_gguf(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("SaveGguf", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "SaveGguf", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node("SaveGguf", list(args), kwargs, (), "float32")
@@ -133,7 +134,7 @@ def savez(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Savez", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "Savez", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node("Savez", list(args), kwargs, (), "float32")
@@ -154,7 +155,7 @@ def savez_compressed(*args: OpValue, **kwargs: OpValue) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("SavezCompressed", *args, **kwargs)
+        return execute_eager_backend_op(get_active_backend(), "SavezCompressed", *args, **kwargs)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node("SavezCompressed", list(args), kwargs, (), "float32")

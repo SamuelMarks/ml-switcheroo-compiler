@@ -74,9 +74,10 @@ class OpSchemaBase:
             OpArgValue: Computed `OpArgValue` output.
         """
         from ml_switcheroo_compiler.backends.registry import get_active_backend
+        from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
         backend = get_active_backend()
-        return backend.execute_op(self.op_type, *args, **kwargs)
+        return execute_eager_backend_op(backend, self.op_type, *args, **kwargs)
 
 
 class OpDef(OpSchemaBase):

@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -536,7 +537,7 @@ def stateless_split(seed: OpValue, num: OpValue = 2) -> OpValue:
         OpValue: Tensor of shape `(num, 2)` containing split seeds.
     """
     if core_config.eager_mode:
-        return get_active_backend().execute_op("StatelessSplit", seed, num=num)
+        return execute_eager_backend_op(get_active_backend(), "StatelessSplit", seed, num=num)
     return _emit_shape_node("StatelessSplit", [seed], {"num": num}, (int(coerce_int(num)), 2), "int64")
 
 

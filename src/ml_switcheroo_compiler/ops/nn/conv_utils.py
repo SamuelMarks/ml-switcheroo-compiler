@@ -21,6 +21,7 @@ from ml_switcheroo_compiler.core.shape import (
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.binary import add, multiply
 from ml_switcheroo_compiler.ops.configs import ConvConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.reductions import mean
 from ml_switcheroo_compiler.ops.registry import get_op
 from ml_switcheroo_compiler.ops.shape.api import reshape
@@ -287,7 +288,9 @@ def collapse_repeated(labels: OpValue, seq_length: OpValue, name: OpValue = None
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("CollapseRepeated", labels, seq_length=seq_length, name=name)
+        return execute_eager_backend_op(
+            get_active_backend(), "CollapseRepeated", labels, seq_length=seq_length, name=name
+        )
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     attrs = {"seq_length": seq_length, "name": name}
@@ -393,7 +396,8 @@ def depthwise_conv2d_backprop_filter(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "DepthwiseConv2dNativeBackpropFilter",
             extract_data(input),
             filter_sizes,
@@ -440,7 +444,8 @@ def depthwise_conv2d_backprop_input(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "DepthwiseConv2dNativeBackpropInput",
             input_sizes,
             extract_data(filter),
@@ -493,7 +498,7 @@ def dilation2d(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Dilation2d", input, filter, args=args)
+        return execute_eager_backend_op(get_active_backend(), "Dilation2d", input, filter, args=args)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -521,7 +526,7 @@ def erosion2d(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("Erosion2d", value, kernel, args=args)
+        return execute_eager_backend_op(get_active_backend(), "Erosion2d", value, kernel, args=args)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -581,7 +586,9 @@ def conv_transpose(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("ConvTranspose", input, filters, output_shape=output_shape, args=args)
+        return execute_eager_backend_op(
+            get_active_backend(), "ConvTranspose", input, filters, output_shape=output_shape, args=args
+        )
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(

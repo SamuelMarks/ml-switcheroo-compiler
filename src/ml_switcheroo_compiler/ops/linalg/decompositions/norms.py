@@ -13,6 +13,7 @@ from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, broadcast_shapes, extract_device, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import _emit_linalg_node, _extract_linalg_dtype
 from ml_switcheroo_compiler.ops.shape.utils import compute_reduction_shape
 
@@ -34,7 +35,9 @@ def matrix_power(input: Tensor, n: int) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("MatrixPower", (input.data if describe_type_name(input) == "Tensor" else input), n)
+        data = execute_eager_backend_op(
+            backend, "MatrixPower", (input.data if describe_type_name(input) == "Tensor" else input), n
+        )
         return Tensor(
             data, TensorConfig(extract_shape(data), _extract_linalg_dtype(input, None), extract_device(input, None))
         )
@@ -81,8 +84,8 @@ def norm(
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op(
-            "Norm", (x.data if describe_type_name(x) == "Tensor" else x), ord=ord, axis=axis, keepdims=keepdims
+        data = execute_eager_backend_op(
+            backend, "Norm", (x.data if describe_type_name(x) == "Tensor" else x), ord=ord, axis=axis, keepdims=keepdims
         )
 
         return Tensor(data, TensorConfig(out_shape, _extract_linalg_dtype(x, None), extract_device(x, None)))
@@ -105,7 +108,9 @@ def matrix_exponential(a: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("MatrixExponential", (a.data if describe_type_name(a) == "Tensor" else a))
+        data = execute_eager_backend_op(
+            backend, "MatrixExponential", (a.data if describe_type_name(a) == "Tensor" else a)
+        )
         return Tensor(data, TensorConfig(extract_shape(data), _extract_linalg_dtype(a, None), extract_device(a, None)))
     return _emit_linalg_node("MatrixExponential", [a], {}, [a.shape], [_extract_linalg_dtype(a, None)])
 
@@ -142,7 +147,8 @@ def _power_iteration_eager(
     backend = get_active_backend()
 
     v_data, u_data, sigma_data = unpack_triple(
-        backend.execute_op(
+        execute_eager_backend_op(
+            backend,
             "PowerIteration",
             (input.data if describe_type_name(input) == "Tensor" else input),
             num_iters=num_iters,

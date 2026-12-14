@@ -95,6 +95,7 @@ LuReconstruct: np.take_along_axis(np.matmul(np.tril({0}, -1) + np.eye({0}.shape[
   axis=-1), -1), {0}.shape), axis=-2)
 LuSolve: getattr(backend_module.linalg, 'lu_solve', None)
 Matmul: np.matmul
+MatMul: np.matmul
 MatrixExponential: getattr(backend_module.linalg, 'expm', None)
 MatrixNorm: np.linalg.norm({0}, keepdims={keepdims})
 MatrixPower: np.linalg.matrix_power

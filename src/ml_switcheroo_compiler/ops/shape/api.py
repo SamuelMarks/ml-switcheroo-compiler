@@ -28,6 +28,7 @@ from ml_switcheroo_compiler.core.shape import (
     extract_shape,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig, ensure_tensor
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -42,7 +43,7 @@ def expand_dims(a: OpValue, axis: int) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("ExpandDims", extract_data(a), axis=axis)
+        data = execute_eager_backend_op(get_active_backend(), "ExpandDims", extract_data(a), axis=axis)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -61,7 +62,7 @@ def argwhere(a: OpValue) -> OpValue:
         Tensor: Indices of elements that are non-zero.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Argwhere", extract_data(a))
+        data = execute_eager_backend_op(get_active_backend(), "Argwhere", extract_data(a))
         return Tensor(data, TensorConfig(extract_shape(data), "int64", extract_device(a, None)))
     return _emit_shape_node("Argwhere", [a], {}, (None, None), "int64")
 
@@ -80,7 +81,9 @@ def argpartition(a: OpValue, kth: OpValue, axis: int = -1, kind: str = "introsel
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Argpartition", extract_data(a), kth, axis=axis, kind=kind, order=order)
+        data = execute_eager_backend_op(
+            get_active_backend(), "Argpartition", extract_data(a), kth, axis=axis, kind=kind, order=order
+        )
         return Tensor(data, TensorConfig(extract_shape(data), "int64", extract_device(a, None)))
     return _emit_shape_node(
         "Argpartition",
@@ -105,7 +108,9 @@ def partition(a: OpValue, kth: OpValue, axis: int = -1, kind: str = "introselect
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Partition", extract_data(a), kth, axis=axis, kind=kind, order=order)
+        data = execute_eager_backend_op(
+            get_active_backend(), "Partition", extract_data(a), kth, axis=axis, kind=kind, order=order
+        )
         return Tensor(
             data,
             TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)),
@@ -133,7 +138,9 @@ def compress(condition: OpValue, a: OpValue, axis: OpValue = None, out: OpValue 
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Compress", condition, extract_data(a), axis=axis, out=out)
+        data = execute_eager_backend_op(
+            get_active_backend(), "Compress", condition, extract_data(a), axis=axis, out=out
+        )
         return Tensor(
             data,
             TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)),
@@ -161,7 +168,9 @@ def insert(arr: OpValue, obj: OpValue, values: OpValue, axis: OpValue = None) ->
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Insert", extract_data(arr), obj, extract_data(values), axis=axis)
+        data = execute_eager_backend_op(
+            get_active_backend(), "Insert", extract_data(arr), obj, extract_data(values), axis=axis
+        )
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(arr, "float32"), extract_device(arr, None)))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -187,7 +196,9 @@ def fill_diagonal(a: OpValue, val: OpValue, wrap: bool = False) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("FillDiagonal", extract_data(a), extract_data(val), wrap=wrap)
+        data = execute_eager_backend_op(
+            get_active_backend(), "FillDiagonal", extract_data(a), extract_data(val), wrap=wrap
+        )
         return Tensor(data, TensorConfig(extract_shape(a), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -213,7 +224,9 @@ def moveaxis(a: OpValue, source: OpValue, destination: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Moveaxis", extract_data(a), source=source, destination=destination)
+        data = execute_eager_backend_op(
+            get_active_backend(), "Moveaxis", extract_data(a), source=source, destination=destination
+        )
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -235,7 +248,7 @@ def permute(a: Tensor, dims: tuple[int, ...] | list[int] | None = None) -> Tenso
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Permute", extract_data(a), dims=dims)
+        data = execute_eager_backend_op(get_active_backend(), "Permute", extract_data(a), dims=dims)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -256,7 +269,7 @@ def swapaxes(a: OpValue, axis1: int, axis2: int) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Swapaxes", extract_data(a), axis1=axis1, axis2=axis2)
+        data = execute_eager_backend_op(get_active_backend(), "Swapaxes", extract_data(a), axis1=axis1, axis2=axis2)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -277,7 +290,7 @@ def roll(a: OpValue, shift: OpValue, axis: OpValue = None) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Roll", extract_data(a), shift=shift, axis=axis)
+        data = execute_eager_backend_op(get_active_backend(), "Roll", extract_data(a), shift=shift, axis=axis)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -296,7 +309,7 @@ def atleast_1d(a: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Atleast1d", extract_data(a))
+        data = execute_eager_backend_op(get_active_backend(), "Atleast1d", extract_data(a))
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -315,7 +328,7 @@ def atleast_2d(a: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Atleast2d", extract_data(a))
+        data = execute_eager_backend_op(get_active_backend(), "Atleast2d", extract_data(a))
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -334,7 +347,7 @@ def atleast_3d(a: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Atleast3d", extract_data(a))
+        data = execute_eager_backend_op(get_active_backend(), "Atleast3d", extract_data(a))
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -372,7 +385,7 @@ def squeeze(a: OpValue, axis: OpValue = None) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Squeeze", extract_data(a), axis=axis)
+        data = execute_eager_backend_op(get_active_backend(), "Squeeze", extract_data(a), axis=axis)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
@@ -391,7 +404,7 @@ def diagflat(v: OpValue, k: int = 0) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Diagflat", extract_data(v), k=k)
+        data = execute_eager_backend_op(get_active_backend(), "Diagflat", extract_data(v), k=k)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(v, "float32"), extract_device(v, None)))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -409,7 +422,7 @@ def block(arrays: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Block", arrays)
+        data = execute_eager_backend_op(get_active_backend(), "Block", arrays)
         return Tensor(data, TensorConfig(extract_shape(data), "float32", extract_device(data, None)))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -431,7 +444,7 @@ def delete(arr: OpValue, obj: OpValue, axis: OpValue = None) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Delete", extract_data(arr), obj, axis=axis)
+        data = execute_eager_backend_op(get_active_backend(), "Delete", extract_data(arr), obj, axis=axis)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(arr, "float32"), extract_device(arr, None)))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -452,7 +465,7 @@ def diag_indices(n: int, ndim: int = 2) -> OpValue:
     from ml_switcheroo_compiler.core.tensor import TensorConfig
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("DiagIndices", n, ndim=ndim)
+        data = execute_eager_backend_op(get_active_backend(), "DiagIndices", n, ndim=ndim)
         return tuple(Tensor(d, TensorConfig(extract_shape(d, (n,)), "int64", None)) for d in coerce_operand_list(data))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -484,7 +497,7 @@ def diag_indices_from(arr: OpValue) -> OpValue:
 
     arr_shape = extract_shape(arr)
     if config.eager_mode:
-        data = get_active_backend().execute_op("DiagIndicesFrom", extract_data(arr))
+        data = execute_eager_backend_op(get_active_backend(), "DiagIndicesFrom", extract_data(arr))
         n = arr_shape[0] if len(arr_shape) > 0 else 1
         return tuple(
             Tensor(d, TensorConfig(extract_shape(d, (n,)), "int64", extract_device(arr, None)))
@@ -519,7 +532,7 @@ def size(input: OpValue, **kwargs: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Size", extract_data(input), **kwargs)
+        data = execute_eager_backend_op(get_active_backend(), "Size", extract_data(input), **kwargs)
         return Tensor(data, TensorConfig((), "int32", None))
     from ml_switcheroo_compiler.ops.base import get_op
 
@@ -538,7 +551,7 @@ def reshape(a: Tensor, newshape: int | Sequence[ShapeDim]) -> Tensor:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Reshape", extract_data(a), newshape=newshape)
+        data = execute_eager_backend_op(get_active_backend(), "Reshape", extract_data(a), newshape=newshape)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(a, "float32"), extract_device(a, None)))
     from ml_switcheroo_compiler.ops.base import get_op
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
@@ -558,7 +571,7 @@ def flip(m: Tensor, axis: int | tuple[int, ...] | list[int] | None = None) -> Te
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Flip", extract_data(m), axis=axis)
+        data = execute_eager_backend_op(get_active_backend(), "Flip", extract_data(m), axis=axis)
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(m, "float32"), extract_device(m, None)))
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
@@ -575,7 +588,7 @@ def fliplr(m: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Fliplr", extract_data(m))
+        data = execute_eager_backend_op(get_active_backend(), "Fliplr", extract_data(m))
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(m, "float32"), extract_device(m, None)))
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
@@ -592,7 +605,7 @@ def flipud(m: OpValue) -> OpValue:
         Tensor: Computed `Tensor` output.
     """
     if config.eager_mode:
-        data = get_active_backend().execute_op("Flipud", extract_data(m))
+        data = execute_eager_backend_op(get_active_backend(), "Flipud", extract_data(m))
         return Tensor(data, TensorConfig(extract_shape(data), extract_dtype(m, "float32"), extract_device(m, None)))
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 

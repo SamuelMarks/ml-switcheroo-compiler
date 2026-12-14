@@ -923,6 +923,14 @@ operations:
     attributes: {axis: int}
     min_opset: 14
     max_opset: 20
+  Take:
+    op_type: Gather
+    domain: ''
+    inputs: [data, indices]
+    outputs: [output]
+    attributes: {axis: int}
+    min_opset: 14
+    max_opset: 20
   GatherElements:
     op_type: GatherElements
     domain: ''

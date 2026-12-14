@@ -37,8 +37,14 @@ def test_aot() -> None:
         """
         return coerce_numeric(x) + 1
 
-    c = compile_function(f)
+    c = compile_function(f, strict=False)
     assert require_callable(c)(1) == 2
+
+    from ml_switcheroo_compiler.core.errors import CompilationError
+
+    c_strict = compile_function(f)
+    with pytest.raises(CompilationError, match="Failed to trace function"):
+        require_callable(c_strict)(1)
 
 
 def test_aot_tensor_caching() -> None:
@@ -104,10 +110,15 @@ def test_aot_backend_missing_generator() -> None:
         """
         return x
 
-    # backend doesn't exist
-    c = compile_function(f, backend="invalid_backend")
+    # backend doesn't exist: strict=True (default) raises CompilationError; strict=False falls back
+    from ml_switcheroo_compiler.core.errors import CompilationError
+
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
-    # it should just fallback
+    c_strict = compile_function(f, backend="invalid_backend")
+    with pytest.raises(CompilationError, match="not found"):
+        require_callable(c_strict)(t1)
+
+    c = compile_function(f, backend="invalid_backend", strict=False)
     res = require_callable(c)(t1)
     assert id(res) == id(t1)
 
@@ -246,7 +257,7 @@ def test_aot_execution_failure() -> None:
         """
         return "fallback"
 
-    c = compile_function(f, backend="mock_fail")
+    c = compile_function(f, backend="mock_fail", strict=False)
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
     assert require_callable(c)(t1) == "fallback"
 
@@ -304,7 +315,7 @@ def test_aot_list_output_no_tensors() -> None:
         """
         return [1, 2, 3]
 
-    c = compile_function(f, backend="numpy")
+    c = compile_function(f, backend="numpy", strict=False)
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
     res = require_callable(c)(t1)
     assert res == [1, 2, 3]
@@ -324,9 +335,9 @@ def test_aot_tracing_exception() -> None:
         """
         raise ValueError("Trace error")
 
-    c = compile_function(f, backend="numpy")
+    c = compile_function(f, backend="numpy", strict=False)
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
-    # Should fallback and raise ValueError because fn raises it
+    # Explicit strict=False should fallback and raise ValueError because fn raises it
 
     with pytest.raises(ValueError):
         require_callable(c)(t1)
@@ -486,7 +497,7 @@ def test_aot_no_func_wrapper() -> None:
         """
         return "fallback_empty"
 
-    c = compile_function(f, backend="mock_empty")
+    c = compile_function(f, backend="mock_empty", strict=False)
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
     assert require_callable(c)(t1) == "fallback_empty"
 
@@ -576,7 +587,7 @@ def test_aot_no_func_wrapper_tensor() -> None:
         """
         return x
 
-    c = compile_function(f, backend="mock_empty_tensor")
+    c = compile_function(f, backend="mock_empty_tensor", strict=False)
     t1 = Tensor(np.array([1.0]), TensorConfig((1,), DType.Float32, "cpu"))
     # Since f(x) returns x (a Tensor), graph.outputs will be populated!
     # But generator returns "x = 1", so apply_model and evaluate are missing!
@@ -668,7 +679,7 @@ def _test_aot_all_remaining_branches_part_2(_state: _TestAotAllRemainingBranches
             Returns:
                 BackendArg: Computed output value from `generate`.
             """
-            return "def apply_model(x): return x"
+            return "def apply_model(params, x): return x"
 
     adapt_backend_module(BackendRegistry).require_symbol("register")(
         "backend_static_non_callable", BackendStaticNonCallable
@@ -722,10 +733,10 @@ def _test_aot_all_remaining_branches_part_3(_state: _TestAotAllRemainingBranches
             Returns:
                 BackendArg: Computed output value from `generate`.
             """
-            return "def apply_model(x): return x"
+            return "def apply_model(params, x): return x"
 
     adapt_backend_module(BackendRegistry).require_symbol("register")("backend_static_raises", BackendStaticRaises)
-    c_raises = compile_function(simple_identity, backend="backend_static_raises")
+    c_raises = compile_function(simple_identity, backend="backend_static_raises", strict=False)
     assert require_callable(c_raises)(t1) is not None
 
     # 3. generator_cls(graph) fails with strict=True and strict=False (lines 221-226)
@@ -799,7 +810,7 @@ def _test_aot_all_remaining_branches_part_4(_state: _TestAotAllRemainingBranches
             Returns:
                 BackendArg: Computed output value from `generate`.
             """
-            return "def apply_model(x): return x"
+            return "def apply_model(params, x): return x"
 
     adapt_backend_module(BackendRegistry).require_symbol("register")("backend_instance_aot", BackendInstanceAot)
     # 232->244: returns non-callable
@@ -857,7 +868,7 @@ def _test_aot_all_remaining_branches_part_5(_state: _TestAotAllRemainingBranches
             return CompiledArtifact()
 
     adapt_backend_module(BackendRegistry).require_symbol("register")("backend_inst_not_impl", BackendInstNotImpl)
-    c_inst_notimpl = compile_function(simple_identity, backend="backend_inst_not_impl")
+    c_inst_notimpl = compile_function(simple_identity, backend="backend_inst_not_impl", strict=False)
     assert require_callable(c_inst_notimpl)(t1) is not None
 
     # 238-242: Exception with strict=True and False

@@ -696,11 +696,17 @@ class StableHLOCodeGenerator(BaseGenerator):
             result = self._emit_if(node, nid, in_vars_mapped, out_type)
         elif op_type in ("While", "WhileLoop"):
             result = self._emit_while(node, nid, in_vars_mapped, in_types, out_type)
-        elif hlo_op == "stablehlo.dot_general" or op_type in ("MatMul", "Dot", "BatchMatMul", "Linear"):
+        elif hlo_op == "stablehlo.dot_general" or op_type in ("MatMul", "Matmul", "Dot", "BatchMatMul", "Linear"):
             result = self._emit_dot_general(node, nid, in_vars_mapped, in_types, out_type)
-        elif hlo_op == "stablehlo.convolution" or op_type in ("Conv", "Conv2D", "Conv3D"):
+        elif hlo_op == "stablehlo.convolution" or op_type in ("Conv", "Conv2D", "Conv3D", "ConvGeneralDilated"):
             result = self._emit_convolution(node, nid, in_vars_mapped, in_types, out_type)
-        elif hlo_op == "stablehlo.reduce_window" or op_type in ("ReduceWindow", "MaxPool2D", "AvgPool2D"):
+        elif hlo_op == "stablehlo.reduce_window" or op_type in (
+            "ReduceWindow",
+            "MaxPool",
+            "MaxPool2D",
+            "AveragePool",
+            "AvgPool2D",
+        ):
             result = self._emit_reduce_window(node, nid, in_vars_mapped, in_types, out_type)
         elif hlo_op == "stablehlo.pad" or op_type == "Pad":
             result = self._emit_pad(node, nid, in_vars_mapped, in_types, out_type)
@@ -726,7 +732,7 @@ class StableHLOCodeGenerator(BaseGenerator):
             self.var_map[nid] = arg_name
             return arg_name
 
-        if op_type == "Constant":
+        if op_type in ("Constant", "Parameter"):
             return self._emit_constant(node, nid)
 
         hlo_op: str = self._resolve_stablehlo_op_name(op_type)
@@ -825,8 +831,27 @@ class StableHLOCodeGenerator(BaseGenerator):
         Returns:
             str: Generated StableHLO MLIR text.
         """
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+        from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+        lowered = lower_graph_for_backend(self.graph, "edge_stablehlo")
+        if lowered is not self.graph:
+            self.graph = lowered
+            self.sorted_nodes = topological_sort(self.graph)
         input_nodes = [n for n in self.sorted_nodes if n.op_type == "Input"]
         func_args: list[str] = self._build_func_args(input_nodes)
+        if not func_args and self.graph.inputs:
+            for idx, inp_name in enumerate(self.graph.inputs):
+                spec = self.graph.input_specs.get(inp_name)
+                if spec is not None:
+                    dims = "x".join(str(d) if isinstance(d, int) else "?" for d in spec.shape)
+                    hlo_dt = str(self.schema.get("types", {}).get(str(spec.dtype).lower(), "f32"))
+                    t_type = f"tensor<{dims}x{hlo_dt}>" if dims else f"tensor<{hlo_dt}>"
+                else:
+                    t_type = "tensor<f32>"
+                arg_name = f"%arg{idx}"
+                self.var_map[inp_name] = arg_name
+                func_args.append(f"{arg_name}: {t_type}")
 
         output_ids: list[str] = list(self.graph.outputs or [])
         out_types: list[str] = self._build_out_types(output_ids)
@@ -839,7 +864,7 @@ class StableHLOCodeGenerator(BaseGenerator):
         self.add_line(f"  func.func @main({args_str}) -> {returns_str} {{")
 
         for node in self.sorted_nodes:
-            if node.op_type != "Input":
+            if node.op_type not in ("Input", "Output"):
                 self.generic_visit(node, [])
 
         out_vars: list[str] = [self.var_map.get(out_id, out_id) for out_id in output_ids]

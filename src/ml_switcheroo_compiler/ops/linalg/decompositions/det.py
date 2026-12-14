@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, extract_device, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.linalg.utils import (
     _emit_linalg_node,
     _extract_linalg_dtype,
@@ -78,7 +79,9 @@ def det(input: Tensor) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        data = backend.execute_op("Det", (input.data if describe_type_name(input) == "Tensor" else input))
+        data = execute_eager_backend_op(
+            backend, "Det", (input.data if describe_type_name(input) == "Tensor" else input)
+        )
         arr = backend.array(data)
         return Tensor(
             arr,
@@ -101,7 +104,9 @@ def slogdet(input: Tensor) -> OpValue:
 
         backend = get_active_backend()
         sign, logdet = unpack_pair(
-            backend.execute_op("Slogdet", (input.data if describe_type_name(input) == "Tensor" else input))
+            execute_eager_backend_op(
+                backend, "Slogdet", (input.data if describe_type_name(input) == "Tensor" else input)
+            )
         )
         sign_arr = backend.array(sign)
         logdet_arr = backend.array(logdet)

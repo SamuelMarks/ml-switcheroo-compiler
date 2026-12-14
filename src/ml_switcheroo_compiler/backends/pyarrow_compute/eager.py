@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import importlib
 
+from ml_switcheroo_compiler.backends.common.domain_eager_helpers import raise_backend_capability_fault
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
-from ml_switcheroo_compiler.core.errors import BackendNotSupportedError, describe_type_name
+from ml_switcheroo_compiler.core.errors import describe_type_name
 
 # Comprehensive mapping of standard IR operations to pyarrow.compute functions
 ARROW_COMPUTE_OP_MAP: dict[str, str] = {
@@ -258,7 +259,7 @@ def _dispatch_groupby(
                 ValueError,
             ) as exc:
                 msg = f"Failed executing group_by: {exc}"
-                raise BackendNotSupportedError(msg) from exc
+                raise_backend_capability_fault("pyarrow_compute", fn_name, msg)
 
     if fn_name.startswith("hash_") and len(actual_args) >= 3:
         table_obj = actual_args[0]
@@ -281,7 +282,7 @@ def _dispatch_groupby(
                 ValueError,
             ) as exc:
                 msg = f"Failed executing {fn_name}: {exc}"
-                raise BackendNotSupportedError(msg) from exc
+                raise_backend_capability_fault("pyarrow_compute", fn_name, msg)
 
     return False, None
 
@@ -319,8 +320,36 @@ def _dispatch_cbrt(
             ValueError,
         ) as exc:
             msg = f"Failed executing cbrt: {exc}"
-            raise BackendNotSupportedError(msg) from exc
+            raise_backend_capability_fault("pyarrow_compute", fn_name, msg)
     return False, None
+
+
+def is_supported_op(op_type: str) -> bool:
+    """Return ``True`` when ``op_type`` is supported by the PyArrow Compute backend.
+
+    Args:
+        op_type (str): Canonical IR operation name.
+
+    Returns:
+        bool: ``True`` if mapped in ``ARROW_COMPUTE_OP_MAP`` or supported columnar aggregations.
+    """
+    fn_name = op_type.lower()
+    if fn_name in ARROW_COMPUTE_OP_MAP or fn_name in (
+        "groupby",
+        "group_by",
+        "hash_sum",
+        "hash_mean",
+        "hash_count",
+        "hash_min_max",
+        "cbrt",
+        "identity",
+    ):
+        return True
+    try:
+        pc_mod = importlib.import_module("pyarrow.compute")
+    except ImportError:
+        return False
+    return adapt_backend_module(pc_mod).has_symbol(fn_name)
 
 
 def execute_op(
@@ -345,7 +374,7 @@ def execute_op(
         pc_mod = importlib.import_module("pyarrow.compute")
     except (ImportError, ModuleNotFoundError, OSError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
         msg = f"pyarrow.compute is required for PyArrow Compute backend execution: {exc}"
-        raise BackendNotSupportedError(msg) from exc
+        raise_backend_capability_fault("pyarrow_compute", op_type, msg)
 
     actual_args = tuple(_unwrap_arg(a) for a in args)
     fn_name = op_type.lower()
@@ -377,7 +406,7 @@ def execute_op(
             ValueError,
         ) as exc:
             msg = f"Failed executing pyarrow.compute.{fn_name}: {exc}"
-            raise BackendNotSupportedError(msg) from exc
+            raise_backend_capability_fault("pyarrow_compute", op_type, msg)
 
     # 4. Lookup in standard operation mapping
     target_name = ARROW_COMPUTE_OP_MAP.get(fn_name)
@@ -397,7 +426,7 @@ def execute_op(
             ValueError,
         ) as exc:
             msg = f"Failed executing pyarrow.compute.{target_name}: {exc}"
-            raise BackendNotSupportedError(msg) from exc
+            raise_backend_capability_fault("pyarrow_compute", op_type, msg)
 
     msg = f"Operation '{op_type}' not supported in PyArrow Compute backend."
-    raise BackendNotSupportedError(msg)
+    raise_backend_capability_fault("pyarrow_compute", op_type, msg)

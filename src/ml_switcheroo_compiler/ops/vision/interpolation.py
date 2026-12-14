@@ -7,6 +7,7 @@ from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -23,7 +24,7 @@ def resize_bilinear(images: Tensor, size: tuple[int, int], align_corners: bool =
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ResizeBilinear", images.data, size=size, align_corners=align_corners)
+        data = execute_eager_backend_op(backend, "ResizeBilinear", images.data, size=size, align_corners=align_corners)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
     return _emit_shape_node("ResizeBilinear", [images], {"size": size, "align_corners": align_corners}, (), DType.Int32)
 
@@ -41,7 +42,7 @@ def resize_nearest(images: Tensor, size: tuple[int, int], align_corners: bool = 
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ResizeNearest", images.data, size=size, align_corners=align_corners)
+        data = execute_eager_backend_op(backend, "ResizeNearest", images.data, size=size, align_corners=align_corners)
         return Tensor(backend.array(data), TensorConfig(extract_shape(backend.array(data)), DType.Int32, images.device))
     return _emit_shape_node("ResizeNearest", [images], {"size": size, "align_corners": align_corners}, (), DType.Int32)
 
@@ -59,7 +60,7 @@ def resize_bicubic(images: Tensor, size: tuple[int, int], align_corners: bool = 
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ResizeBicubic", images.data, size=size, align_corners=align_corners)
+        data = execute_eager_backend_op(backend, "ResizeBicubic", images.data, size=size, align_corners=align_corners)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -86,7 +87,7 @@ def resize_lanczos3(images: Tensor, size: tuple[int, int], align_corners: bool =
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("ResizeLanczos3", images.data, size=size, align_corners=align_corners)
+        data = execute_eager_backend_op(backend, "ResizeLanczos3", images.data, size=size, align_corners=align_corners)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -114,7 +115,7 @@ def resize(images: Tensor, size: tuple[int, int], method: str = "bilinear", anti
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Resize", images.data, size=size, method=method, antialias=antialias)
+        data = execute_eager_backend_op(backend, "Resize", images.data, size=size, method=method, antialias=antialias)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images.dtype, images.device),
@@ -149,7 +150,8 @@ def map_coordinates(
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op(
+        data = execute_eager_backend_op(
+            backend,
             "MapCoordinates",
             input.data,
             coordinates.data,

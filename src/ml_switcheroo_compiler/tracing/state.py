@@ -14,7 +14,7 @@ import weakref
 from collections.abc import Iterator, Sequence
 from contextvars import ContextVar
 
-from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_ir import LogicalGraph, LogicalNode, Ok, resolve_canonical_op_domain
 
 from ml_switcheroo_compiler.backends.linker import get_source_ast_ref
 
@@ -23,6 +23,21 @@ if typing.TYPE_CHECKING:
 
     from ml_switcheroo_compiler.core.tensor import Tensor
     from ml_switcheroo_compiler.tracing.autograph import LoopOptions, ShapeInvariantType
+
+
+def resolve_tracing_op_domain(op_type: str) -> tuple[str, str]:
+    """Resolve canonical ``(domain, op_type)`` via ``ml-switcheroo-ir`` for traced IR nodes.
+
+    Args:
+        op_type (str): Requested operator name or alias.
+
+    Returns:
+        tuple[str, str]: Canonical ``(domain, op_type)`` pair, defaulting to ``('ai.custom', op_type)``.
+    """
+    resolved = resolve_canonical_op_domain(op_type)
+    if isinstance(resolved, Ok):
+        return str(resolved.value[0]), str(resolved.value[1])
+    return "ai.custom", op_type
 
 
 @typing.runtime_checkable
@@ -448,16 +463,16 @@ class TracingState:
         self.loop_options_stack = []
 
     def _enrich_ast_and_domain(self, node: LogicalNode) -> None:
-        """Enrich a node with AST and domain information.
+        """Enrich a node with AST source reference and canonical IR domain metadata.
 
         Args:
             node (LogicalNode): The IR node to enrich.
         """
         if _has_node_ast_ref(node) and node.source_ast_ref is None:
             node.source_ast_ref = get_source_ast_ref()
-        active_g = self.active_graph
-        if active_g is not None and active_g.name and _has_node_domain(node) and node.domain in (None, ""):
-            node.domain = active_g.name
+        if _has_node_domain(node) and node.domain in (None, "", "ai.onnx"):
+            canon_domain, _ = resolve_tracing_op_domain(node.op_type)
+            node.domain = canon_domain
 
     def _enrich_stream(self, node: LogicalNode) -> None:
         """Enrich a node with current stream information.

@@ -47,6 +47,7 @@ from .protocols import (
     EagerTensorProtocol,
 )
 from .registry_core import (
+    CANONICAL_OP_CASING_ALIASES,
     UNIVERSAL_FALLBACK_OP_TABLE,
     EagerOpRegistry,
     global_eager_registry,
@@ -68,6 +69,7 @@ __all__ = [
     "BackendContextManagerProtocol",
     "BackendOperand",
     "BackendRNGProtocol",
+    "CANONICAL_OP_CASING_ALIASES",
     "CORE_EAGER_OP_TABLE",
     "EagerBoundCallable",
     "EagerCallableProtocol",

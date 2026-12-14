@@ -168,10 +168,22 @@ def test_metal_generator_synthesize_template_more_than_two_inputs() -> None:
     n_in0 = IRNode(id="in0", op_type="Input")
     n_in1 = IRNode(id="in1", op_type="Input")
     n_in2 = IRNode(id="in2", op_type="Input")
-    # 2 inputs unmapped op
-    n_binary = IRNode(id="binary", op_type="BinaryCustomOp", inputs=["in0", "in1"], shape_metadata=[128])
-    # 3 inputs unmapped op
-    n_ternary = IRNode(id="ternary", op_type="TernaryCustomOp", inputs=["in0", "in1", "in2"], shape_metadata=[128])
+    # 2 inputs custom op with explicit scalar_expr
+    n_binary = IRNode(
+        id="binary",
+        op_type="BinaryCustomOp",
+        inputs=["in0", "in1"],
+        attributes={"scalar_expr": "A[id] * 2.0f + B[id]"},
+        shape_metadata=[128],
+    )
+    # 3 inputs custom op with explicit scalar_expr
+    n_ternary = IRNode(
+        id="ternary",
+        op_type="TernaryCustomOp",
+        inputs=["in0", "in1", "in2"],
+        attributes={"scalar_expr": "in_0[id] * in_1[id] + in_2[id]"},
+        shape_metadata=[128],
+    )
     graph.nodes = NodeDict({"in0": n_in0, "in1": n_in1, "in2": n_in2, "binary": n_binary, "ternary": n_ternary})
     graph.inputs = ["in0", "in1", "in2"]
     graph.outputs = ["binary", "ternary"]

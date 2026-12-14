@@ -31,8 +31,9 @@ def _exec_collective_op(op_name: str, *args: OpValue, **kwargs: IRAttrValue) -> 
         OpValue: Evaluated tensor buffer.
     """
     from ml_switcheroo_compiler.backends.registry import get_active_backend
+    from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
-    return get_active_backend().execute_op(op_name, *args, **kwargs)
+    return evaluate_eager_op_ir(op_name, args, kwargs, backend=get_active_backend())
 
 
 @typing.runtime_checkable

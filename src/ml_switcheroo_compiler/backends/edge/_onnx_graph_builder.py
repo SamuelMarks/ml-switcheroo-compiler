@@ -259,7 +259,7 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
 
         for node in self.sorted_nodes:
             op_type: str = coerce_str(adapt_backend_module(node).get_symbol("op_type", ""))
-            if op_type == "Input":
+            if op_type in ("Input", "Output"):
                 continue
 
             nid: str = coerce_str(adapt_backend_module(node).get_symbol("id", ""))
@@ -295,7 +295,17 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
         """
         from onnx import TensorProto, helper
 
-        input_nodes: list[IRNode | str] = [n for n in self.sorted_nodes if n.op_type == "Input"]
+        from ml_switcheroo_compiler.backends.common.domain_eager_helpers import lower_graph_for_backend
+        from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+        lowered = lower_graph_for_backend(self.graph, "edge_onnx")
+        if lowered is not self.graph:
+            self.graph = lowered
+            self.sorted_nodes = topological_sort(self.graph)
+
+        input_nodes: list[IRNode | str] = [n for n in self.sorted_nodes if n.op_type == "Input"] or list(
+            self.graph.inputs
+        )
         onnx_inputs = self._build_onnx_value_infos(input_nodes, dynamic_axes, TensorProto, is_output=False)
 
         raw_outs = self.graph.outputs

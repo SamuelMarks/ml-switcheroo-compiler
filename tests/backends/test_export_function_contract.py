@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import typing
 
+import pytest
+
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.dask.generator import DaskGenerator
 from ml_switcheroo_compiler.backends.edge.webgpu import WebGPUCodeGenerator
 from ml_switcheroo_compiler.backends.jax.generator import JAXCodeGenerator
 from ml_switcheroo_compiler.backends.pytorch.generator import PyTorchCodeGenerator
+from ml_switcheroo_compiler.core.errors import CompilationError
 from ml_switcheroo_compiler.export.aot import compile_function
 from tests.testing_utils import adapt_backend_module, require_callable
 
@@ -53,5 +56,9 @@ def test_aot_compile_function_integration() -> None:
         """
         return x
 
-    compiled = compile_function(dummy_func, backend="numpy")
-    assert require_callable(compiled)(42) == 42
+    compiled_strict = compile_function(dummy_func, backend="numpy")
+    with pytest.raises(CompilationError):
+        require_callable(compiled_strict)(42)
+
+    compiled_eager_fallback = compile_function(dummy_func, backend="numpy", strict=False)
+    assert require_callable(compiled_eager_fallback)(42) == 42

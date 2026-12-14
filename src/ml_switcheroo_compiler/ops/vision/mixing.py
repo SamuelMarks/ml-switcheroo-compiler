@@ -6,6 +6,7 @@ from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.shape import OpValue, extract_shape
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
 
@@ -23,7 +24,7 @@ def mixup(images1: Tensor, images2: Tensor, alpha: float = 0.2, seed: int | None
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Mixup", images1.data, images2=images2.data, alpha=alpha, seed=seed)
+        data = execute_eager_backend_op(backend, "Mixup", images1.data, images2=images2.data, alpha=alpha, seed=seed)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images1.dtype, images1.device),
@@ -45,7 +46,7 @@ def cutmix(images1: Tensor, images2: Tensor, alpha: float = 1.0, seed: int | Non
     """
     if config.eager_mode:
         backend = get_active_backend()
-        data = backend.execute_op("Cutmix", images1.data, images2=images2.data, alpha=alpha, seed=seed)
+        data = execute_eager_backend_op(backend, "Cutmix", images1.data, images2=images2.data, alpha=alpha, seed=seed)
         return Tensor(
             backend.array(data),
             TensorConfig(extract_shape(backend.array(data)), images1.dtype, images1.device),

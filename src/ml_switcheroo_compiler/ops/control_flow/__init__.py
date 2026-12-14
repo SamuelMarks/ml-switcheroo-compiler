@@ -28,6 +28,7 @@ from ml_switcheroo_compiler.ops.binary import (
     equal,
     less,
 )
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 from ml_switcheroo_compiler.ops.vmap import vmap as vmap
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
@@ -571,7 +572,7 @@ def associative_scan(*args: OpValue, **kwargs: OpValue) -> OpValue:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
         backend = get_active_backend()
-        return backend.execute_op("AssociativeScan", *args, **kwargs)
+        return execute_eager_backend_op(backend, "AssociativeScan", *args, **kwargs)
 
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 

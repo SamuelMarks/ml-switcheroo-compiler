@@ -18,6 +18,7 @@ from ml_switcheroo_compiler.core.shape import (
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.ops.base import OpDef, register_op
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 
 def decode_csv(
@@ -48,7 +49,8 @@ def decode_csv(
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op(
+        return execute_eager_backend_op(
+            get_active_backend(),
             "DecodeCsv",
             records,
             record_defaults=record_defaults,
@@ -91,7 +93,7 @@ def serialize_tensor(tensor: Tensor, name: OpValue = None) -> OpValue:
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("SerializeTensor", tensor, name=name)
+        return execute_eager_backend_op(get_active_backend(), "SerializeTensor", tensor, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(
@@ -119,7 +121,7 @@ def parse_tensor(serialized: Tensor, out_type: DType, name: OpValue = None) -> O
     if config.eager_mode:
         from ml_switcheroo_compiler.backends.registry import get_active_backend
 
-        return get_active_backend().execute_op("ParseTensor", serialized, out_type=out_type, name=name)
+        return execute_eager_backend_op(get_active_backend(), "ParseTensor", serialized, out_type=out_type, name=name)
     from ml_switcheroo_compiler.ops.shape.utils import _emit_shape_node
 
     return _emit_shape_node(

@@ -34,6 +34,14 @@ from ml_switcheroo_compiler.transforms.passes.dce import (
 from ml_switcheroo_compiler.transforms.passes.dce import (
     dce_pass as dead_code_elimination_pass,
 )
+from ml_switcheroo_compiler.transforms.passes.decompose_composite_nn import (
+    CANONICALIZE_OP_NAMES_TYPED_PASS,
+    DECOMPOSE_COMPOSITE_NN_TYPED_PASS,
+    CanonicalizeOpNamesPass,
+    DecomposeCompositeNNOpsPass,
+    canonicalize_op_names_pass,
+    decompose_composite_nn_ops_pass,
+)
 from ml_switcheroo_compiler.transforms.passes.dtype_inference import dtype_inference_pass
 from ml_switcheroo_compiler.transforms.passes.graph_scheduling import (
     GraphSchedulingPass,
@@ -115,11 +123,16 @@ def _build_registered_typed_passes() -> types.MappingProxyType[
         ("vectorization", vectorization_pass),
     )
     entries: dict[str, TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase]] = {
+        "canonicalize_op_names": CANONICALIZE_OP_NAMES_TYPED_PASS,
+        "canonicalize_op_names_pass": CANONICALIZE_OP_NAMES_TYPED_PASS,
         "common_subexpression_elimination": CSE_TYPED_PASS,
         "cse": CSE_TYPED_PASS,
         "constant_folding": CONSTANT_FOLDING_TYPED_PASS,
         "dead_code_elimination": DCE_TYPED_PASS,
         "dce": DCE_TYPED_PASS,
+        "decompose_composite_nn": DECOMPOSE_COMPOSITE_NN_TYPED_PASS,
+        "decompose_composite_nn_ops": DECOMPOSE_COMPOSITE_NN_TYPED_PASS,
+        "decompose_composite_nn_ops_pass": DECOMPOSE_COMPOSITE_NN_TYPED_PASS,
     }
     for key, fn in canonical_specs:
         lifted = lift_callable_to_typed_pass(key, fn)
@@ -140,9 +153,13 @@ REGISTERED_PROVEN_ENDOS: types.MappingProxyType[str, Endo[ProvenGraph[AcyclicSor
 
 __all__ = [
     "BufferAllocationPass",
+    "CANONICALIZE_OP_NAMES_TYPED_PASS",
     "CONSTANT_FOLDING_TYPED_PASS",
     "CSE_TYPED_PASS",
+    "CanonicalizeOpNamesPass",
     "DCE_TYPED_PASS",
+    "DECOMPOSE_COMPOSITE_NN_TYPED_PASS",
+    "DecomposeCompositeNNOpsPass",
     "GraphSchedulingPass",
     "HorizontalFusionPass",
     "OFFLINE_DIAGNOSTIC_OPS",
@@ -154,6 +171,7 @@ __all__ = [
     "batch_norm_folding_pass",
     "broadcast_explicitizer_pass",
     "buffer_allocation_pass",
+    "canonicalize_op_names_pass",
     "common_subexpression_elimination_pass",
     "constant_folding_pass",
     "constant_folding_transform",
@@ -161,6 +179,7 @@ __all__ = [
     "cse_transform",
     "dce_transform",
     "dead_code_elimination_pass",
+    "decompose_composite_nn_ops_pass",
     "dtype_inference_pass",
     "export_graph_to_dot_string",
     "graph_scheduling_pass",

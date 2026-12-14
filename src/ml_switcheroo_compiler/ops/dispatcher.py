@@ -104,6 +104,29 @@ def dispatch_multi_op(
     return dispatch_op(op_type, *args, **kwargs)
 
 
+def execute_eager_backend_op(
+    backend: DispatchArg | type | None,
+    op_type: str,
+    /,
+    *args: DispatchArg,
+    **kwargs: DispatchArg,
+) -> DispatchArg:
+    """Route a direct eager backend call through ``ml-switcheroo-ir`` ``evaluate_eager_op_ir``.
+
+    Args:
+        backend (DispatchArg | type | None): Target eager backend class, instance, or ``None`` for active backend.
+        op_type (str): Canonical or alias operation identifier.
+        *args (DispatchArg): Positional operands.
+        **kwargs (DispatchArg): Keyword operation attributes.
+
+    Returns:
+        DispatchArg: Evaluated raw backend output.
+    """
+    from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
+
+    return evaluate_eager_op_ir(op_type, args, kwargs, backend=backend)
+
+
 def dispatch_backend_eager_op(
     op_name: str,
     args: tuple[DispatchArg, ...],
@@ -120,10 +143,11 @@ def dispatch_backend_eager_op(
         DispatchArg: Wrapped `Tensor` or `tuple[Tensor, ...]` output.
     """
     from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+    from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_op_ir
 
     backend = _backend_registry.get_active_backend()
     raw_args = [a.data if isinstance(a, Tensor) else a for a in args]
-    data = backend.execute_op(op_name, *raw_args, **kwargs)
+    data = evaluate_eager_op_ir(op_name, raw_args, kwargs, backend=backend)
     first_tensor = next((a for a in args if isinstance(a, Tensor)), None)
     device = first_tensor.device if first_tensor is not None else None
     dtype = first_tensor.dtype if first_tensor is not None else "float32"
@@ -187,12 +211,16 @@ def _try_dispatch_eager_submodule(
     Returns:
         tuple[bool, OpValue]: `(True, result)` when dispatched, else `(False, None)`.
     """
+    from ml_switcheroo_compiler.core.shape import require_variadic_callable
+    from ml_switcheroo_compiler.interpreter.eager_ir import evaluate_eager_submodule_ir
+
     cand_adp: OpValue | _HasEagerAdapterProto = backend
     if isinstance(cand_adp, _HasEagerAdapterProto) and not is_mock_with_attrs(backend, module_name):
         adapter = cand_adp.get_eager_adapter()
         found, fn_sym = adapter.resolve_symbol(f"{module_name}.{func_name}")
         if found and fn_sym is not None and callable(fn_sym):
-            return True, fn_sym(*args, **kwargs)
+            bound_fn = require_variadic_callable(fn_sym, "ops.dispatcher", f"{module_name}.{func_name}")
+            return True, evaluate_eager_submodule_ir(module_name, func_name, args, kwargs, bound_fn)
     cand_mod: OpValue | _HasModuleAttrProto = backend
     target_mod: OpValue = (
         cand_mod.module if isinstance(cand_mod, _HasModuleAttrProto) and cand_mod.module is not None else backend
@@ -200,7 +228,8 @@ def _try_dispatch_eager_submodule(
     mod_adapter = _backend_registry.adapt_backend_module(target_mod, backend_name="submodule_dispatch")
     found_sub, sub_fn = mod_adapter.resolve_symbol(f"{module_name}.{func_name}")
     if found_sub and sub_fn is not None and callable(sub_fn):
-        return True, sub_fn(*args, **kwargs)
+        bound_sub = require_variadic_callable(sub_fn, "ops.dispatcher", f"{module_name}.{func_name}")
+        return True, evaluate_eager_submodule_ir(module_name, func_name, args, kwargs, bound_sub)
     return False, None
 
 
@@ -266,5 +295,6 @@ __all__ = [
     "dispatch_multi_op",
     "dispatch_op",
     "dispatch_submodule_op",
+    "execute_eager_backend_op",
     "is_eager_execution_active",
 ]

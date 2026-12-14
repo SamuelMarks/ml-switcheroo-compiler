@@ -389,6 +389,34 @@ def _eval_truthy(val: OpValue | InterpreterValue | _ScalarItemProtocol) -> bool:
     return bool(val.item()) if _has_scalar_item(val) else bool(val)
 
 
+def _build_onnx_slice_tuple(in_rank: int, kwargs: Mapping[str, AttributeValue]) -> tuple[SliceKey, ...]:
+    """Build an N-D Python slice tuple from ONNX ``starts``, ``ends``, ``axes``, and ``steps`` attributes.
+
+    Args:
+        in_rank (int): Rank of the target array.
+        kwargs (Mapping[str, AttributeValue]): Node attributes containing ``starts`` and ``ends``.
+
+    Returns:
+        tuple[SliceKey, ...]: Per-axis slice key tuple of length ``in_rank``.
+    """
+    raw_starts = kwargs["starts"]
+    raw_ends = kwargs["ends"]
+    starts_seq = raw_starts if isinstance(raw_starts, (list, tuple)) else [raw_starts]
+    ends_seq = raw_ends if isinstance(raw_ends, (list, tuple)) else [raw_ends]
+    raw_axes = kwargs.get("axes")
+    axes_seq = raw_axes if isinstance(raw_axes, (list, tuple)) else list(range(len(starts_seq)))
+    raw_steps = kwargs.get("steps")
+    steps_seq = raw_steps if isinstance(raw_steps, (list, tuple)) else [1] * len(starts_seq)
+    sl_multi: list[SliceKey] = [builtins.slice(None)] * in_rank
+    for ax_raw, st_raw, en_raw, step_raw in zip(axes_seq, starts_seq, ends_seq, steps_seq):
+        ax = _eval_to_int(ax_raw, 0)
+        st_i = _eval_to_int(st_raw, 0)
+        en_i = _eval_to_int(en_raw, 0)
+        step_i = _eval_to_int(step_raw, 1)
+        sl_multi[ax] = builtins.slice(st_i, None if en_i >= 2147483647 else en_i, step_i)
+    return tuple(sl_multi)
+
+
 def _handle_slice(
     node: LogicalNode,
     env: Environment,
@@ -411,6 +439,12 @@ def _handle_slice(
         env.set(node.id, _eval_getitem(arr, parsed_key))
         return
 
+    first_in = in_vals[0]
+    in_rank = len(first_in.shape) if _has_eval_shape(first_in) else 1
+    if "starts" in kwargs and "ends" in kwargs:
+        env.set(node.id, _eval_getitem(arr, _build_onnx_slice_tuple(in_rank, kwargs)))
+        return
+
     raw_dim = kwargs.get("dim", 0)
     dim = _eval_to_int(raw_dim, 0) if raw_dim is not None else 0
     raw_start = kwargs.get("start", None)
@@ -420,8 +454,6 @@ def _handle_slice(
     end: int | float | str | None = raw_end if isinstance(raw_end, (int, float, str)) else None
     step: int | float | str | None = raw_step if isinstance(raw_step, (int, float, str)) else None
 
-    first_in = in_vals[0]
-    in_rank = len(first_in.shape) if _has_eval_shape(first_in) else 1
     sl: list[SliceKey] = [builtins.slice(None)] * in_rank
     sl[dim] = builtins.slice(start, end, step)
     env.set(node.id, _eval_getitem(arr, tuple(sl)))
@@ -465,10 +497,15 @@ def _handle_index_put(
         in_vals (Sequence[InterpreterValue]): Base tensor and update value sequence.
         kwargs (Mapping[str, AttributeValue]): Keyword arguments containing target `key` or `index`.
     """
-    key = kwargs.get("key", kwargs.get("index", 0))
-    parsed_key = _parse_slice_string(str(key))
     arr = as_eval_value(_invoke_backend_execute_op(backend, "Clone", in_vals[0]))
     val = in_vals[1]
+    if "starts" in kwargs and "ends" in kwargs:
+        in_rank = len(arr.shape) if _has_eval_shape(arr) else 1
+        _eval_setitem(arr, _build_onnx_slice_tuple(in_rank, kwargs), val)
+        env.set(node.id, arr)
+        return
+    key = kwargs.get("key", kwargs.get("index", 0))
+    parsed_key = _parse_slice_string(str(key))
     _eval_setitem(arr, parsed_key, val)
     env.set(node.id, arr)
 

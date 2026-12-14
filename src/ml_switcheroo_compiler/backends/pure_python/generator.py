@@ -2,17 +2,150 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import typing
+from collections.abc import Mapping, Sequence
 
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import AttributeValue, InitializerValue, IRGraph, IRNode
 
 from ml_switcheroo_compiler.backends.base_generator import PythonStringGenerator
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.protocols import EagerBackendAdapter, StaticEagerBackendAdapter
+from ml_switcheroo_compiler.backends.pure_python._ops_kernels import (
+    pp_matmul,
+    pp_reduce,
+    pp_reshape,
+    pp_transpose,
+)
 from ml_switcheroo_compiler.backends.pure_python.eager import execute_op
-from ml_switcheroo_compiler.backends.pure_python.types import PurePythonTensor
+from ml_switcheroo_compiler.backends.pure_python.types import NestedList, PurePythonTensor
 from ml_switcheroo_compiler.backends.registry import register_backend
 from ml_switcheroo_compiler.backends.typeclasses import GraphInputType
+
+
+@typing.runtime_checkable
+class _ToListProtocol(typing.Protocol):
+    """Structural protocol for host arrays convertible to nested Python lists."""
+
+    def tolist(self) -> NestedList:
+        """Convert array payload into nested Python numeric lists.
+
+        Returns:
+            NestedList: Nested Python numeric structure.
+        """
+
+
+if typing.TYPE_CHECKING:
+    from ml_switcheroo_compiler.backends.pure_python.eager import AttrScalar, Operand
+
+    _ConstPayload = AttributeValue | InitializerValue | PurePythonTensor | NestedList | _ToListProtocol | BackendArg
+
+
+def _coerce_const_seq(seq: Sequence[_ConstPayload]) -> NestedList:
+    """Recursively convert nested constant sequences into ``NestedList``.
+
+    Args:
+        seq (Sequence[_ConstPayload]): Nested constant sequence.
+
+    Returns:
+        NestedList: Numeric nested list.
+    """
+    out_items: list[NestedList] = []
+    for item in seq:
+        if isinstance(item, (int, float)):
+            out_items.append(float(item))
+        elif isinstance(item, (list, tuple)):
+            out_items.append(_coerce_const_seq(item))
+        else:
+            out_items.append(0.0)
+    return out_items
+
+
+def _materialize_const(raw_val: _ConstPayload) -> PurePythonTensor:
+    """Materialize an IR ``Constant`` or initializer payload as a ``PurePythonTensor``.
+
+    Args:
+        raw_val (_ConstPayload): Constant scalar, nested list, array buffer, or tensor payload.
+
+    Returns:
+        PurePythonTensor: Concrete pure Python tensor.
+    """
+    if isinstance(raw_val, PurePythonTensor):
+        return raw_val
+    if isinstance(raw_val, _ToListProtocol):
+        return PurePythonTensor(raw_val.tolist())
+    if isinstance(raw_val, (int, float)):
+        return PurePythonTensor(float(raw_val))
+    if isinstance(raw_val, (list, tuple)):
+        return PurePythonTensor(_coerce_const_seq(raw_val))
+    return PurePythonTensor(0.0)
+
+
+def _extract_attr_kwargs(attributes: Mapping[str, AttributeValue]) -> dict[str, AttrScalar]:
+    """Narrow IR node attributes into pure Python ``AttrScalar`` keyword arguments.
+
+    Args:
+        attributes (Mapping[str, AttributeValue]): Raw IR node attributes.
+
+    Returns:
+        dict[str, AttrScalar]: Filtered attribute mapping for ``execute_op``.
+    """
+    out: dict[str, AttrScalar] = {}
+    for k, v in attributes.items():
+        if isinstance(v, (int, float, str, bool)) or v is None:
+            out[k] = v
+        elif isinstance(v, (list, tuple)):
+            if all(isinstance(item, int) and not isinstance(item, bool) for item in v):
+                out[k] = [int(item) for item in v if isinstance(item, int)]
+            elif all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in v):
+                out[k] = [float(item) for item in v if isinstance(item, (int, float))]
+    return out
+
+
+def _execute_lowered_aot_graph(lowered: IRGraph, call_args: tuple[PurePythonTensor, ...]) -> PurePythonTensor:
+    """Execute a lowered pure Python IR graph against positional ``call_args``.
+
+    Args:
+        lowered (IRGraph): Canonicalized and decomposed IR graph.
+        call_args (tuple[PurePythonTensor, ...]): Positional input tensors.
+
+    Returns:
+        PurePythonTensor: Final evaluated output tensor.
+    """
+    input_tensor = call_args[0] if call_args else PurePythonTensor(0.0)
+    env: dict[str, PurePythonTensor] = {
+        init_name: _materialize_const(init_val) for init_name, init_val in lowered.initializers.items()
+    }
+    for idx, inp_name in enumerate(lowered.inputs):
+        if inp_name not in env:
+            env[inp_name] = call_args[idx] if idx < len(call_args) else input_tensor
+
+    last_res: PurePythonTensor = input_tensor
+    inp_node_idx = 0
+    for node in lowered.nodes.values():
+        if node.op_type == "Input":
+            env[node.id] = call_args[inp_node_idx] if inp_node_idx < len(call_args) else input_tensor
+            inp_node_idx += 1
+        elif node.op_type == "Output":
+            return env[node.inputs[0]] if (node.inputs and node.inputs[0] in env) else last_res
+        elif node.op_type in ("Parameter", "Constant"):
+            if node.id not in env:
+                env[node.id] = (
+                    _materialize_const(node.attributes["value"])
+                    if "value" in node.attributes
+                    else PurePythonTensor(0.0)
+                )
+        else:
+            node_args: list[Operand] = [env[inp] for inp in node.inputs if inp in env] or [input_tensor]
+            node_kw = _extract_attr_kwargs(node.attributes)
+            res: PurePythonTensor | float | int = execute_op(node.op_type, None, *node_args, **node_kw)
+            tensor_res = res if isinstance(res, PurePythonTensor) else PurePythonTensor(res)
+            env[node.id] = tensor_res
+            for out_name in node.outputs:
+                env[out_name] = tensor_res
+            last_res = tensor_res
+    if lowered.outputs and lowered.outputs[0] in env:
+        return env[lowered.outputs[0]]
+    return last_res
 
 
 @register_backend("pure_python")
@@ -90,49 +223,40 @@ class PurePythonGenerator(PythonStringGenerator):
         self,
         graph: IRGraph,
         **kwargs: BackendArg,
-    ) -> Callable[[PurePythonTensor], PurePythonTensor]:
-        """Compile computation graph into an executable pure Python callable.
+    ) -> BackendArg:
+        """Compile computation graph into an executable pure Python callable preserving constants and initializers.
 
         Args:
             graph (IRGraph): The IR computation graph.
             **kwargs (BackendArg): Compiler options.
 
         Returns:
-            Callable[[PurePythonTensor], PurePythonTensor]: Executable pure Python wrapper.
+            BackendArg: Executable pure Python wrapper.
         """
         del kwargs
+        from ml_switcheroo_compiler.transforms.passes.decompose_composite_nn import (
+            canonicalize_op_names_pass,
+            decompose_composite_nn_ops_pass,
+        )
 
-        def _runner(input_tensor: PurePythonTensor) -> PurePythonTensor:
-            """Execute compiled computation graph against an input tensor.
+        lowered = decompose_composite_nn_ops_pass(
+            canonicalize_op_names_pass(graph, target_backend="pure_python"),
+            capability_bundle="pure_python",
+        )
+
+        def _runner(*call_args: BackendArg, **call_kw: BackendArg) -> PurePythonTensor:
+            """Execute compiled computation graph against one or more positional input tensors.
 
             Args:
-                input_tensor (PurePythonTensor): Input tensor.
+                *call_args (BackendArg): Positional input tensor(s) or numeric payloads.
+                **call_kw (BackendArg): Unused keyword arguments.
 
             Returns:
                 PurePythonTensor: Final computed output tensor.
             """
-            env: dict[str, PurePythonTensor] = {}
-            last_res: PurePythonTensor = input_tensor
-            for node in graph.nodes.values():
-                if node.op_type == "Input":
-                    env[node.id] = input_tensor
-                elif node.op_type == "Output":
-                    if node.inputs and node.inputs[0] in env:
-                        return env[node.inputs[0]]
-                    return last_res
-                elif node.op_type in ("Parameter", "Constant"):
-                    env[node.id] = PurePythonTensor(0.0)
-                else:
-                    node_args: list[PurePythonTensor] = [env[inp] for inp in node.inputs if inp in env]
-                    if not node_args:
-                        node_args = [input_tensor]
-                    res: PurePythonTensor | float | int = execute_op(node.op_type, None, *node_args)
-                    if isinstance(res, PurePythonTensor):
-                        env[node.id] = res
-                    else:
-                        env[node.id] = PurePythonTensor(res)
-                    last_res = env[node.id]
-            return last_res
+            del call_kw
+            tensors = tuple(_materialize_const(arg) for arg in call_args)
+            return _execute_lowered_aot_graph(lowered, tensors)
 
         return _runner
 
@@ -209,6 +333,28 @@ class PurePythonGenerator(PythonStringGenerator):
             res: BackendOperand = execute_op(op_name, None, a, b)
             return res
 
+        def _pp_reduce_op(
+            x: BackendOperand,
+            op_name: str,
+            axis: Sequence[int] | int | None,
+            keepdims: bool,
+        ) -> BackendOperand:
+            """Reduce `x` via `sum` or `mean`, returning scalar `float` for full unkept reductions.
+
+            Args:
+                x (BackendOperand): Input `PurePythonTensor` or scalar operand.
+                op_name (str): Reduction mode (`'sum'` or `'mean'`).
+                axis (Sequence[int] | int | None): Optional reduction axis or axes.
+                keepdims (bool): Whether to retain reduced dimensions.
+
+            Returns:
+                BackendOperand: Scalar `float` for full reductions without `keepdims`, else `PurePythonTensor`.
+            """
+            res = pp_reduce(_pp_ingest(x), op_name, axes=axis, keepdims=keepdims)
+            if axis is None and not keepdims and not res.shape and isinstance(res.data, (int, float)):
+                return float(res.data)
+            return res
+
         tc_dict = require_core_eager_typeclass(
             CoreEagerDictionary[BackendOperand](
                 creation=CreationDictionary[BackendOperand](
@@ -235,32 +381,17 @@ class PurePythonGenerator(PythonStringGenerator):
                     divide_fn=lambda lhs, rhs: _pp_bin("divide", lhs, rhs),
                 ),
                 linalg=LinearAlgebraDictionary[BackendOperand](
-                    matmul_fn=lambda lhs, rhs: _pp_bin("multiply", lhs, rhs),
-                    reshape_fn=lambda x, shape: PurePythonTensor(
-                        x.to_flat_list() if isinstance(x, PurePythonTensor) else [0.0],
-                        shape=shape,
-                    ),
+                    matmul_fn=lambda lhs, rhs: pp_matmul(_pp_ingest(lhs), _pp_ingest(rhs)),
+                    reshape_fn=lambda x, shape: pp_reshape(_pp_ingest(x), shape),
                     transpose_fn=lambda x, axes: (
-                        (
-                            x
-                            if axes is None and len(x.shape) <= 1
-                            else PurePythonTensor(
-                                x.to_flat_list(),
-                                shape=tuple(x.shape[i] for i in axes) if axes is not None else tuple(reversed(x.shape)),
-                                dtype=x.dtype,
-                            )
-                        )
-                        if isinstance(x, PurePythonTensor)
-                        else x
+                        x
+                        if (not isinstance(x, PurePythonTensor) or (axes is None and len(x.shape) < 2))
+                        else pp_transpose(x, axes)
                     ),
                 ),
                 reduction=ReductionDictionary[BackendOperand](
-                    sum_fn=lambda x, _axis, _keepdims: x.sum() if isinstance(x, PurePythonTensor) else float(str(x)),
-                    mean_fn=lambda x, _axis, _keepdims: (
-                        sum(float(v) for v in x.to_flat_list()) / max(len(x.to_flat_list()), 1)
-                        if isinstance(x, PurePythonTensor)
-                        else float(str(x))
-                    ),
+                    sum_fn=lambda x, axis, keepdims: _pp_reduce_op(x, "sum", axis, keepdims),
+                    mean_fn=lambda x, axis, keepdims: _pp_reduce_op(x, "mean", axis, keepdims),
                 ),
             )
         )

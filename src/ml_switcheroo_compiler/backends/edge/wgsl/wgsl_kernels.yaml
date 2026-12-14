@@ -88,6 +88,58 @@ op_mappings:
   div:
     template: binary
     expr: "buf_in0_f32[in0_offset] / buf_in1_f32[in1_offset]"
+  Pow:
+    template: binary
+    expr: "pow(buf_in0_f32[in0_offset], buf_in1_f32[in1_offset])"
+  pow:
+    template: binary
+    expr: "pow(buf_in0_f32[in0_offset], buf_in1_f32[in1_offset])"
+  Where:
+    template: elementwise
+    expr: "select(buf_in2_f32[in2_offset], buf_in1_f32[in1_offset], buf_in0_f32[in0_offset] != 0.0)"
+  where:
+    template: elementwise
+    expr: "select(buf_in2_f32[in2_offset], buf_in1_f32[in1_offset], buf_in0_f32[in0_offset] != 0.0)"
+  Gather:
+    template: binary
+    expr: "buf_in0_f32[u32(buf_in1_f32[in1_offset])]"
+  gather:
+    template: binary
+    expr: "buf_in0_f32[u32(buf_in1_f32[in1_offset])]"
+  Take:
+    template: binary
+    expr: "buf_in0_f32[u32(buf_in1_f32[in1_offset])]"
+  take:
+    template: binary
+    expr: "buf_in0_f32[u32(buf_in1_f32[in1_offset])]"
+  Identity:
+    template: unary
+    expr: "buf_in0_f32[in0_offset]"
+  identity:
+    template: unary
+    expr: "buf_in0_f32[in0_offset]"
+  Cast:
+    template: unary
+    expr: "buf_in0_f32[in0_offset]"
+  cast:
+    template: unary
+    expr: "buf_in0_f32[in0_offset]"
+  Parameter:
+    template: unary
+    expr: "0.0f"
+  parameter:
+    template: unary
+    expr: "0.0f"
+  Conv:
+    template: conv2d
+  conv:
+    template: conv2d
+  AveragePool:
+    template: AvgPool2D
+  average_pool:
+    template: AvgPool2D
+  LayerNormalization:
+    template: layer_norm
   Softmax:
     template: softmax
   softmax:

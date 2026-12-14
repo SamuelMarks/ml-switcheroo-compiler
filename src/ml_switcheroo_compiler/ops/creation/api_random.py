@@ -10,6 +10,7 @@ from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
+from ml_switcheroo_compiler.ops.dispatcher import execute_eager_backend_op
 
 from .api_utils import _emit_creation_node
 
@@ -34,7 +35,7 @@ def rand(
     shape = tuple(size)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("Rand", *shape)
+        data = execute_eager_backend_op(get_active_backend(), "Rand", *shape)
         return Tensor(data, TensorConfig(shape, dtype, device))
     return _emit_creation_node("Rand", shape, dtype)
 
@@ -59,7 +60,7 @@ def randn(
     shape = tuple(size)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("Randn", *shape)
+        data = execute_eager_backend_op(get_active_backend(), "Randn", *shape)
         return Tensor(data, TensorConfig(shape, dtype, device))
     return _emit_creation_node("Randn", shape, dtype)
 
@@ -88,7 +89,7 @@ def randint(
     shape = tuple(size)
 
     if config.eager_mode:
-        data = get_active_backend().execute_op("Randint", low, high, size=shape)
+        data = execute_eager_backend_op(get_active_backend(), "Randint", low, high, size=shape)
         return Tensor(data, TensorConfig(shape, dtype, device))
     return _emit_creation_node("Randint", shape, dtype, {"low": low, "high": high})
 
@@ -103,7 +104,7 @@ def manual_seed(seed: int) -> int:
         int: The computed result.
     """
     if config.eager_mode:
-        get_active_backend().execute_op("Seed", seed)
+        execute_eager_backend_op(get_active_backend(), "Seed", seed)
         return seed
     _emit_creation_node("ManualSeed", (), config.default_int_dtype, {"seed": seed})
     return seed

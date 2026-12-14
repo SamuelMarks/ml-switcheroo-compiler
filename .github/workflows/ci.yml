@@ -41,9 +41,9 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install --upgrade setuptools wheel
-          python3 -m pip install ruff build radon pylint mypy interrogate
           python3 -m pip install -r requirements.txt
           python3 -m pip install -r requirements-dev.txt
+          python3 -m pip install -r requirements-build.txt
           for req in requirements-backend-*.txt; do python3 -m pip install -r "$req" || true; done
           python3 -m pip install -e ./ml-switcheroo-ir
           if [ -f "pyproject.toml" ]; then python3 -m pip install -e . --no-deps; fi
@@ -131,7 +131,6 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install --upgrade setuptools wheel
-          python3 -m pip install pytest pytest-cov pytest-mock pytest-asyncio pytest-xdist mypy
           python3 -m pip install -r requirements.txt
           python3 -m pip install -r requirements-dev.txt
           python3 -m pip install -r requirements-backend-${{ matrix.backend }}.txt || true
@@ -173,7 +172,6 @@ jobs:
       - name: Install Dependencies
         run: |
           python3 -m pip install --upgrade pip
-          python3 -m pip install coverage
           python3 -m pip install -r requirements.txt
           python3 -m pip install -r requirements-dev.txt
           python3 -m pip install -e ./ml-switcheroo-ir
@@ -216,7 +214,8 @@ jobs:
 
       - name: Install build tools
         run: |
-          python -m pip install --upgrade pip build hatchling hatch-requirements-txt
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
 
       - name: Sync version with git tag
         shell: bash
@@ -227,20 +226,59 @@ jobs:
             export VERSION="${RAW_TAG#v}"
             python -c '
           import os
+          import re
           from pathlib import Path
           version = os.environ["VERSION"]
           p = Path("src/ml_switcheroo_compiler/__init__.py")
           text = p.read_text(encoding="utf-8")
-          old_line = [line for line in text.splitlines() if line.startswith("__version__")][0]
-          p.write_text(text.replace(old_line, f"__version__ = {chr(34)}{version}{chr(34)}"), encoding="utf-8")
+          updated, count = re.subn(
+              r"^(__version__(?:\s*:\s*[^=]+)?\s*=\s*)([\x27\"])v?[^\x27\"]+\2",
+              f"\\g<1>\"{version}\"",
+              text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          assert count == 1, "Failed to update __version__ in src/ml_switcheroo_compiler/__init__.py"
+          p.write_text(updated, encoding="utf-8")
           '
           fi
 
-      - name: Build wheel and sdist
+      - name: Build universal wheel and sdist
         run: python -m build --outdir dist
 
       - name: Verify built distributions
-        run: ls -la dist/
+        run: |
+          ls -la dist/
+          python -c '
+          import re
+          import zipfile
+          from pathlib import Path
+
+          init_text = Path("src/ml_switcheroo_compiler/__init__.py").read_text(encoding="utf-8")
+          match = re.search(
+              r"^__version__(?:\s*:\s*[^=]+)?\s*=\s*([\x27\"])v?(?P<version>.+?)\1",
+              init_text,
+              flags=re.MULTILINE,
+          )
+          assert match is not None, "Could not parse __version__"
+          expected_version = match.group("version")
+
+          wheels = sorted(Path("dist").glob("ml_switcheroo_compiler-*-py3-none-any.whl"))
+          assert len(wheels) == 1, f"Expected 1 universal py3-none-any wheel, found: {wheels}"
+          wheel_path = wheels[0]
+          assert wheel_path.name == f"ml_switcheroo_compiler-{expected_version}-py3-none-any.whl", wheel_path.name
+
+          with zipfile.ZipFile(wheel_path) as zf:
+              wheel_meta = [n for n in zf.namelist() if n.endswith(".dist-info/WHEEL")][0]
+              wheel_text = zf.read(wheel_meta).decode("utf-8")
+              assert "Root-Is-Purelib: true" in wheel_text, wheel_text
+              assert "Tag: py3-none-any" in wheel_text, wheel_text
+              pkg_meta = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")][0]
+              meta_text = zf.read(pkg_meta).decode("utf-8")
+              assert f"Version: {expected_version}" in meta_text, meta_text
+              assert "Requires-Dist:" in meta_text, meta_text
+          print(f"Verified universal wheel: {wheel_path.name}")
+          '
 
       - name: Upload Python distributions artifact
         uses: actions/upload-artifact@v7
@@ -297,19 +335,28 @@ jobs:
             export VERSION="${RAW_TAG#v}"
             python -c '
           import os
+          import re
           from pathlib import Path
           version = os.environ["VERSION"]
           p = Path("src/ml_switcheroo_compiler/__init__.py")
           text = p.read_text(encoding="utf-8")
-          old_line = [line for line in text.splitlines() if line.startswith("__version__")][0]
-          p.write_text(text.replace(old_line, f"__version__ = {chr(34)}{version}{chr(34)}"), encoding="utf-8")
+          updated, count = re.subn(
+              r"^(__version__(?:\s*:\s*[^=]+)?\s*=\s*)([\x27\"])v?[^\x27\"]+\2",
+              f"\\g<1>\"{version}\"",
+              text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          assert count == 1, "Failed to update __version__ in src/ml_switcheroo_compiler/__init__.py"
+          p.write_text(updated, encoding="utf-8")
           '
           fi
 
       - name: Install dependencies and PyInstaller
         shell: bash
         run: |
-          python -m pip install --upgrade pip wheel pyinstaller
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-binary.txt
           python -m pip install -r requirements.txt
           python -m pip install --no-deps .
 

@@ -140,9 +140,12 @@ def test_tensor_coverage_more() -> None:
     config.eager_mode = True
     t1 = Tensor(np.array(1), TensorConfig((), DType.Float32, Device(DeviceType.CPU)))
     assert (+t1).data == 1
+    from ml_switcheroo_compiler.core.errors import TracingError
+
     pt = ProxyTensor("test_id", (1,), DType.Float32)
     t_proxy = Tensor(pt, TensorConfig((1,), DType.Float32, Device(DeviceType.CPU)))
-    assert np.array(t_proxy).shape == (1,)
+    with pytest.raises(TracingError, match="Cannot materialize traced ProxyTensor"):
+        np.array(t_proxy)
     config.eager_mode = True
     t_tuple = Tensor(np.array([1, 2]), TensorConfig((2,), DType.Float32, Device(DeviceType.CPU)))
     assert t_tuple[0,].data == 1
