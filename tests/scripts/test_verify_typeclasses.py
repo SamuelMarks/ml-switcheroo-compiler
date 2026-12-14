@@ -82,3 +82,24 @@ def test_verify_typeclasses_reference_laws_error_branches(
         assert len(res_iso.errors) == 1
         errs = verify_compiler_algebraic_laws()
         assert len(errs) >= 1
+
+
+def test_verify_typeclasses_main_entrypoint(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify executing `scripts.verify_typeclasses` as `__main__`.
+
+    Args:
+        tmp_path (pathlib.Path): Temporary pytest fixture directory.
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    import runpy
+    import sys
+
+    with monkeypatch.context() as mp:
+        mp.delitem(sys.modules, "scripts.verify_typeclasses", raising=False)
+        mp.setattr(sys, "argv", ["scripts/verify_typeclasses.py", "--backends-dir", str(tmp_path / "missing_backends")])
+        with pytest.raises(SystemExit) as exc_info:
+            runpy.run_module("scripts.verify_typeclasses", run_name="__main__")
+        assert exc_info.value.code == 1

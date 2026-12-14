@@ -39,6 +39,7 @@ class _WorkflowStep(BaseModel):
     name: str | None = None
     uses: str | None = None
     run: str | None = None
+    if_expr: str | None = Field(default=None, alias="if")
 
 
 class _WorkflowJob(BaseModel):
@@ -307,9 +308,20 @@ def test_singular_ci_workflow_publishes_universal_wheel_on_v_tags() -> None:
     assert "py3-none-any.whl" in build_runs
     assert "Root-Is-Purelib: true" in build_runs
 
+    test_job = workflow.jobs["test"]
+    assert test_job.if_expr == "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+    badges_job = workflow.jobs["update-badges"]
+    assert badges_job.if_expr == "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+
+    js_test_steps = [step for step in workflow.jobs["lint"].steps if step.name == "Run JavaScript Runtime Tests"]
+    assert len(js_test_steps) == 1
+    assert js_test_steps[0].if_expr == "!(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+
     release_job = workflow.jobs["publish-release"]
     assert release_job.if_expr is not None
+    assert "always()" in release_job.if_expr
     assert "refs/tags/v" in release_job.if_expr
+    assert "needs.test.result == 'skipped'" in release_job.if_expr
     assert isinstance(release_job.needs, list)
     assert "build-wheels" in release_job.needs
     assert "lint" in release_job.needs

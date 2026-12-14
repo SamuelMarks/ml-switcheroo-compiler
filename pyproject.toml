@@ -217,9 +217,8 @@ omit = [
 fail_under = 100
 show_missing = true
 exclude_also = [
-    "if TYPE_CHECKING:",
-    "if typing.TYPE_CHECKING:",
-    "assert_never\\(",
+    "^\\s*if (typing\\.)?TYPE_CHECKING:",
+    "^\\s*(def )?assert_never\\(",
 ]
 omit = [
     "ml-switcheroo-ir/*",

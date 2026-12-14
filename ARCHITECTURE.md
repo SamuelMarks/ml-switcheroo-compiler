@@ -1,4 +1,4 @@
-**Current Repository Context:** You are viewing the unified architecture documentation from within the `ml-switcheroo-compiler` repository (`v0.0.4`).
+**Current Repository Context:** You are viewing the unified architecture documentation from within the `ml-switcheroo-compiler` repository (`v0.0.5`).
 
 # Abstract ML Machine Ecosystem Architecture
 
@@ -8,7 +8,7 @@
 
 The Abstract ML Compiler ecosystem is designed to solve the $N \times M$ translation problem in Machine Learning. Instead of writing bespoke translators for every framework (JAX, PyTorch, Keras, TensorFlow, MLX) to every target (WASM, WebGPU, CUDA, ROCm, Metal, LLVM/C++, ONNX, StableHLO), we trace or parse $N$ frontends into a strictly defined Intermediate Representation (IR), which is then consumed by $M$ backends.
 
-This achieves a source-to-source and source-to-browser compilation pipeline utilizing strictly controlled, lightweight core dependencies (`ml-switcheroo-ir` `v0.0.9`, `libcst`, `pydantic`, `pyyaml`, and `h5py`, with zero runtime framework or global `numpy` lock-in; all array and hardware runtimes are optional and strictly isolated inside their respective backend packages).
+This achieves a source-to-source and source-to-browser compilation pipeline utilizing strictly controlled, lightweight core dependencies (`ml-switcheroo-ir` `v0.0.10`, `libcst`, `pydantic`, `pyyaml`, and `h5py`, with zero runtime framework or global `numpy` lock-in; all array and hardware runtimes are optional and strictly isolated inside their respective backend packages).
 
 ## Ecosystem Repository Taxonomy
 
@@ -77,7 +77,7 @@ graph TD
 ```
 
 ### 1. `ml-switcheroo-ir` & `ml-ecosystem-snapshots` (Tier 1)
-- **`ml-switcheroo-ir` (`v0.0.9`)**: The universal, canonical dialect. Defines `LogicalNode`, `LogicalGraph`, `TensorShape`, `TensorSpec`, `PartitionSpec`, `ZeroTangent`, `NoTangent`, and `topological_sort`, alongside cumulative phantom-typed `ProvenGraph[PhaseT]` proofs (`AcyclicSortedPhase`, `SchemaValidPhase`, `ShardingValidPhase`, `GroundedPhase`, `AcyclicAndSchemaPhase`, `AcyclicSchemaShardingPhase`, `FullyVerifiedPhase`), algebraic typeclasses and total containers (`Result`/`Ok`/`Err`, `Validation`/`Valid`/`Invalid`, `NonEmpty`, `Eq`, `Ord`, `HashableWitness`, `Pretty`, `Semigroup`, `Monoid`, `Semiring`, `Ring`, `BoundedLattice`, `Endo`, `EndoRewrite`, `Codec`, `CodecError`), closed normal-form attribute projection (`AttrTerm`, `AttrMap`, `AttrSeq`, `AttrModel`), refined domain primitives (`NodeId`, `OpName`, `IrDomainError`), Tier-1 symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymNode`, `SymInt`, `SymVar`, `SymConst`, `Polynomial`, `DIMENSION_SEMIRING`, `SymbolicConstraintTracker`), and ONNX/MLIR/WGSL schema catalogs without heavyweight external dependencies.
+- **`ml-switcheroo-ir` (`v0.0.10`)**: The universal, canonical dialect. Defines `LogicalNode`, `LogicalGraph`, `TensorShape`, `TensorSpec`, `PartitionSpec`, `ZeroTangent`, `NoTangent`, `resolve_canonical_op_domain`, and `topological_sort`, alongside cumulative phantom-typed `ProvenGraph[PhaseT]` proofs (`AcyclicSortedPhase`, `SchemaValidPhase`, `ShardingValidPhase`, `GroundedPhase`, `AcyclicAndSchemaPhase`, `AcyclicSchemaShardingPhase`, `FullyVerifiedPhase`, `prove_acyclic_sorted`, `upgrade_to_schema_valid`, `prove_fully_verified`), algebraic typeclasses and total containers (`Result`/`Ok`/`Err`, `Validation`/`Valid`/`Invalid`, `NonEmpty`, `Eq`, `Ord`, `HashableWitness`, `Pretty`, `Semigroup`, `Monoid`, `Semiring`, `Ring`, `BoundedLattice`, `Endo`, `EndoRewrite`, `Codec`, `CodecError`), closed normal-form attribute projection (`AttrTerm`, `AttrMap`, `AttrSeq`, `AttrModel`), refined domain primitives (`NodeId`, `OpName`, `IrDomainError`), Tier-1 symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymNode`, `SymInt`, `SymVar`, `SymConst`, `Polynomial`, `DIMENSION_SEMIRING`, `SymbolicConstraintTracker`), and ONNX/MLIR/WGSL schema catalogs without heavyweight external dependencies.
 - **`ml-ecosystem-snapshots` (`v0.0.9`)**: Static API extraction and versioned schema catalogs grounding backend mappings, stub generation, and parameter verification against real upstream frameworks.
 
 ### 2. `ml-switcheroo-compiler` (Tier 2)
@@ -92,7 +92,7 @@ The computational heart of the ecosystem (PEP 561 typed via `src/ml_switcheroo_c
 * **`zero-pytorch`, `zero-keras`, `zero-tensorflow`, `zero-mlx`**: Mimic eager, object-oriented, or tree-module semantics (`STATEFUL_OOP` / `TREE_MODULE`). They dynamically lift mutable states (like `nn.Parameter` or `tf.Variable`) into purely functional graph inputs/outputs via `FunctionalizedModule` and the compiler's internal `lift_state` pass.
 
 ### 4. `zero-zoo` (Tier 5)
-The proving grounds. Contains identical architectural definitions (MLP, CNN, Micro-Transformer/NanoGPT) written across all frontends. Headless CI pipelines train these deterministically for 10 steps to assert `.allclose()` float-for-float equivalence ("Golden Seed" testing) across all simulated frameworks and final backend compilations.
+The proving grounds. Contains identical architectural definitions (MLP, CNN, NanoGPT, Gemma 4, Qwen 3) written across all frontends. Headless CI pipelines train these deterministically for 10 steps to assert `.allclose()` float-for-float equivalence ("Golden Seed" testing) across all simulated frameworks and final backend compilations.
 
 ---
 
@@ -120,7 +120,7 @@ Complementing the root tensor hierarchy, core data, type, PyTree, initialization
 Provides strictly parametric, frontend-blind algebraic witnesses for bidirectional $N$-to-$M$ framework interoperability without importing any `zero-*` package:
 - **`CheckedIso[A, B]` (`contracts/iso.py`)**: Total fallible isomorphism (`to_target` / `from_target` returning `Result[CompilerDomainError, ...]`) with combinators (`identity_checked_iso`, `invert_checked_iso`, `compose_checked_iso`, `codec_to_checked_iso`) and round-trip law verifier (`verify_checked_iso_laws`).
 - **`FrontendDialectContract[FTensorT, FDTypeT, FDeviceT, FModuleT, FRNGT]` (`contracts/frontend_dialect.py`)**: Complete 5-axis dialect contract declaring `SpatialLayout` (`NCHW` / `NHWC`), `StateParadigm` (`PURE_PYTREE` / `TREE_MODULE` / `STATEFUL_OOP`), `tensor_iso`, `dtype_codec`, `device_codec`, `functionalize_module` (`FunctionalizedModule` over `TensorTree`), and `RNGDisciplineWitness`, verified applicatively via `verify_frontend_dialect_laws`.
-- **N-to-M Dialect Conversion Pipeline (`contracts/conversion_pipeline.py`)**: `convert_tensor_between_dialects`, `convert_between_dialects` (`DialectConversionOutput`) with automatic 4D `NCHW` $\leftrightarrow$ `NHWC` spatial weight/activation permutation, and forward-equivalence verification (`verify_dialect_conversion_commutativity`).
+- **N-to-M Dialect Conversion & Proven Module Tracing (`contracts/conversion_pipeline.py`)**: `convert_tensor_between_dialects`, `convert_between_dialects` (`DialectConversionOutput`) with automatic 4D `NCHW` $\leftrightarrow$ `NHWC` spatial weight/activation permutation and target-aware `canonicalize_op_names_pass` + `decompose_composite_nn_ops_pass` lowering, `trace_functionalized_module_to_proven_graph` (`Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]`), and forward-equivalence verification (`verify_dialect_conversion_commutativity`).
 - **`BackendAlgebraBundle[TensorT, DTypeT, DeviceT]` (`contracts/backend_algebra.py`)**: Unifies a backend's `CoreEagerTypeclass`, optional domain algebra dictionaries (`buffer`, `dtypes`, `comparison`, `math_ext`, `shape_idx`, `nn`, `linalg_spectral`, `collectives`), `code_emitter`, and `aot_compiler` with closed `CanonicalOp` dispatch (`evaluate_op`) and applicative law verification (`verify_backend_algebra_bundle`).
 
 ### Configuration & Context-Isolated State Management
@@ -145,8 +145,9 @@ flowchart TD
     Choice -->|Direct Source Translation| CSTTranspiler["CST Transpiler / LibCST Engine"]
     CSTTranspiler --> OutputCode["Target Framework Code: PyTorch, JAX, MLX, etc."]
 
-    Choice -->|Eager Mode Dispatch| Dispatcher["Unified Dispatcher & Static Eager Adapter"]
-    Dispatcher --> EagerOutputs["Backend-Native Eager Tensors"]
+    Choice -->|Eager Mode Dispatch| Dispatcher["Unified Dispatcher & Eager-IR Bridge (evaluate_eager_op_ir)"]
+    Dispatcher -->|"Mints ProvenGraph[AcyclicAndSchemaPhase]"| Evaluator
+    Evaluator --> EagerOutputs["Backend-Native Eager Tensors"]
 
     Choice -->|Direct or Reader IR Eval| Evaluator["evaluate_graph / typeclass_evaluator / CanonicalOp ADT"]
     Evaluator --> InterpOutputs["Evaluated Concrete Tensors"]
@@ -161,17 +162,18 @@ flowchart TD
     BackendGenerators --> TargetArtifacts["Python Source / WGSL / WASM / C++ / CUDA / ROCm / Metal / ONNX / StableHLO"]
 ```
 
-### Unified Operation Dispatch & Eager Mode
-- **Unified Dispatcher (`ml_switcheroo_compiler.ops.dispatcher`)**: Centralizes execution-mode resolution (`is_eager_execution_active`) and single/multi-output routing (`dispatch_op`, `dispatch_multi_op`, `dispatch_backend_eager_op`, `dispatch_submodule_op`) across eager execution and active graph tracing.
+### Unified Operation Dispatch & Eager-via-IR Mode
+- **Unified Dispatcher (`ml_switcheroo_compiler.ops.dispatcher`)**: Centralizes execution-mode resolution (`is_eager_execution_active`) and single/multi-output routing (`dispatch_op`, `dispatch_multi_op`, `dispatch_backend_eager_op`, `dispatch_submodule_op`, `execute_eager_backend_op`) across eager execution and active graph tracing with zero direct `eager_mode` IR bypasses.
+- **Eager-via-IR Lowering (`ml_switcheroo_compiler.interpreter.eager_ir`)**: Every eager operation constructs a 1-node `LogicalGraph(name="EagerStep")` with canonical `(domain, op_type)` resolved via `resolve_canonical_op_domain`, mints a `ProvenGraph[AcyclicAndSchemaPhase]` (`build_eager_proven_graph`), records `ContextVar`-isolated audit telemetry (`eager_ir_audit_scope`, `get_eager_ir_step_count`, `get_eager_ir_proven_graphs`, `reset_eager_ir_telemetry`), and evaluates through `evaluate_graph` (`evaluate_eager_op_ir`, `evaluate_eager_submodule_ir`) with re-entry protection (`_IN_EAGER_IR_EVAL`).
 - **Static Eager Adapters & Reference Ops**: Eager operations execute through the active backend's verified `StaticEagerBackendAdapter` / `CoreEagerDictionary` (`numpy`, `pure_python`, `pytorch`, `jax`, `tensorflow`, `keras`, `mlx`, `dask`, or domain-eager backends) backed by cohesive `<= 25`-member Array API protocols (`backends/module_protocols.py`), reflection-free property resolution (`backends/static_module_bindings.py`), and 13 snapshot-grounded `backends/*/_runtime_protocol.py` tables, supplemented by pure-Python backend-agnostic reference kernels in `ml_switcheroo_compiler.backends.eager` (with zero global `numpy` or `scipy` imports outside `backends/numpy`).
 - **Graph Interpreters (`interpreter/evaluator.py`, `interpreter/typeclass_evaluator.py`, `backends/op_adt.py`)**:
-  - `evaluate_graph` traverses a `LogicalGraph` in topological order to evaluate operations on concrete inputs without intermediate code generation.
+  - `evaluate_graph` traverses a `LogicalGraph` or `ProvenGraph` in topological order to evaluate operations on concrete inputs without intermediate code generation.
   - `evaluate_graph_with_typeclass`, `evaluate_graph_with_env` (`EvalEnv[TensorT]`), and `evaluate_tensor_graph` (`build_tensor_core_eager_dictionary`) evaluate `LogicalGraph` or `ProvenGraph[AcyclicSortedPhase]` in pure Reader/dictionary-passing style returning `Result[CompilerDomainError, dict[str, TensorT]]` with zero global `BackendRegistry` coupling.
   - `parse_node_to_canonical_op` and `evaluate_canonical_op` (`backends/op_adt.py`) decode IR nodes into a closed `CanonicalOp` sum type and dispatch exhaustively with `assert_never`.
 
 ### Graph Tracing Engine & `jit` / `eval_shape`
-Constructs the Intermediate Representation by intercepting operations on proxy variables (`ml_switcheroo_compiler.tracing.ProxyTensor` / `OnDeviceTraceTensor`).
-- **`ContextVar`-Isolated `TracerTape`, `TracerSession` & Proven Tracing**: Managed via `global_tracing_state` (`ml_switcheroo_compiler.tracing.state`), isolating `is_tracing`, `active_graph`, `graph_stack`, `constant_cache`, and `LoopOptions` across OS threads and `asyncio` tasks. `TracerSession` scopes deterministic traces, and `trace_callable_to_proven_graph` traces callables directly into `Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]`.
+Constructs the Intermediate Representation by intercepting operations on proxy variables (`ml_switcheroo_compiler.tracing.ProxyTensor` / `OnDeviceTraceTensor`), resolving canonical `(domain, op_type)` pairs in `TracingNodeBuilder`, preserving symbolic N-D slicing/indexing (`core/_tensor_symbolic_indexing.py`, including `Ellipsis`, `None`/`Unsqueeze`, step slices, and traced `Gather`/`Take` indices) and multi-output `Split` nodes, and guarding `ProxyTensor.to_backend_array()` with `FrontendLiftFault`.
+- **`ContextVar`-Isolated `TracerTape`, `TracerSession` & Proven Tracing**: Managed via `global_tracing_state` (`ml_switcheroo_compiler.tracing.state`), isolating `is_tracing`, `active_graph`, `graph_stack`, `constant_cache`, and `LoopOptions` across OS threads and `asyncio` tasks. `TracerSession` scopes deterministic traces, `trace_callable_to_proven_graph` traces callables into `Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]`, and `trace_functionalized_module_to_proven_graph` traces `FrontendDialectContract` modules directly into `Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]`.
 - **`jit`, `disable_jit`, & Symbolic `eval_shape` (`ml_switcheroo_compiler.grad.jit`)**:
   - `jit` traces PyTree inputs once per `(fun_id, static_args, treedef, input_specs, backend, device, keep_unused)` cache key, runs `PassManager` optimizations (constant folding, CSE, DCE, and dead-input pruning), composes inline with nested `grad(jit(f))` / `jit(grad(f))`, and respects `ContextVar`-scoped `disable_jit()`.
   - `eval_shape` and total `eval_shape_result` perform zero-allocation symbolic shape/dtype propagation over `Tensor`, `TensorSpec`, or `TensorConfig` PyTrees using `ProxyTensor` without allocating concrete buffers.
@@ -180,7 +182,7 @@ Constructs the Intermediate Representation by intercepting operations on proxy v
 ### Automatic Differentiation (AD)
 Located in `ml_switcheroo_compiler.grad` and `ml_switcheroo_compiler.transforms.autodiff`:
 - Reverse-mode (`grad`, `value_and_grad`, `backward`, `vjp`, `vjp_result`, `ir_grad`) and forward-mode (`jvp`, `jvp_result`, `jacfwd`) AD engines, total proven-graph AD entrypoints (`grad_proven`, `jvp_proven`, `hvp_proven`), and higher-order derivatives (`jacrev`, `hessian`, `hvp`, `nth_order_grad`).
-- **Tangent Monoids & Differentiable Typeclasses (`grad/typeclasses.py`)**: `TangentKind`, `ScalarTangentElem` (`SCALAR_TANGENT_EQ`, `SCALAR_TANGENT_MONOID`), `GraphCotangentElem` (`build_graph_cotangent_monoid` eliding symbolic zero `Add` nodes), and `DifferentiableOpDictionary` Minimal Complete Definitions (`from_jvp`, `from_vjp`, `from_jvp_and_transpose`, `from_graph_rules`) with Hilbert-space adjoint verification (`verify_jvp_vjp_adjoint_law`).
+- **Tangent Monoids, Differentiable Typeclasses & Complete Op Rules (`grad/typeclasses.py`, `transforms/autodiff_rules/`)**: `TangentKind`, `ScalarTangentElem` (`SCALAR_TANGENT_EQ`, `SCALAR_TANGENT_MONOID`), `GraphCotangentElem` (`build_graph_cotangent_monoid` eliding symbolic zero `Add` nodes), and `DifferentiableOpDictionary` Minimal Complete Definitions (`from_jvp`, `from_vjp`, `from_jvp_and_transpose`, `from_graph_rules`) with Hilbert-space adjoint verification (`verify_jvp_vjp_adjoint_law`), backed by declarative and custom VJP/JVP rules (`_custom_rules_common.py`, `_custom_rules_shape_window.py`, `_custom_rules_composite_nn.py`) covering zero-grad creation ops, `ReduceWindow`, `TakeAlongAxis`, `Take`/`Gather`, `BroadcastTo`/`BroadcastInDim`, `Repeat`, `Tile`, `Tril`/`Triu`, multi-output `Split`, `ConvGeneralDilated`, and composite NN blocks (`RMSNorm`, `LayerNormalization`, `BatchNormalization`, `Silu`, `GeGLU`, `SwiGLU`, `RoPE`, `ScaledDotProductAttention`, `MultiHeadAttention`, `GroupedQueryAttention`).
 - Custom derivative hooks (`custom_jvp`, `custom_vjp`, `RegisterGradient`) backed by a bounded LRU and `ContextVar`-scoped callback registry (`ml_switcheroo_compiler.ir.callback_registry`).
 - Memory-budgeted checkpointing (`checkpoint`, `remat`, `recompute_grad` in `grad/checkpointing.py`) implementing dynamic programming (Knapsack) and binomial rematerialization schedules.
 
@@ -196,7 +198,7 @@ Located in `ml_switcheroo_compiler.backends.cst_transpiler`:
 
 ## 3. Unified Intermediate Representation (IR) Schema
 
-### Tier-1 `ml-switcheroo-ir` (`v0.0.9`) Core Structures
+### Tier-1 `ml-switcheroo-ir` (`v0.0.10`) Core Structures
 All shared graph, node, proof-phase, and algebraic models are imported directly from `ml_switcheroo_ir` (never vendored or monkey-patched at runtime, preserving `model_config["extra"] == "forbid"`):
 - **`LogicalGraph` (`IRGraph`) & `ProvenGraph[PhaseT]`**: Encapsulates module `inputs`, `outputs`, `input_specs`, `initializers`, `mesh`, `pipeline_topology`, `loop_options`, and `nodes: NodeDict` (`key == node.id` invariant). `ProvenGraph[PhaseT]` carries frozen, unforgeable phase proofs across `AcyclicSortedPhase` $\rightarrow$ `AcyclicAndSchemaPhase` $\rightarrow$ `AcyclicSchemaShardingPhase` $\rightarrow$ `FullyVerifiedPhase`.
 - **`LogicalNode` (`IRNode`)**: Tracks individual operations with fields:
@@ -233,13 +235,14 @@ flowchart TD
     LowLevel --> OutputIR["Optimized ProvenGraph to Emitter"]
 
     subgraph Stage 1: Canonicalization & Inference Passes
+        CN[canonicalize_op_names_pass / decompose_composite_nn_ops_pass]
         PL[polyfill_lowering_pass]
         SI[shape_inference_pass / dtype_inference_pass]
         TP[type_promotion_explicitizer_pass]
         BE[broadcast_explicitizer_pass]
         SL[lift_state_pass / StateLoweringPass]
         AT[axis_translation_pass]
-        PL --> SI --> TP --> BE --> SL --> AT
+        CN --> PL --> SI --> TP --> BE --> SL --> AT
     end
 
     subgraph Stage 2: Algebraic & Control-Flow Simplifications
@@ -265,6 +268,7 @@ flowchart TD
 ```
 
 ### Canonicalization & Inference Passes (`transforms/passes/`)
+- **`canonicalize_op_names_pass` (`CanonicalizeOpNamesPass`, `CANONICALIZE_OP_NAMES_TYPED_PASS`) & `decompose_composite_nn_ops_pass` (`DecomposeCompositeNNOpsPass`, `DECOMPOSE_COMPOSITE_NN_TYPED_PASS`)** *(target-aware lowering & dialect conversion)*: Normalizes operator aliases and domains via `resolve_canonical_op_domain`, lowers `ConvGeneralDilated -> Conv` (inserting `NHWC`/`HWIO` $\leftrightarrow$ `NCHW`/`OIHW` `Transpose` nodes for `NCHW`-only backends) and `ReduceWindow -> MaxPool` / `AveragePool`, and decomposes unsupported fused NN blocks (`RMSNorm`, `LayerNormalization`, `BatchNormalization`, `Gelu`, `Silu`, `GeGLU`, `SwiGLU`, `Softmax`, `LogSoftmax`, `RoPE`, `ScaledDotProductAttention`, `MultiHeadAttention`, `GroupedQueryAttention`, `OneHot`) into canonical array primitives driven by target backend capabilities.
 - **`polyfill_lowering_pass`** *(pipeline `O0`–`O3`)*: Rewrites composite operations into canonical elementary primitives.
 - **`type_promotion_explicitizer_pass` & `broadcast_explicitizer_pass`** *(pipeline `O0`–`O3`)*: Eliminates implicit casting and broadcasting by inserting explicit `Cast` and `BroadcastTo` nodes.
 - **`shape_inference_pass` & `dtype_inference_pass`** *(standalone & post-mutation refresh in `run_until_converged`)*: Propagates static/symbolic dimensions and element types across nodes.
@@ -356,7 +360,7 @@ Unified by `HardwareCompilerProtocol`, `HardwareCompilationResult`, and `Backend
 - **WebGPU (`webgpu` / `edge_wgsl`)**: Translates IR graphs into WGSL compute shaders, buffer bindings, and JS orchestrator harnesses.
 - **WebGL 2.0 (`edge_webgl`)**: Fallback browser compute backend mapping tensors to 2D fragment shaders.
 - **WASM SIMD (`edge_wasm` / `edge_wasm_simd`)**: Emits C++ kernels using 128-bit SIMD intrinsics (`wasm_f32x4_*`) compilable to standalone WebAssembly modules.
-- **ONNX (`edge` / `edge_onnx`)**: Serializes `LogicalGraph` directly into ONNX wire format without requiring the external `onnx` package at emission time.
+- **ONNX (`edge` / `edge_onnx`)**: Serializes `LogicalGraph` directly into ONNX Opset 18 wire format (after `CanonicalizeOpNamesPass` + `DecomposeCompositeNNOpsPass`) without requiring the external `onnx` package at emission time.
 - **StableHLO (`edge_stablehlo`)**: Emits MLIR-compliant StableHLO textual and bytecode (`mlir_bytecode.py`) representations for OpenXLA toolchains.
 
 ## 7. Diagnostics, Benchmarking, Serialization & Export
@@ -373,7 +377,7 @@ Unified by `HardwareCompilerProtocol`, `HardwareCompilationResult`, and `Backend
 ### Serialization, Wire Codecs & Ahead-Of-Time (AOT) Export (`serialization/` & `export/`)
 - **Weight & Model Formats (`ml_switcheroo_compiler.serialization`)**: First-class loaders/savers for SafeTensors (`SafetensorsWeightFormat`), HDF5 (`h5py`), NumPy `.npz`, Pickle, model zip archives (`model_archive.py`), and SavedModel bundles (`saved_model.py`).
 - **Round-Trip Verified Codecs (`serialization/codecs.py`, `serialization/ir_format.py`)**: Composable Tier-1 `Codec` instances for `FrozenTensorArchive` (`FROZEN_TENSOR_ARCHIVE_CODEC`, `TENSOR_MAP_JSON_CODEC`, `TENSOR_MAP_BYTES_CODEC`, `UTF8_BYTES_STR_CODEC`) and IR graphs (`COMPILER_IR_STR_CODEC`, `COMPILER_IR_YAML_CODEC`, `COMPILER_IR_BYTES_CODEC`, `COMPILER_PROVEN_ACYCLIC_JSON_CODEC`, plus `graph_to_json_result`, `json_to_graph_result`, `yaml_to_graph_result`).
-- **AOT & SavedModel Export (`ml_switcheroo_compiler.export`)**: Packages pre-compiled deployment artifacts (`aot.py`) and TensorFlow SavedModel Protobuf exports (`export_api.py`, `pb_utils.py`).
+- **AOT & SavedModel Export (`ml_switcheroo_compiler.export`)**: Packages pre-compiled deployment artifacts (`aot.py`, defaulting `compile_function(..., strict=True)` so tracing/backend failures raise `CompilationError` rather than silently falling back to eager mode) and TensorFlow SavedModel Protobuf exports (`export_api.py`, `pb_utils.py`).
 
 ---
 
@@ -418,8 +422,8 @@ The codebase enforces six non-negotiable architectural and static-verification i
 1. **Frontend Independence (The "No API Shell" Rule):** `ml-switcheroo-compiler` contains zero Tier 3/4 frontend API shells; core layers expose universal, backend-agnostic operations (`ml_switcheroo_compiler.ops`) and parametric dialect contracts (`ml_switcheroo_compiler.contracts`).
 2. **N-to-M Universal Utility (`scripts/validate_rules.py`):** Every compiler operation and pass reduces to `ml-switcheroo-ir` and targets multiple backends, with opaque external operations represented via `ForeignCall`.
 3. **Single-Backend Dependency Isolation (`scripts/lint_dependencies.py`):** Each `backends/<target>/` package imports at most one external framework root (`scipy` alongside `numpy` solely inside `backends/numpy/`), upward imports from `zero-*` or `zero-zoo` are strictly forbidden, and `eval()`/`exec()` plus non-literal dynamic imports outside `backends/registry.py` are banned.
-4. **Zero Global NumPy Leaks (`scripts/lint_numpy_leak.py` & `scripts/lint_dynamic_numpy.py`):** `numpy` and `scipy` are isolated exclusively inside `backends/numpy/`; cross-backend fallbacks are prohibited.
+4. **Zero Global NumPy & Backend-Import Leaks (`scripts/lint_numpy_leak.py` & `scripts/lint_dynamic_numpy.py`):** `numpy` and `scipy` are isolated exclusively inside `backends/numpy/`, cross-backend fallbacks are prohibited, and `core/`, `ir/`, `ops/`, and `transforms/` never import `ml_switcheroo_compiler.backends.*` outside `backends.registry` and `backends.linker`.
 5. **Static Typeclass, Algebraic Law & Snapshot Grounding Verification (`scripts/verify_typeclasses.py`, `scripts/validate_backend_mappings.py`, `scripts/validate_parameters.py`, & `scripts/check_snapshot_drift.py`):** Every `@register_backend` class, live `CoreEagerTypeclass` bundle, curated YAML mapping file, and compiler algebraic witness (`Ord`, `Codec`, `BoundedLattice`, `Monoid`, `Ring`, `BackendAlgebraBundle`, `CheckedIso`) is verified statically with `NonEmpty[CompilerDomainError]` accumulation, zero hallucinated parameters, and upstream `ml-ecosystem-snapshots` parity.
 6. **Strict Static Typing, Anti-Reflection & Coverage Gates (`mypy --strict`, `scripts/lint_any.py`, `scripts/lint_typing.py`, `scripts/lint_pass.py`, `interrogate`, & `scripts/check_docs.py`):**
-   - Scans both `.py` and `.pyi` files: bans `typing.Any`, bare `object` (except `other: object` in `__eq__`/`__ne__`), kitchen-sink union aliases (`> 8` members), `typing.cast`, disguised casts, `types.FunctionType`, `operator.{attrgetter,itemgetter,methodcaller}`, dynamic reflection (`getattr`/`setattr`/`hasattr`/`delattr`/`vars`/`globals`/`locals`/`dir`/`eval`/`exec`/`compile`), direct dunder attribute/call access outside `super()`, `.register(ModuleType)` ABC reflection laundering, catch-all `def __getattr__`, empty Protocols, God-Protocols (`> 25` distinct members), `if TYPE_CHECKING: ... else: ...` type erasure, tautological `TypeGuard`/`TypeIs` returns, `# type: ignore` everywhere, and `sys.modules`/bare `assert`/`# noqa` inside `src/`.
-   - Enforces `mypy --strict` (`disallow_any_unimported`, `strict_equality`, `extra_checks`, `warn_unreachable`, `pydantic.mypy`), `ruff` complexity budgets, `radon cc` average `A`, `pylint` duplicate-code checks, substantive non-tautological tests (`lint_pass.py --check-zero-assertions`), 100% line/branch test coverage, and 100% AST docstring parameter/return/raises type parity.
+   - Scans both `.py` and `.pyi` files: bans `typing.Any`, bare `object` (except `other: object` in `__eq__`/`__ne__`), kitchen-sink union aliases (`> 8` members), `typing.cast`, disguised casts, `types.FunctionType`, `operator.{attrgetter,itemgetter,methodcaller}`, dynamic reflection (`getattr`/`setattr`/`hasattr`/`delattr`/`vars`/`globals`/`locals`/`dir`/`eval`/`exec`/`compile`), direct dunder attribute/call access outside `super()`, `.register(ModuleType)` ABC reflection laundering, catch-all `def __getattr__`, empty Protocols, God-Protocols (`> 25` distinct members), `if TYPE_CHECKING: ... else: ...` type erasure, tautological `TypeGuard`/`TypeIs` returns, `# type: ignore` and `# pragma: no cover` everywhere, and `sys.modules`/bare `assert`/`# noqa` inside `src/`.
+   - Enforces `mypy --strict` (`disallow_any_unimported`, `strict_equality`, `extra_checks`, `warn_unreachable`, `pydantic.mypy`), `ruff` complexity budgets, `radon cc` average `A`, `pylint` duplicate-code checks, substantive non-tautological tests (`lint_pass.py --check-zero-assertions`), true pragma-free 100% statement/branch/function test coverage, and 100% AST docstring parameter/return/raises type parity.

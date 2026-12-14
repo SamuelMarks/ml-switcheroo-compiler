@@ -398,5 +398,5 @@ def main(argv: typing.Sequence[str] | None = None) -> int:
     sys.exit(0)
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     main()

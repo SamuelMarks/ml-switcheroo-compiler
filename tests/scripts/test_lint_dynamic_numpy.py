@@ -95,9 +95,28 @@ def test_dynamic_numpy_import_main(monkeypatch: pytest.MonkeyPatch) -> None:
     assert main() == 1
 
 
-def test_dynamic_numpy_import_cli() -> None:
-    """Verify execution via main wrapper."""
+def test_dynamic_numpy_import_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify execution via main wrapper and `__main__` module entrypoint.
+
+    Args:
+        tmp_path (Path): Temporary directory fixture.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for monkeypatching.
+    """
+    import runpy
+
     with patch.object(ldn, "main", return_value=0):
         with pytest.raises(SystemExit) as excinfo:
             sys.exit(ldn.main())
         assert excinfo.value.code == 0
+
+    src_dir = tmp_path / "src" / "ml_switcheroo_compiler"
+    src_dir.mkdir(parents=True)
+    (src_dir / "clean_mod.py").write_text('"""Clean."""\n\nX: int = 1\n', encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.chdir(tmp_path)
+        mp.delitem(sys.modules, "scripts.lint_dynamic_numpy", raising=False)
+        mp.setattr(sys, "argv", ["scripts/lint_dynamic_numpy.py"])
+        with pytest.raises(SystemExit) as exc_run:
+            runpy.run_module("scripts.lint_dynamic_numpy", run_name="__main__")
+        assert exc_run.value.code == 0

@@ -71,7 +71,7 @@ def test_config_and_tracing_spawned_thread_isolation() -> None:
                 finished = global_tracing_state.stop_tracing()
                 assert finished is g
             results[tag] = (config.backend, global_tracing_state.is_tracing, g.name)
-        except BaseException as exc:  # pragma: no cover
+        except BaseException as exc:
             errors.append(exc)
 
     orig_backend = config.backend
@@ -250,7 +250,7 @@ def test_callback_registry_scope_eviction_and_unregister() -> None:
     """Verify scoped isolation, LRU eviction, unregistration, and validation errors on callbacks."""
     with pytest.raises(ValueError, match="max_entries must be >= 1"):
         with callback_registry_scope(max_entries=0):
-            _ = 0  # pragma: no cover
+            _ = 0
 
     with pytest.raises(ValueError, match="max_entries must be >= 1"):
         register_custom_rule_handle(lambda x: x, max_entries=0)

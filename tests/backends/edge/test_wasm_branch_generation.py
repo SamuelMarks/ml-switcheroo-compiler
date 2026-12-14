@@ -155,6 +155,25 @@ def test_wasm_templates_whitespace_lines() -> None:
     joined = "\n".join(gen.code)
     assert "int x = 1;" in joined and "int y = 2;" in joined
 
+    pool_graph = IRGraph()
+    in_node = IRNode("x", "Input", inputs=[], shape_metadata=[1, 1, 4, 4])
+    mp_node = IRNode(
+        "mp",
+        "MaxPool",
+        inputs=["x"],
+        attributes={"kernel_size": [2, 2], "stride": [2, 2]},
+        shape_metadata=[1, 1, 2, 2],
+    )
+    pool_graph.nodes["x"] = in_node
+    pool_graph.nodes["mp"] = mp_node
+    pool_graph.inputs = ["x"]
+    pool_graph.outputs = ["mp"]
+    pool_gen = WasmCodeGenerator(pool_graph)
+    pool_code = pool_gen.generate()
+    assert "buf_mp" in pool_code
+    pool_gen.visit_MaxPool(mp_node, "MaxPool", "mp_direct", ["x"], [1, 1, 2, 2], 4)
+    assert any("mp_direct" in line for line in pool_gen.code)
+
 
 def test_wasm_vector_unrolled_branches() -> None:
     """Test _generate_vector_unrolled_op edge cases."""

@@ -90,13 +90,21 @@ def test_webgpu_pooling_and_gemm_visitors() -> None:
     wgsl_lines, _, _, _ = gen.visit_AvgPool(p_node, ["x"], shape=[1, 1, 4, 4], nelem=16, clean_id="p1")
     assert len(wgsl_lines) > 0
 
-    # Test MatMul and BatchMatMul
+    # Test MatMul, BatchMatMul, MaxPool, and LayerNorm
     m_node = IRNode(id="m1", op_type="MatMul", inputs=["a", "b"], shape_metadata=[4, 4])
     wgsl_m, _, _, _ = gen.visit_MatMul(m_node, ["a", "b"], shape=[4, 4], nelem=16, clean_id="m1")
     assert len(wgsl_m) > 0
 
     wgsl_bm, _, _, _ = gen.visit_BatchMatMul(m_node, ["a", "b"], shape=[4, 4], nelem=16, clean_id="m1")
     assert len(wgsl_bm) > 0
+
+    mp_node = IRNode(id="mp1", op_type="MaxPool", inputs=["x"], shape_metadata=[1, 1, 4, 4])
+    wgsl_mp, _, _, _ = gen.visit_MaxPool(mp_node, ["x"], shape=[1, 1, 4, 4], nelem=16, clean_id="mp1")
+    assert len(wgsl_mp) > 0
+
+    ln_node = IRNode(id="ln1", op_type="LayerNorm", inputs=["x"], shape_metadata=[2, 4])
+    wgsl_ln, _, _, _ = gen.visit_LayerNorm(ln_node, ["x"], shape=[2, 4], nelem=8, clean_id="ln1")
+    assert any("compute_ln1" in line for line in wgsl_ln)
 
 
 def test_webgpu_shape_telemetry_symbolic() -> None:

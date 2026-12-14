@@ -142,7 +142,6 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         alias_map: dict[str, str] = {
             "Conv": "Conv2D",
             "AveragePool": "AvgPool2D",
-            "MaxPool": "MaxPool2D",
             "LayerNormalization": "LayerNorm",
             "BatchNormalization": "BatchNorm",
         }

@@ -102,3 +102,27 @@ def f(x):
     rc_file = main(["compile", str(in_file), "-t", "jax", "-o", str(out_file)])
     assert rc_file == 0
     assert "def f" in out_file.read_text(encoding="utf-8")
+
+
+def test_cli_and_package_dunder_main_entrypoints(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify executing `ml_switcheroo_compiler.__main__` and `ml_switcheroo_compiler.cli` as `__main__`.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+        capsys (pytest.CaptureFixture[str]): Pytest stdout/stderr capture fixture.
+    """
+    import runpy
+    import sys
+
+    for mod_name in ("ml_switcheroo_compiler.__main__", "ml_switcheroo_compiler.cli"):
+        with monkeypatch.context() as mp:
+            mp.delitem(sys.modules, mod_name, raising=False)
+            mp.setattr(sys, "argv", ["ml-switcheroo-compiler", "backends"])
+            with pytest.raises(SystemExit) as exc_info:
+                runpy.run_module(mod_name, run_name="__main__")
+            assert exc_info.value.code == 0
+            out = capsys.readouterr().out
+            assert "jax" in out.splitlines()

@@ -736,3 +736,26 @@ MyAbc.register(int)
     assert not any("OverloadedCompactProto" in v for v in dir_vs)
     assert any(f"prohibited '{obj_tok}' type/value" in v for v in dir_vs)
     assert sum("prohibited ABC '.register(ModuleType)' reflection laundering" in v for v in dir_vs) == 2
+
+
+def test_lint_typing_and_check_docs_main_entrypoints(tmp_path: Path) -> None:
+    """Verify executing `scripts.lint_typing` and `scripts.check_docs` directly as `__main__`.
+
+    Args:
+        tmp_path (Path): Temporary directory fixture.
+    """
+    import runpy
+    import sys
+
+    import pytest
+
+    clean_py = tmp_path / "clean_entry.py"
+    clean_py.write_text('"""Clean module docstring."""\n\nVALUE: int = 1\n', encoding="utf-8")
+
+    for mod_name in ("scripts.lint_typing", "scripts.check_docs"):
+        with pytest.MonkeyPatch().context() as mp:
+            mp.delitem(sys.modules, mod_name, raising=False)
+            mp.setattr(sys, "argv", [mod_name, str(clean_py)])
+            with pytest.raises(SystemExit) as exc_info:
+                runpy.run_module(mod_name, run_name="__main__")
+            assert exc_info.value.code == 0

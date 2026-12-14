@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 from collections.abc import Sequence
 
+import pytest
 from pytest_mock import MockerFixture
 
 from ml_switcheroo_compiler.core.shape import OpValue
@@ -196,3 +197,42 @@ def test_normalize_inputs_list_and_non_shape(mocker: MockerFixture) -> None:
     # inputs contain items without shape attributes or list/tuple
     mocker.patch("ml_switcheroo_compiler.ops.shape_inference.infer_op_shape_declarative", return_value=())
     assert infer_shape("Add", inputs=[0, 123]) == ()
+
+
+def test_infer_shape_callable_non_protocol_instance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify `infer_shape` returns `()` when `get_op` factory yields an instance without `infer_shape`.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+
+    class _NonOpInstanceFactory:
+        """Callable factory exposing `infer_shape` whose constructed value lacks `infer_shape`."""
+
+        def __call__(self) -> int:
+            """Return a non-protocol integer sentinel.
+
+            Returns:
+                int: Sentinel integer lacking `infer_shape`.
+            """
+            return 0
+
+        def infer_shape(
+            self,
+            *args: tuple[int, ...] | None,
+            **kwargs: int | float | str | bool | tuple[int, ...] | None,
+        ) -> tuple[int, ...]:
+            """Unused class/factory-level `infer_shape` method satisfying `_InferShapeMethodProtocol`.
+
+            Args:
+                *args (tuple[int, ...] | None): Positional shape tuples.
+                **kwargs (int | float | str | bool | tuple[int, ...] | None): Keyword attributes.
+
+            Returns:
+                tuple[int, ...]: Empty shape tuple.
+            """
+            _ = (args, kwargs)
+            return (1,)
+
+    monkeypatch.setattr("ml_switcheroo_compiler.ops.registry.get_op", lambda _name: _NonOpInstanceFactory())
+    assert infer_shape("FactoryReturningNonProtocolOp", (2, 3)) == ()

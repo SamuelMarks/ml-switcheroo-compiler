@@ -196,7 +196,8 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
             shape, _ = self._get_shape_and_strides(node)
             nelem: int = self._num_elements(shape) if shape else 1
 
-            visitor = adapt_backend_module(self).get_symbol(f"visit_{op_type}", None)
+            visit_name: str = "visit_LayerNorm" if op_type == "LayerNormalization" else f"visit_{op_type}"
+            visitor = adapt_backend_module(self).get_symbol(visit_name, None)
             if visitor is not None:
                 op_wgsl, dispatch_x, dispatch_y, dispatch_z = _as_wgsl_visit_result(
                     require_callable(visitor)(node, inputs, shape=shape, nelem=nelem, clean_id=clean_id)
