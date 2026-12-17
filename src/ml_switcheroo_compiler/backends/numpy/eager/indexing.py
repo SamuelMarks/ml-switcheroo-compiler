@@ -350,6 +350,35 @@ def _np_getitem(backend_module: BackendModuleProtocol | types.ModuleType | None,
     return adapt_backend_module(backend_module).require_symbol("asarray")(x)[parsed_key]
 
 
+def _coerce_single_numpy_index(
+    raw_key: BackendArg,
+) -> (
+    int
+    | bool
+    | None
+    | types.EllipsisType
+    | slice[int | None, int | None, int | None]
+    | np.ndarray[tuple[int, ...], np.dtype[np.intp]]
+    | np.ndarray[tuple[int, ...], np.dtype[np.bool_]]
+):
+    """Coerce a parsed single-axis indexing token into a strongly-typed NumPy index component.
+
+    Args:
+        raw_key (BackendArg): Parsed single-axis index value from `_safe_parse_key`.
+
+    Returns:
+        int | bool | None | types.EllipsisType | slice | np.ndarray: Typed NumPy index component.
+    """
+    if raw_key is None or isinstance(raw_key, (int, bool, types.EllipsisType)):
+        return raw_key
+    if isinstance(raw_key, slice):
+        return slice(coerce_opt_int(raw_key.start), coerce_opt_int(raw_key.stop), coerce_opt_int(raw_key.step))
+    arr = np.asarray(raw_key)
+    if arr.dtype == np.bool_:
+        return np.asarray(arr, dtype=np.bool_)
+    return np.asarray(arr, dtype=np.intp)
+
+
 @numpy_eager_registry.register("SetItem")
 def _np_setitem(
     backend_module: BackendModuleProtocol | types.ModuleType | None, x: BackendArg, value: BackendArg, key: str
@@ -364,11 +393,15 @@ def _np_setitem(
         key (str): Input `key` argument (key).
 
     Returns:
-            tuple[int, ...]: Computed `tuple[int, ...]` output.
+        np.ndarray: Copy of `x` with `key` updated to `value`.
     """
-    parsed_key: np.ndarray[tuple[int, ...], np.dtype[np.float64]] = ensure_ndarray(_safe_parse_key(key))
+    del backend_module
+    raw_parsed = _safe_parse_key(key)
     out: np.ndarray[tuple[int, ...], np.dtype[np.float64]] = np.copy(np.asarray(x))
-    out[parsed_key] = np.asarray(value)
+    if isinstance(raw_parsed, tuple):
+        out[tuple(_coerce_single_numpy_index(part) for part in raw_parsed)] = np.asarray(value)
+    else:
+        out[_coerce_single_numpy_index(raw_parsed)] = np.asarray(value)
     return out
 
 

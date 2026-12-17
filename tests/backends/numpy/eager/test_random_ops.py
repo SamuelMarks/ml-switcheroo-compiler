@@ -29,9 +29,9 @@ class _OffsetLookupTable(MockTestStub):
             keys (BackendArg): Queried key array.
 
         Returns:
-            EagerTensorProtocol: Offset values.
+            BackendOperand: Offset values.
         """
-        return np.asarray(keys) + 100
+        return np.asarray(keys, dtype=np.int64) + 100
 
 
 class _NonIntegerSeedToken:

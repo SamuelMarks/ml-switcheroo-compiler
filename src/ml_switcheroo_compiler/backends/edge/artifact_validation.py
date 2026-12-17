@@ -6,20 +6,77 @@ import dataclasses
 import shutil
 import subprocess
 import tempfile
+import typing
 from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
 
 from ml_switcheroo_ir import Err, Ok, Result
 
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand
 from ml_switcheroo_compiler.backends.edge._onnx_wire import validate_onnx_model_bytes
 from ml_switcheroo_compiler.backends.edge.stablehlo import verify_stablehlo_mlir
-from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.backends.registry import BackendRegistry
 from ml_switcheroo_compiler.core.errors import (
     CompilerDomainError,
     VerificationError,
     VerificationFailureKind,
 )
+
+
+@typing.runtime_checkable
+class _OnnxCheckerProtocol(typing.Protocol):
+    """Structural protocol for the ``onnx.checker`` submodule."""
+
+    def check_model(self, model: BackendOperand) -> BackendOperand:
+        """Validate a deserialized ONNX ``ModelProto`` or raw model buffer.
+
+        Args:
+            model (BackendOperand): Deserialized ``ModelProto`` or wire bytes.
+
+        Returns:
+            BackendOperand: Validation outcome (typically ``None``).
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _OnnxLoaderProtocol(typing.Protocol):
+    """Structural protocol for the optional ``onnx`` Python package."""
+
+    checker: _OnnxCheckerProtocol
+
+    def load_from_string(self, raw_bytes: bytes) -> BackendOperand:
+        """Deserialize ``raw_bytes`` into an ONNX ``ModelProto``.
+
+        Args:
+            raw_bytes (bytes): Serialized ONNX protobuf wire bytes.
+
+        Returns:
+            BackendOperand: Parsed ``ModelProto`` instance.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _OnnxRuntimeProtocol(typing.Protocol):
+    """Structural protocol for the optional ``onnxruntime`` Python package."""
+
+    def InferenceSession(
+        self,
+        raw_bytes: bytes,
+        providers: list[str] | None = None,
+    ) -> BackendOperand:
+        """Construct an ONNX Runtime inference session over ``raw_bytes``.
+
+        Args:
+            raw_bytes (bytes): Serialized ONNX protobuf wire bytes.
+            providers (list[str] | None): Execution provider names.
+
+        Returns:
+            BackendOperand: Constructed ``InferenceSession`` object.
+        """
+        ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,29 +164,26 @@ def _validate_onnx_artifact(
 
     runtime_validated = False
     details: list[str] = [f"wire_ir_v{meta.get('ir_version', 0)}_opset_{meta.get('opset_version', 0)}"]
-    onnx_mod = BackendRegistry.try_load_optional_module("onnx")
-    if onnx_mod is not None:
-        onnx_adapter = adapt_backend_module(onnx_mod)
-        if onnx_adapter.has_symbol("load_from_string") and onnx_adapter.has_symbol("checker"):
-            try:
-                model_proto = onnx_adapter.require_op("load_from_string")(raw_bytes)
-                checker_mod = onnx_adapter.require_symbol("checker")
-                adapt_backend_module(checker_mod).require_op("check_model")(model_proto)
-                runtime_validated = True
-                details.append("onnx.checker.check_model=ok")
-            except (RuntimeError, ValueError, TypeError) as exc:
-                return _edge_invalid(backend, f"onnx.checker.check_model rejected ModelProto: {exc}")
+    onnx_mod: ModuleType | BackendArg | _OnnxLoaderProtocol | None = BackendRegistry.try_load_optional_module("onnx")
+    if isinstance(onnx_mod, _OnnxLoaderProtocol):
+        try:
+            model_proto = onnx_mod.load_from_string(raw_bytes)
+            onnx_mod.checker.check_model(model_proto)
+            runtime_validated = True
+            details.append("onnx.checker.check_model=ok")
+        except (RuntimeError, ValueError, TypeError) as exc:
+            return _edge_invalid(backend, f"onnx.checker.check_model rejected ModelProto: {exc}")
 
-    ort_mod = BackendRegistry.try_load_optional_module("onnxruntime")
-    if ort_mod is not None:
-        ort_adapter = adapt_backend_module(ort_mod)
-        if ort_adapter.has_symbol("InferenceSession"):
-            try:
-                _ = ort_adapter.require_op("InferenceSession")(raw_bytes, providers=["CPUExecutionProvider"])
-                runtime_validated = True
-                details.append("onnxruntime.InferenceSession=ok")
-            except (RuntimeError, ValueError, TypeError) as exc:
-                return _edge_invalid(backend, f"onnxruntime rejected ModelProto: {exc}")
+    ort_mod: ModuleType | BackendArg | _OnnxRuntimeProtocol | None = BackendRegistry.try_load_optional_module(
+        "onnxruntime"
+    )
+    if isinstance(ort_mod, _OnnxRuntimeProtocol):
+        try:
+            _ = ort_mod.InferenceSession(raw_bytes, providers=["CPUExecutionProvider"])
+            runtime_validated = True
+            details.append("onnxruntime.InferenceSession=ok")
+        except (RuntimeError, ValueError, TypeError) as exc:
+            return _edge_invalid(backend, f"onnxruntime rejected ModelProto: {exc}")
 
     return Ok(
         EdgeArtifactValidationReport(

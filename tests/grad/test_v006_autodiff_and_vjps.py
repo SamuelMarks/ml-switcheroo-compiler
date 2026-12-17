@@ -689,3 +689,14 @@ def test_autodiff_registry_layout_and_norm_remaining_branches() -> None:
     g_mis = LogicalGraph(outputs=["o1"])
     _align_bwd_outputs_to_wrt_shapes(g_mis, ["w1", "w2"], tmp_nodes, {}, 0)
     assert g_mis.outputs == ["o1"]
+
+
+def test_canonicalize_reshape_without_concrete_shape_metadata() -> None:
+    """Verify backward Reshape canonicalization omits shape attribute when shape_metadata is symbolic."""
+    from ml_switcheroo_compiler.transforms._autodiff_pre_post_norm import (
+        _canonicalize_node_mnemonic_and_domain,
+    )
+
+    r_bwd_sym = LogicalNode(id="rbs", op_type="Reshape", inputs=["a"], shape_metadata=("N", 2))
+    _canonicalize_node_mnemonic_and_domain(r_bwd_sym)
+    assert "shape" not in r_bwd_sym.attributes

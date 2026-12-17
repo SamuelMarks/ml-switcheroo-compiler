@@ -209,6 +209,6 @@ __all__ = [
     "EquivalenceVerdict",
     "GradVerificationReport",
     "IrSemanticContract",
-    " VerificationBackendMode".strip(),
+    "VerificationBackendMode",
     "VerifiedGraphBundle",
 ]

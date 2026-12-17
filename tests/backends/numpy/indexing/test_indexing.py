@@ -328,12 +328,29 @@ def test_dynamic_update_slice_with_item() -> None:
 
 
 def test_backends_numpy_indexing_setitem() -> None:
-    """Test _np_setitem in backends/numpy/eager/indexing.py."""
+    """Test _np_setitem in backends/numpy/eager/indexing.py across scalar, slice, mask, array, and tuple keys."""
     from ml_switcheroo_compiler.backends.eager_registry import numpy_eager_registry
+    from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 
     func = numpy_eager_registry.get("SetItem")
     assert func is not None
     x = np.array([10, 20, 30])
-    res = func(np, x, 99, "1")
-    assert res[1] == 99
-    assert res[0] == 10
+    res_scalar = ensure_ndarray(func(np, x, 99, "1"))
+    assert res_scalar[1] == 99
+    assert res_scalar[0] == 10
+
+    res_slice = ensure_ndarray(func(np, x, [1, 2], "slice(0, 2)"))
+    np.testing.assert_array_equal(res_slice, np.array([1, 2, 30]))
+
+    res_int_arr = ensure_ndarray(func(np, x, [7, 8], "[0, 2]"))
+    np.testing.assert_array_equal(res_int_arr, np.array([7, 20, 8]))
+
+    res_bool_mask = ensure_ndarray(func(np, x, [5, 6], "[True, False, True]"))
+    np.testing.assert_array_equal(res_bool_mask, np.array([5, 20, 6]))
+
+    res_newaxis = ensure_ndarray(func(np, x, [[3, 4, 5]], "None"))
+    np.testing.assert_array_equal(res_newaxis, np.array([3, 4, 5]))
+
+    mat = np.zeros((2, 3), dtype=np.int64)
+    res_tuple = ensure_ndarray(func(np, mat, [9, 8], "(1, slice(1, 3))"))
+    np.testing.assert_array_equal(res_tuple, np.array([[0, 0, 0], [0, 9, 8]]))

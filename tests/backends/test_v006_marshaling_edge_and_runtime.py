@@ -695,7 +695,11 @@ def test_edge_artifact_validation_mocked_runtimes_and_emcc() -> None:
         "try_load_optional_module",
         side_effect=lambda name: _OnnxStub(False) if name == "onnx" else _OrtStub(False),
     ):
-        assert validate_edge_artifact("edge_onnx", onnx_bytes).is_ok()
+        ok_onnx_res = validate_edge_artifact("edge_onnx", onnx_bytes)
+        assert isinstance(ok_onnx_res, Ok)
+        assert ok_onnx_res.value.runtime_validated is True
+        assert "onnx.checker.check_model=ok" in ok_onnx_res.value.detail
+        assert "onnxruntime.InferenceSession=ok" in ok_onnx_res.value.detail
 
     with patch.object(BackendRegistry, "try_load_optional_module", return_value=_OnnxStub(True)):
         assert validate_edge_artifact("edge_onnx", onnx_bytes).is_err()

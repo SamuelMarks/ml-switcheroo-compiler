@@ -146,19 +146,19 @@ def _normalize_backend_variant_rule(
     backend: str,
     rule: OpRegistryValue,
     backend_mappings: dict[str, dict[str, str]],
-) -> dict[str, str | int | float | bool | None]:
+) -> dict[str, OpRegistryValue]:
     """Normalize a single backend variant dictionary for an operation.
 
     Args:
-        op_name: Canonical operation name.
-        backend: Target backend identifier.
-        rule: Raw variant rule specification.
-        backend_mappings: Loaded backend mappings per target framework.
+        op_name (str): Canonical operation name.
+        backend (str): Target backend identifier.
+        rule (OpRegistryValue): Raw variant rule specification.
+        backend_mappings (dict[str, dict[str, str]]): Loaded backend mappings per target framework.
 
     Returns:
-        Normalized backend variant rule dictionary.
+        dict[str, OpRegistryValue]: Normalized backend variant rule dictionary.
     """
-    if not isinstance(rule, dict) or len(rule) == 0:
+    if not isinstance(rule, Mapping) or len(rule) == 0:
         if backend in backend_mappings and op_name in backend_mappings[backend]:
             return {
                 "target_api": backend_mappings[backend][op_name],
@@ -166,7 +166,7 @@ def _normalize_backend_variant_rule(
             }
         return {"supported": False}
 
-    rule_dict = dict(rule)
+    rule_dict: dict[str, OpRegistryValue] = {str(k): v for k, v in rule.items()}
     if (
         backend == "llvm_cpp"
         and rule_dict.get("scalar_expr") == "in0_val"
