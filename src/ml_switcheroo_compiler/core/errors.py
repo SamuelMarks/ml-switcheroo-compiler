@@ -133,6 +133,21 @@ class ArchiveCodecFault:
     codec_error: CodecError
 
 
+class VerificationFailureKind(str, enum.Enum):
+    """Categorical failure modes for Eager, AoT, and Backend IR verification pipelines."""
+
+    EAGER_NON_FINITE = "eager_non_finite"
+    EAGER_ZERO_STEPS = "eager_zero_steps"
+    SHAPE_RANK_MISMATCH = "shape_rank_mismatch"
+    SEMANTIC_CONTRACT_VIOLATION = "semantic_contract_violation"
+    GROUNDING_HALLUCINATION = "grounding_hallucination"
+    INTERPRETER_MISMATCH = "interpreter_mismatch"
+    CROSS_DIALECT_DRIFT = "cross_dialect_drift"
+    GRADIENT_FD_MISMATCH = "gradient_fd_mismatch"
+    BACKEND_AOT_MISMATCH = "backend_aot_mismatch"
+    EDGE_ARTIFACT_INVALID = "edge_artifact_invalid"
+
+
 @dataclasses.dataclass(frozen=True)
 class InvariantViolationFault:
     """Internal compiler invariant violation variant of ``CompilerDomainError``."""
@@ -140,6 +155,16 @@ class InvariantViolationFault:
     subsystem: str
     invariant: str
     context: str
+
+
+@dataclasses.dataclass(frozen=True)
+class VerificationError:
+    """End-to-end Eager/AoT/Backend verification failure variant of ``CompilerDomainError``."""
+
+    kind: VerificationFailureKind
+    workload: str
+    dialect_or_backend: str
+    reason: str
 
 
 FrontendOrIrFault = typing.Union["IrUpstreamFault", "FrontendLiftFault"]
@@ -150,7 +175,7 @@ BackendOrRuntimeFault = typing.Union[
     "InterpreterEvalFault",
     "DistributedTopologyFault",
 ]
-InfraOrInvariantFault = typing.Union["ArchiveCodecFault", "InvariantViolationFault"]
+InfraOrInvariantFault = typing.Union["ArchiveCodecFault", "InvariantViolationFault", "VerificationError"]
 CompilerDomainError = typing.Union[
     "FrontendOrIrFault",
     "MiddleEndFault",
@@ -223,13 +248,18 @@ def _format_structural_fault(
 
 
 def _format_system_fault(
-    err: InterpreterEvalFault | DistributedTopologyFault | ArchiveCodecFault | InvariantViolationFault,
+    err: (
+        InterpreterEvalFault
+        | DistributedTopologyFault
+        | ArchiveCodecFault
+        | InvariantViolationFault
+        | VerificationError
+    ),
 ) -> str:
-    """Format interpreter, distributed topology, archive codec, and invariant ``CompilerDomainError`` variants.
+    """Format interpreter, distributed topology, archive codec, invariant, and verification faults.
 
     Args:
-        err (InterpreterEvalFault | DistributedTopologyFault | ArchiveCodecFault | InvariantViolationFault):
-            Target runtime or system fault.
+        err: Target runtime, system, or verification fault variant.
 
     Returns:
         str: Formatted diagnostic string.
@@ -244,6 +274,11 @@ def _format_system_fault(
         msg = f"ArchiveCodecFault: {err.codec_error}"
     elif isinstance(err, InvariantViolationFault):
         msg = f"InvariantViolationFault[{err.subsystem}:{err.invariant}]: {err.context}"
+    elif isinstance(err, VerificationError):
+        msg = (
+            f"VerificationError[{err.kind.value}, workload={err.workload}, "
+            f"target={err.dialect_or_backend}]: {err.reason}"
+        )
     else:
         assert_never(err)
     return msg
@@ -271,7 +306,13 @@ def format_compiler_domain_error(err: CompilerDomainError) -> str:
         msg = _format_structural_fault(err)
     elif isinstance(
         err,
-        (InterpreterEvalFault, DistributedTopologyFault, ArchiveCodecFault, InvariantViolationFault),
+        (
+            InterpreterEvalFault,
+            DistributedTopologyFault,
+            ArchiveCodecFault,
+            InvariantViolationFault,
+            VerificationError,
+        ),
     ):
         msg = _format_system_fault(err)
     else:
@@ -575,13 +616,18 @@ def _structural_to_boundary_exception(
 
 
 def _system_to_boundary_exception(
-    err: InterpreterEvalFault | DistributedTopologyFault | ArchiveCodecFault | InvariantViolationFault,
+    err: (
+        InterpreterEvalFault
+        | DistributedTopologyFault
+        | ArchiveCodecFault
+        | InvariantViolationFault
+        | VerificationError
+    ),
 ) -> CompilerError:
-    """Convert a runtime/system ``CompilerDomainError`` variant to its ``CompilerError`` subclass.
+    """Convert a runtime/system/verification ``CompilerDomainError`` variant to its ``CompilerError`` subclass.
 
     Args:
-        err (InterpreterEvalFault | DistributedTopologyFault | ArchiveCodecFault | InvariantViolationFault):
-            Runtime or system domain error variant.
+        err: Runtime, system, or verification domain error variant.
 
     Returns:
         CompilerError: Populated boundary exception subclass.
@@ -599,6 +645,8 @@ def _system_to_boundary_exception(
         exc = CompilationError(rendered, domain_error=err)
     elif isinstance(err, InvariantViolationFault):
         exc = CompilerError(rendered, domain_error=err)
+    elif isinstance(err, VerificationError):
+        exc = EvaluationError(rendered, backend_target=err.dialect_or_backend, domain_error=err)
     else:
         assert_never(err)
     return exc
@@ -626,7 +674,13 @@ def to_compiler_boundary_exception(err: CompilerDomainError) -> CompilerError:
         exc = _structural_to_boundary_exception(err)
     elif isinstance(
         err,
-        (InterpreterEvalFault, DistributedTopologyFault, ArchiveCodecFault, InvariantViolationFault),
+        (
+            InterpreterEvalFault,
+            DistributedTopologyFault,
+            ArchiveCodecFault,
+            InvariantViolationFault,
+            VerificationError,
+        ),
     ):
         exc = _system_to_boundary_exception(err)
     else:
@@ -955,6 +1009,8 @@ __all__ = [
     "SymbolicDifferentiationError",
     "TracingError",
     "UnimplementedMathError",
+    "VerificationError",
+    "VerificationFailureKind",
     "_opt_node_id",
     "_opt_op_name",
     "assert_never",

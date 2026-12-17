@@ -39,9 +39,27 @@ def test_vjp_registry_coverage() -> None:
         del g, n, cot
         return ()
 
+    # Default registration is idempotent; strict=True raises ValueError
+    @register_vjp("fake_op")
+    def fake_vjp_idempotent(g: LogicalGraph, n: LogicalNode, cot: str) -> tuple[str, ...]:
+        """Evaluate idempotent duplicate registration of fake_op.
+
+        Args:
+            g: Graph.
+            n: Node.
+            cot: Cotangent ID.
+
+        Returns:
+            tuple[str, ...]: Empty adjoint tuple.
+        """
+        del g, n, cot
+        return ()
+
+    assert id(get_vjp("fake_op")) == id(fake_vjp_idempotent)
+
     with pytest.raises(ValueError, match="already registered"):
 
-        @register_vjp("fake_op")
+        @register_vjp("fake_op", strict=True)
         def fake_vjp2(g: LogicalGraph, n: LogicalNode, cot: str) -> tuple[str, ...]:
             """Evaluate and process the fake vjp2 operation.
 
@@ -56,7 +74,7 @@ def test_vjp_registry_coverage() -> None:
             del g, n, cot
             return ()
 
-    assert id(get_vjp("fake_op")) == id(fake_vjp)
+    assert id(get_vjp("fake_op")) == id(fake_vjp_idempotent)
 
     # Test error
     with pytest.raises(ValueError, match="No VJP rule"):

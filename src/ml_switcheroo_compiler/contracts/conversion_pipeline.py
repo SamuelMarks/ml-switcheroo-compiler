@@ -34,7 +34,7 @@ from ml_switcheroo_compiler.contracts.frontend_dialect import (
     tensor_tree_map,
 )
 from ml_switcheroo_compiler.contracts.iso import compose_checked_iso, invert_checked_iso
-from ml_switcheroo_compiler.core.config import EagerMode, config
+from ml_switcheroo_compiler.core.config import EagerExecutionScope, EagerMode
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.errors import (
     CompilerDomainError,
@@ -394,9 +394,7 @@ def trace_functionalized_module_to_proven_graph(
         return split_res
     f_mod = split_res.value
 
-    prev_eager = config.eager_mode
-    config.eager_mode = False
-    try:
+    with EagerExecutionScope(False):
         with TracerSession(name=name) as session:
             proxy_params = _pack_tree_as_proxies(f_mod.trainable_params, "param", session.graph, [0])
             proxy_buffers = _pack_tree_as_proxies(f_mod.non_trainable_buffers, "buffer", session.graph, [0])
@@ -420,8 +418,6 @@ def trace_functionalized_module_to_proven_graph(
                     return ids_res
                 session.graph.outputs = ids_res.value
         traced_graph = session.graph
-    finally:
-        config.eager_mode = prev_eager
 
     verified_res = prove_fully_verified(traced_graph)
     if isinstance(verified_res, Err):

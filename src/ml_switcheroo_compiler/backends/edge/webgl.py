@@ -48,6 +48,27 @@ def _node_shape_meta(node: BackendArg) -> tuple[BackendArg, ...] | list[BackendA
     return raw if isinstance(raw, (list, tuple)) else None
 
 
+def _flatten_webgl_constant_floats(raw_val: BackendArg) -> list[float]:
+    """Flatten a nested numeric ``Constant`` sequence into row-major ``float`` values for WebGL2 textures.
+
+    Args:
+        raw_val (BackendArg): Scalar or nested sequence value attribute.
+
+    Returns:
+        list[float]: Flattened numeric values.
+    """
+    if isinstance(raw_val, bool):
+        return [1.0 if raw_val else 0.0]
+    if isinstance(raw_val, (int, float)):
+        return [float(raw_val)]
+    if isinstance(raw_val, (list, tuple)):
+        acc: list[float] = []
+        for item in raw_val:
+            acc.extend(_flatten_webgl_constant_floats(item))
+        return acc
+    return [0.0]
+
+
 def _graph_nodes_map(graph: BackendArg) -> dict[str, EagerTensorProtocol | IRNode]:
     """Return `nodes` mapping on `graph`.
 
@@ -363,6 +384,26 @@ class WebGLCodeGenerator(BaseGenerator):
         clean_id: str = coerce_str(adapt_backend_module(node).get_symbol("id", "")).replace("-", "_")
 
         width, height = self._resolve_texture_dims(node)
+        raw_attrs = adapt_backend_module(node).get_symbol("attributes", {})
+        raw_c_val: BackendArg = raw_attrs.get("value") if isinstance(raw_attrs, Mapping) else None
+        if op_type == "Constant" and isinstance(raw_c_val, (list, tuple)):
+            flat_vals = _flatten_webgl_constant_floats(raw_c_val)
+            tex_elems = max(1, width * height)
+            if len(flat_vals) < tex_elems and not _node_shape_meta(node):
+                width = max(1, len(flat_vals))
+                height = 1
+                tex_elems = width
+            padded = (
+                flat_vals[:tex_elems]
+                if len(flat_vals) >= tex_elems
+                else [*flat_vals, *([0.0] * (tex_elems - len(flat_vals)))]
+            )
+            vals_js = ", ".join(f"{v:.8g}" for v in padded)
+            js.append(
+                f"    let texOut_{clean_id} = createTexture(gl, new Float32Array([{vals_js}]), {width}, {height});"
+            )
+            return width, height
+
         escaped_shader, custom_setup = self._lookup_shader_template(op_type)
         binding_lines = self._build_texture_binding_lines(node, clean_id, input_map)
         setup_lines = self._build_node_setup_lines(node, clean_id, width, height, custom_setup)

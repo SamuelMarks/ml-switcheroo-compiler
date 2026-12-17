@@ -12,6 +12,7 @@ from ml_switcheroo_ir import (
     LogicalGraph,
     LogicalNode,
     Ok,
+    is_non_bool_int,
     resolve_canonical_op_domain,
 )
 
@@ -44,6 +45,7 @@ _OP_NAME_CANONICAL_MAP: dict[str, str] = {
     "Power": "Pow",
     "Negative": "Neg",
     "Concatenate": "Concat",
+    "Permute": "Transpose",
     "Maximum": "Max",
     "Minimum": "Min",
     "RmsNorm": "RMSNorm",
@@ -53,6 +55,20 @@ _OP_NAME_CANONICAL_MAP: dict[str, str] = {
     "BatchNorm": "BatchNormalization",
     "LayerNorm": "LayerNormalization",
 }
+
+_SHADER_HARDWARE_BACKENDS: frozenset[str] = frozenset(
+    {
+        "cuda",
+        "rocm",
+        "metal",
+        "llvm_cpp",
+        "webgpu",
+        "edge_wgsl",
+        "edge_wasm",
+        "edge_wasm_simd",
+        "edge_webgl",
+    }
+)
 
 _NCHW_ONLY_BACKENDS: frozenset[str] = frozenset(
     {
@@ -305,6 +321,56 @@ def _lower_reduce_window(node: LogicalNode, new_nodes: dict[str, LogicalNode]) -
     )
 
 
+def _elide_float32_casts(new_graph: LogicalGraph, new_nodes: dict[str, LogicalNode]) -> None:
+    """Remove redundant ``float32`` ``Cast`` nodes and rewire consumers on single-dtype shader targets.
+
+    Args:
+        new_graph (LogicalGraph): Target graph whose outputs list may be rewired.
+        new_nodes (dict[str, LogicalNode]): Mutable dictionary of canonicalized nodes.
+    """
+    cast_remap: dict[str, str] = {}
+    for nid, node in list(new_nodes.items()):
+        to_attr = node.attributes.get("to", node.attributes.get("dtype", "float32"))
+        if node.op_type == "Cast" and len(node.inputs) == 1 and to_attr in (1, "float32", "float", "f32"):
+            src = cast_remap.get(node.inputs[0], node.inputs[0])
+            cast_remap[nid] = src
+            for out_name in node.outputs:
+                cast_remap[out_name] = src
+            del new_nodes[nid]
+    if cast_remap:
+        for node in new_nodes.values():
+            node.inputs = [cast_remap.get(inp, inp) for inp in node.inputs]
+        new_graph.outputs = [cast_remap.get(out, out) for out in new_graph.outputs]
+
+
+def _simplify_shader_hardware_nodes(new_graph: LogicalGraph, new_nodes: dict[str, LogicalNode]) -> None:
+    """Elide float32 ``Cast`` nodes and fold ``Where(Greater(x, c), x, c) -> Max(x, c)`` on shader targets.
+
+    Args:
+        new_graph (LogicalGraph): Target graph whose outputs list may be rewired.
+        new_nodes (dict[str, LogicalNode]): Mutable dictionary of canonicalized nodes.
+    """
+    _elide_float32_casts(new_graph, new_nodes)
+    dead_greater_ids: set[str] = set()
+    for node in new_nodes.values():
+        if node.op_type == "Where" and len(node.inputs) == 3:
+            cond_id, x_id, y_id = node.inputs
+            cond_node = new_nodes.get(cond_id.split(":", 1)[0])
+            if cond_node is not None and cond_node.op_type == "Greater" and cond_node.inputs == [x_id, y_id]:
+                node.op_type = "Max"
+                node.domain = "ai.onnx"
+                node.inputs = [x_id, y_id]
+                node.attributes = {}
+                dead_greater_ids.add(cond_node.id)
+
+    for gid in dead_greater_ids:
+        still_used = gid in new_graph.outputs or any(
+            any(inp.split(":", 1)[0] == gid for inp in other.inputs) for oid, other in new_nodes.items() if oid != gid
+        )
+        if not still_used:
+            del new_nodes[gid]
+
+
 def canonicalize_op_names_pass(
     graph: IRGraph,
     target_backend: str | TargetCapabilityProtocol | None = None,
@@ -343,6 +409,10 @@ def canonicalize_op_names_pass(
         if node.op_type == "ReduceWindow" and len(node.inputs) >= 1 and backend_name != "edge_stablehlo":
             _lower_reduce_window(node, new_nodes)
             continue
+        if node.op_type == "Permute":
+            raw_dims = node.attributes.get("dims", node.attributes.get("perm", node.attributes.get("axes", [])))
+            perm_vals = [int(d) for d in raw_dims if is_non_bool_int(d)] if isinstance(raw_dims, (list, tuple)) else []
+            node.attributes = {"perm": perm_vals} if perm_vals else {}
 
         canon_op = _OP_NAME_CANONICAL_MAP.get(node.op_type, node.op_type)
         resolved = resolve_canonical_op_domain(canon_op)
@@ -352,6 +422,9 @@ def canonicalize_op_names_pass(
         else:
             node.op_type = canon_op
         new_nodes[nid] = node
+
+    if backend_name in _SHADER_HARDWARE_BACKENDS:
+        _simplify_shader_hardware_nodes(new_graph, new_nodes)
 
     new_graph.nodes.update(new_nodes)
     return new_graph

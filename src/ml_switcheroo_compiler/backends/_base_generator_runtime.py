@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import typing
 from collections.abc import Callable
 
@@ -144,6 +145,15 @@ class BaseGeneratorRuntimeMixin:
         artifact: CompiledArtifact = (
             raw_artifact if isinstance(raw_artifact, CompiledArtifact) else CompiledArtifact(callable_fn=raw_artifact)
         )
+        if isinstance(raw_artifact, tuple) and len(raw_artifact) == 2 and isinstance(raw_artifact[1], str):
+            if not artifact.binary_bytes and os.path.isfile(raw_artifact[1]):
+                with open(raw_artifact[1], "rb") as bf:
+                    artifact.binary_bytes = bf.read()
+            artifact.source_code = self.generate()
+        merged_meta: dict[str, BackendArg] = dict(artifact.metadata) if artifact.metadata is not None else {}
+        merged_meta.setdefault("graph", target_graph)
+        merged_meta.setdefault("generator_class", describe_callable_name(type(self)))
+        artifact.metadata = merged_meta
         self._aot_cache[cache_key] = artifact
         return artifact
 

@@ -309,6 +309,10 @@ operations:
     description: "Tensor clone"
 
   # Contracting Operations
+  MatMul:
+    category: contracting
+    pattern: "(*B, M, K), (*B, K, N) -> (*B, M, N)"
+    description: "Matrix multiplication"
   Matmul:
     category: contracting
     pattern: "(*B, M, K), (*B, K, N) -> (*B, M, N)"
@@ -320,6 +324,10 @@ operations:
   Bmm:
     category: contracting
     pattern: "(B, M, K), (B, K, N) -> (B, M, N)"
+    description: "Batched matrix multiplication"
+  BatchMatMul:
+    category: contracting
+    pattern: "(*B, M, K), (*B, K, N) -> (*B, M, N)"
     description: "Batched matrix multiplication"
   BatchMatmul:
     category: contracting

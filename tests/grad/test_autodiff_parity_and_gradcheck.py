@@ -412,7 +412,7 @@ def test_jvp_and_vjp_registry_duplicate_registration_and_coverage() -> None:
 
         with pytest.raises(ValueError, match="already registered"):
 
-            @register_jvp("CustomTestOpJVP")
+            @register_jvp("CustomTestOpJVP", strict=True)
             def _dummy_jvp_dup(g: BackendArg, n: BackendArg, t: BackendArg) -> str:
                 """Duplicate JVP function.
 
@@ -453,7 +453,7 @@ def test_jvp_and_vjp_registry_duplicate_registration_and_coverage() -> None:
 
         with pytest.raises(ValueError, match="already registered"):
 
-            @register_vjp("CustomTestOpVJP")
+            @register_vjp("CustomTestOpVJP", strict=True)
             def _dummy_vjp_dup(g: BackendArg, n: BackendArg, c: BackendArg) -> tuple[str, ...]:
                 """Duplicate VJP function.
 

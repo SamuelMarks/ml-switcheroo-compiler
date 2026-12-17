@@ -6,6 +6,9 @@ from ml_switcheroo_compiler.transforms.autodiff_rules import (
     _custom_rules_composite_nn as _custom_rules_composite_nn,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules import (
+    _custom_rules_layout_conv as _custom_rules_layout_conv,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules import (
     _custom_rules_shape_window as _custom_rules_shape_window,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_cf_jvp import (
@@ -96,11 +99,21 @@ from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_los
     log_poisson_loss_vjp as log_poisson_loss_vjp,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_loss import (
+    where_lower_vjp as where_lower_vjp,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_loss import (
+    where_vjp as where_vjp,
+)
+from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_indexing_loss import (
     zeros_like_jvp as zeros_like_jvp,
 )
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import snapshot_registered_op_witnesses
+from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import freeze_canonical_builtin_jvps
+from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import freeze_canonical_builtin_vjps
 
 CUSTOM_OP_DICTIONARIES = snapshot_registered_op_witnesses()
+freeze_canonical_builtin_vjps()
+freeze_canonical_builtin_jvps()
 
 __all__ = [
     "CUSTOM_OP_DICTIONARIES",
@@ -133,5 +146,7 @@ __all__ = [
     "log_poisson_loss_jvp",
     "log_poisson_loss_vjp",
     "recompute_vjp",
+    "where_lower_vjp",
+    "where_vjp",
     "zeros_like_jvp",
 ]

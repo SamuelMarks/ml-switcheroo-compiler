@@ -6,7 +6,7 @@ import math
 import struct
 from collections.abc import Callable
 
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRGraph, IRNode, is_non_bool_int
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -32,6 +32,59 @@ from ml_switcheroo_compiler.backends.edge._onnx_wire import (
     validate_topological_sort,
 )
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
+
+
+def _flatten_onnx_constant_value(raw_val: BackendArg) -> tuple[list[float], list[int]]:
+    """Recursively flatten a scalar or nested-sequence ``Constant`` value and infer its concrete shape.
+
+    Args:
+        raw_val (BackendArg): Scalar or nested sequence value attribute.
+
+    Returns:
+        tuple[list[float], list[int]]: ``(flat_numeric_values, inferred_shape)``.
+    """
+    if isinstance(raw_val, bool):
+        return ([1.0 if raw_val else 0.0], [])
+    if isinstance(raw_val, (int, float)):
+        return ([float(raw_val)], [])
+    if isinstance(raw_val, (list, tuple)):
+        if len(raw_val) == 0:
+            return ([], [0])
+        first = raw_val[0]
+        if isinstance(first, (list, tuple)):
+            acc: list[float] = []
+            sub_shape: list[int] = []
+            for item in raw_val:
+                vals, shp = _flatten_onnx_constant_value(item)
+                acc.extend(vals)
+                sub_shape = shp
+            return (acc, [len(raw_val), *sub_shape])
+        return ([float(coerce_float(v)) for v in raw_val], [len(raw_val)])
+    return ([float(coerce_float(raw_val))], [])
+
+
+def _pack_onnx_tensor_raw_bytes(p_type: int, vals: list[float]) -> bytes:
+    """Pack ``vals`` into little-endian ONNX ``TensorProto.raw_data`` bytes for ``p_type``.
+
+    Args:
+        p_type (int): ONNX ``TensorProto.DataType`` enum integer code.
+        vals (list[float]): Flattened numeric values of length ``N``.
+
+    Returns:
+        bytes: Packed binary tensor buffer.
+    """
+    n = len(vals)
+    if n == 0:
+        return b""
+    if p_type == 7:
+        return struct.pack(f"<{n}q", *(int(round(v)) for v in vals))
+    if p_type == 6:
+        return struct.pack(f"<{n}i", *(int(round(v)) for v in vals))
+    if p_type == 11:
+        return struct.pack(f"<{n}d", *vals)
+    if p_type == 9:
+        return struct.pack(f"<{n}?", *(bool(v) for v in vals))
+    return struct.pack(f"<{n}f", *vals)
 
 
 class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
@@ -108,6 +161,45 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
 
         return inputs_bytes, outputs_bytes
 
+    def _serialize_constant_ir_node(
+        self,
+        node: IRNode,
+        nid: str,
+        outputs: list[str],
+        attrs_dict: dict[str, BackendArg],
+    ) -> bytes:
+        """Serialize a scalar or multi-element ``Constant`` IR node into an ONNX ``NodeProto``.
+
+        Args:
+            node (IRNode): Source ``Constant`` IR node.
+            nid (str): Node identifier string.
+            outputs (list[str]): Declared node outputs list.
+            attrs_dict (dict[str, BackendArg]): Extracted node attributes dictionary.
+
+        Returns:
+            bytes: Serialized ONNX ``Constant`` ``NodeProto`` wire bytes.
+        """
+        c_val = attrs_dict.get("value", 0.0)
+        raw_dt = adapt_backend_module(node).get_symbol("dtype", None)
+        dt = coerce_str(raw_dt) if raw_dt is not None else "float32"
+        flat_vals, inferred_shape = _flatten_onnx_constant_value(c_val)
+        concrete_meta = [int(d) for d in _node_shape_tuple(node) if is_non_bool_int(d)]
+        shape_c: list[int | str | None] = list(concrete_meta if concrete_meta else inferred_shape)
+        p_type = self._get_proto_type(dt or "float32")
+        int_dims = [int(d) for d in shape_c if is_non_bool_int(d)]
+        num_elem: int = math.prod(int_dims) if int_dims else (0 if shape_c == [0] else max(len(flat_vals), 1))
+        if len(flat_vals) == 1 and num_elem > 1:
+            packed_vals = [flat_vals[0]] * num_elem
+        elif len(flat_vals) >= num_elem:
+            packed_vals = flat_vals[:num_elem]
+        else:
+            fill_tail = flat_vals[-1] if flat_vals else 0.0
+            packed_vals = [*flat_vals, *([fill_tail] * (num_elem - len(flat_vals)))]
+        raw_data: bytes = _pack_onnx_tensor_raw_bytes(p_type, packed_vals)
+        t_proto: bytes = serialize_tensor_proto(nid, p_type, int_dims, raw_data)
+        attr_c: bytes = encode_string(1, "value") + encode_length_delimited(5, t_proto) + encode_int(20, 4)
+        return serialize_node("Constant", [], outputs, nid, [attr_c])
+
     def _serialize_single_ir_node(
         self,
         node: IRNode,
@@ -130,15 +222,7 @@ class _OnnxSerializerMixin(_OnnxGraphBuilderMixin):
         attributes: list[bytes] = []
 
         if op_type == "Constant":
-            c_val = attrs_dict.get("value", 0.0)
-            dt = coerce_str(adapt_backend_module(node).get_symbol("dtype", "float32"))
-            shape_c = list(_node_shape_tuple(node))
-            p_type = self._get_proto_type(dt)
-            num_elem: int = math.prod(shape_c) if shape_c else 1
-            raw_data: bytes = struct.pack(f"<{num_elem}f", *([float(coerce_float(c_val))] * num_elem))
-            t_proto: bytes = serialize_tensor_proto(nid, p_type, shape_c, raw_data)
-            attr_c: bytes = encode_string(1, "value") + encode_length_delimited(5, t_proto) + encode_int(20, 4)
-            return serialize_node("Constant", [], outputs, nid, [attr_c])
+            return self._serialize_constant_ir_node(node, nid, outputs, attrs_dict)
 
         if op_type in ("If", "Cond"):
             for branch_key in ("then_branch", "else_branch"):

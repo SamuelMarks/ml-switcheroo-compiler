@@ -7,7 +7,7 @@ import types
 import typing
 from collections.abc import Mapping, Sequence
 
-from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode, canonicalize_common_op_alias
 
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import BackendOperand, ShapeProtocol, coerce_operand_list
@@ -588,13 +588,22 @@ def _get_op_alias(op_type: str) -> str:
         "Sub": "Subtract",
         "Mul": "Multiply",
         "Div": "TrueDivide",
+        "Divide": "TrueDivide",
         "Neg": "Negative",
         "Pow": "Power",
         "MatMul": "Matmul",
         "Expand": "BroadcastTo",
         "Permute": "Transpose",
+        "Unsqueeze": "ExpandDims",
+        "Concatenate": "Concat",
+        "LessOrEqual": "LessEqual",
+        "GreaterOrEqual": "GreaterEqual",
+        "index_put": "IndexPut",
     }
-    return op_alias.get(op_type, op_type)
+    if op_type in op_alias:
+        return op_alias[op_type]
+    canon = canonicalize_common_op_alias(op_type)
+    return op_alias.get(canon, op_type)
 
 
 def _prepare_node_kwargs(node: LogicalNode, target_op: str) -> dict[str, AttributeValue]:
@@ -610,6 +619,12 @@ def _prepare_node_kwargs(node: LogicalNode, target_op: str) -> dict[str, Attribu
     kwargs: dict[str, AttributeValue] = {
         k: v for k, v in node.attributes.items() if k not in ("var_name", "is_parameter", "param_name")
     }
+    if node.op_type == "index_put":
+        nested_kw = kwargs.get("kwargs")
+        if isinstance(nested_kw, Mapping):
+            kwargs.pop("kwargs")
+            for nk, nv in nested_kw.items():
+                kwargs[str(nk)] = nv
     if "strides" in kwargs and target_op not in {
         "Conv",
         "Conv1D",

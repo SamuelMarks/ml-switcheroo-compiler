@@ -11,14 +11,12 @@ import ctypes as ctypes
 import os as os
 import subprocess as subprocess
 import tempfile as tempfile
-from collections.abc import Callable
+from collections.abc import Sequence
 
 import yaml
-from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, LogicalNode, is_non_bool_int
 
-from ml_switcheroo_compiler.backends.eager_registry import (
-    BackendArg,
-)
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.llvm_cpp._cpp_gen_base import (
     AttrType as AttrType,
 )
@@ -56,7 +54,145 @@ from ml_switcheroo_compiler.backends.llvm_cpp._cpp_gen_dispatch import _CppGenDi
 from ml_switcheroo_compiler.backends.llvm_cpp._cpp_runner import LLVMCPPRunner as LLVMCPPRunner
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 from ml_switcheroo_compiler.backends.registry import register_backend
-from ml_switcheroo_compiler.ir.core import as_opt_graph
+from ml_switcheroo_compiler.core.shape import VariadicCallableProtocol
+from ml_switcheroo_compiler.ir.core import as_opt_graph, clone_logical_node
+
+_CPP_RANK_SENSITIVE_OPS: frozenset[str] = frozenset(
+    {
+        "Add",
+        "Sub",
+        "Subtract",
+        "Mul",
+        "Multiply",
+        "Div",
+        "Divide",
+        "TrueDivide",
+        "Max",
+        "Maximum",
+        "Min",
+        "Minimum",
+        "Pow",
+        "Power",
+        "Equal",
+        "Greater",
+        "GreaterOrEqual",
+        "GreaterEqual",
+        "Less",
+        "LessOrEqual",
+        "LessEqual",
+        "Where",
+    }
+)
+
+
+def _extract_cpp_concrete_shape(raw_shape: BackendArg) -> tuple[int, ...]:
+    """Extract an all-integer concrete shape tuple from ``shape_metadata`` or ``TensorSpec.shape``.
+
+    Args:
+        raw_shape (BackendArg): Candidate shape metadata sequence.
+
+    Returns:
+        tuple[int, ...]: Concrete integer dimensions or ``()`` if symbolic/empty.
+    """
+    if isinstance(raw_shape, Sequence) and not isinstance(raw_shape, (str, bytes)):
+        dims = [int(d) for d in raw_shape if is_non_bool_int(d)]
+        if len(dims) == len(raw_shape):
+            return tuple(dims)
+    return ()
+
+
+def _flatten_cpp_constant_floats(raw_val: BackendArg) -> list[float]:
+    """Flatten a nested numeric sequence attribute into row-major C++ ``float`` values.
+
+    Args:
+        raw_val (BackendArg): Scalar or nested sequence value from a ``Constant`` node.
+
+    Returns:
+        list[float]: Flattened numeric values.
+    """
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        return [float(raw_val)]
+    if isinstance(raw_val, bool):
+        return [1.0 if raw_val else 0.0]
+    if isinstance(raw_val, (list, tuple)):
+        acc: list[float] = []
+        for item in raw_val:
+            acc.extend(_flatten_cpp_constant_floats(item))
+        return acc
+    return []
+
+
+def align_elementwise_ranks_for_cpp(graph: IRGraph) -> IRGraph:
+    """Pad lower-rank broadcast operands with leading-``1`` ``Reshape`` nodes for ``NDArrayView``.
+
+    Args:
+        graph (IRGraph): Lowered computation graph for ``llvm_cpp``.
+
+    Returns:
+        IRGraph: Cloned graph with rank-aligned elementwise operands (or ``graph`` if unchanged).
+    """
+    if not graph.nodes:
+        return graph
+    known_shapes: dict[str, tuple[int, ...]] = {
+        inp_id: _extract_cpp_concrete_shape(spec.shape) for inp_id, spec in graph.input_specs.items()
+    }
+    rebuilt_nodes: dict[str, LogicalNode] = {}
+    pad_idx = 0
+    changed = False
+
+    for node_id, raw_node in graph.nodes.items():
+        node = clone_logical_node(raw_node)
+        node_shape = _extract_cpp_concrete_shape(node.shape_metadata)
+        if node.op_type in ("Input", "Constant", "Parameter"):
+            if node_id not in known_shapes or len(node_shape) > 0:
+                known_shapes[node_id] = node_shape
+            rebuilt_nodes[node_id] = node
+            continue
+
+        target_rank = len(node_shape)
+        if node.op_type in _CPP_RANK_SENSITIVE_OPS and target_rank >= 1:
+            updated_inputs: list[str] = []
+            for inp_ref in node.inputs:
+                base_ref = inp_ref.split(":", 1)[0]
+                in_shape = known_shapes.get(base_ref)
+                if in_shape is not None and 0 < len(in_shape) < target_rank:
+                    padded_shape = (1,) * (target_rank - len(in_shape)) + in_shape
+                    reshape_id = f"bcast_pad_{pad_idx}"
+                    pad_idx += 1
+                    changed = True
+                    rebuilt_nodes[reshape_id] = LogicalNode(
+                        id=reshape_id,
+                        op_type="Reshape",
+                        domain="ai.onnx",
+                        inputs=[inp_ref],
+                        outputs=[reshape_id],
+                        attributes={"shape": list(padded_shape)},
+                        shape_metadata=padded_shape,
+                    )
+                    known_shapes[reshape_id] = padded_shape
+                    updated_inputs.append(reshape_id)
+                else:
+                    updated_inputs.append(inp_ref)
+            node.inputs = updated_inputs
+
+        rebuilt_nodes[node_id] = node
+        known_shapes[node_id] = node_shape
+        for out_name in node.outputs:
+            known_shapes[out_name] = node_shape
+
+    if not changed:
+        return graph
+    cloned = LogicalGraph(
+        name=graph.name,
+        inputs=list(graph.inputs),
+        outputs=list(graph.outputs),
+        input_specs=dict(graph.input_specs),
+        initializers=dict(graph.initializers),
+        attributes=dict(graph.attributes),
+        metadata=dict(graph.metadata),
+    )
+    cloned.nodes.update(rebuilt_nodes)
+    return cloned
 
 
 @register_backend("llvm_cpp")
@@ -117,9 +253,11 @@ class CppGenerator(_CppGenDispatch):
                 decompose_composite_nn_ops_pass,
             )
 
-            graph_to_use = decompose_composite_nn_ops_pass(
-                canonicalize_op_names_pass(graph_to_use, target_backend="llvm_cpp"),
-                capability_bundle="llvm_cpp",
+            graph_to_use = align_elementwise_ranks_for_cpp(
+                decompose_composite_nn_ops_pass(
+                    canonicalize_op_names_pass(graph_to_use, target_backend="llvm_cpp"),
+                    capability_bundle="llvm_cpp",
+                )
             )
 
         max_offset: int = 0
@@ -293,9 +431,21 @@ class CppGenerator(_CppGenDispatch):
             return
         if op in ("Constant", "Parameter"):
             raw_val = node.attributes.get("value", 0.0)
-            val: float = float(raw_val) if isinstance(raw_val, (int, float, str)) else 0.0
             out_shape_str = "{" + ",".join(map(str, self._get_shape(node))) + "}"
             self.lines.append(f"    NDArrayView<float> {node.id}({out_shape_str});")
+            if isinstance(raw_val, (list, tuple)):
+                flat_vals = _flatten_cpp_constant_floats(raw_val)
+                if flat_vals:
+                    init_lit = ", ".join(
+                        (f"{v:.8g}f" if ("." in f"{v:.8g}" or "e" in f"{v:.8g}") else f"{v:.8g}.0f") for v in flat_vals
+                    )
+                    self.lines.append(f"    {{ const float _init_{node.id}[] = {{{init_lit}}};")
+                    self.lines.append(
+                        f"      for(size_t i=0; i<{node.id}.size() && i<{len(flat_vals)}; ++i) "
+                        f"{node.id}.data[i] = _init_{node.id}[i]; }}"
+                    )
+                    return
+            val: float = float(raw_val) if isinstance(raw_val, (int, float, str)) else 0.0
             self.lines.append(f"    for(size_t i=0; i<{node.id}.size(); ++i) {node.id}.data[i] = {val};")
             return
         if op == "Output":
@@ -310,14 +460,14 @@ class CppGenerator(_CppGenDispatch):
         else:
             self._emit_mapped_cpp_template(node, graph_to_use, mapping)
 
-    def compile(self, code: str) -> Callable[[], str]:
+    def compile(self, code: str) -> VariadicCallableProtocol:
         """Compile the generated C++ code into a shared library.
 
         Args:
             code (str): The C++ source code.
 
         Returns:
-            Callable[[], str]: An executable function that wraps the compiled library.
+            VariadicCallableProtocol: An executable function that wraps the compiled library.
         """
         runner = LLVMCPPRunner()
         return runner.compile_and_load(code, entry_point="compute_graph")
@@ -335,9 +485,9 @@ class CppGenerator(_CppGenDispatch):
         """
         code: str = self.generate(graph)
         executable = self.compile(code)
-        return executable()
+        return str(executable())
 
-    def _compile_aot_impl(self, graph: IRGraph, **kwargs: BackendArg) -> Callable[[], str]:
+    def _compile_aot_impl(self, graph: IRGraph, **kwargs: BackendArg) -> VariadicCallableProtocol:
         """Compile IRGraph into a native shared library and return callable C++ execution wrapper.
 
         Args:
@@ -345,7 +495,7 @@ class CppGenerator(_CppGenDispatch):
             **kwargs (BackendArg): Compiler options.
 
         Returns:
-            Callable[[], str]: Executable wrapper.
+            VariadicCallableProtocol: Executable wrapper.
         """
         code = self.generate(graph)
         comp = str(kwargs["compiler"]) if "compiler" in kwargs and kwargs["compiler"] else None

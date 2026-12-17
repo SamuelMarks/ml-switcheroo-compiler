@@ -349,16 +349,21 @@ def backward(tensor: Tensor | PrimalTree | OpValue, *args: OpValue, **kwargs: Op
             t.grad = grad_val
 
 
-def RegisterGradient(op_type: str) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
+def RegisterGradient(
+    op_type: str,
+    *,
+    strict: bool = False,
+) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
     """Return a decorator registering a custom VJP gradient rule for `op_type`.
 
     Args:
         op_type (str): Canonical IR operation name.
+        strict (bool): When `True`, raise `ValueError` if `op_type` is already registered.
 
     Returns:
         Callable[[VJPRuleCallable], VJPRuleCallable]: Decorator registering the VJP rule function.
     """
-    return register_vjp(op_type)
+    return register_vjp(op_type, strict=strict)
 
 
 def overwrite_with_gradient(tensor: PrimalTree, gradient: PrimalTree) -> PrimalTree:

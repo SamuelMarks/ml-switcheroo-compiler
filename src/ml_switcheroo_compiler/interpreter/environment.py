@@ -5,6 +5,8 @@ from __future__ import annotations
 import typing
 from collections.abc import Mapping
 
+import pydantic
+
 from ml_switcheroo_compiler.backends.eager_registry import ShapeProtocol
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.core.errors import describe_type_name
@@ -12,6 +14,7 @@ from ml_switcheroo_compiler.core.shape import OpValue, Scalar
 
 InterpreterValue = typing.Union[
     "ShapeProtocol",
+    pydantic.BaseModel,
     Scalar,
     str,
     None,
@@ -48,7 +51,11 @@ def as_eval_value(val: OpValue | InterpreterValue | BackendOperand) -> Interpret
     Raises:
         TypeError: If `val` is not a valid runtime tensor, scalar, or sequence value.
     """
-    if val is None or isinstance(val, (int, float, bool, complex, str)) or _is_eval_shape_value(val):
+    if (
+        val is None
+        or isinstance(val, (int, float, bool, complex, str, pydantic.BaseModel))
+        or _is_eval_shape_value(val)
+    ):
         return val
     if isinstance(val, tuple):
         return tuple(as_eval_value(item) for item in val)

@@ -91,18 +91,31 @@ def load_primitive_vjp_rules(path: str | None = None) -> dict[str, VJPRuleModel]
 
 
 _VJP_REGISTRY: dict[str, VJPRuleCallable] = {}
+_CANONICAL_BUILTIN_VJPS: dict[str, VJPRuleCallable] = {}
+
+
+def freeze_canonical_builtin_vjps() -> None:
+    """Snapshot all currently registered and declarative built-in VJP rules into ``_CANONICAL_BUILTIN_VJPS``."""
+    for op_name in load_primitive_vjp_rules():
+        if op_name not in _CANONICAL_BUILTIN_VJPS:
+            data_fn = get_vjp_from_data(op_name)
+            if data_fn is not None:
+                _CANONICAL_BUILTIN_VJPS[op_name] = data_fn
+    _CANONICAL_BUILTIN_VJPS.update(_VJP_REGISTRY)
 
 
 class _VJPRuleDecorator:
-    """Callable VJP rule registration decorator storing ``op_type`` metadata."""
+    """Callable VJP rule registration decorator storing ``op_type`` and ``strict`` metadata."""
 
-    def __init__(self, op_name: str) -> None:
+    def __init__(self, op_name: str, *, strict: bool = False) -> None:
         """Initialize VJP rule decorator for ``op_name``.
 
         Args:
             op_name (str): Canonical IR operation name.
+            strict (bool): When ``True``, raise ``ValueError`` if ``op_name`` is already registered.
         """
         self.op_type: str = op_name
+        self.strict: bool = strict
 
     def __call__(self, func: VJPRuleCallable) -> VJPRuleCallable:
         """Register ``func`` in ``_VJP_REGISTRY`` and ``_DIFFERENTIABLE_OP_WITNESSES``.
@@ -114,26 +127,32 @@ class _VJPRuleDecorator:
             VJPRuleCallable: Registered VJP rule callable.
 
         Raises:
-            ValueError: If a VJP rule for ``self.op_type`` is already registered.
+            ValueError: If ``self.strict`` is ``True`` and a VJP rule for ``self.op_type`` is already registered.
         """
-        if self.op_type in _VJP_REGISTRY:
+        if (self.op_type in _VJP_REGISTRY or self.op_type in _CANONICAL_BUILTIN_VJPS) and self.strict:
             msg = f"VJP for operation '{self.op_type}' is already registered."
             raise ValueError(msg)
+        if not self.strict and self.op_type in _CANONICAL_BUILTIN_VJPS:
+            canonical_fn = _CANONICAL_BUILTIN_VJPS[self.op_type]
+            _VJP_REGISTRY[self.op_type] = canonical_fn
+            register_differentiable_op_witness(self.op_type, vjp_rule=canonical_fn)
+            return func
         _VJP_REGISTRY[self.op_type] = func
         register_differentiable_op_witness(self.op_type, vjp_rule=func)
         return func
 
 
-def register_vjp(op_name: str) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
+def register_vjp(op_name: str, *, strict: bool = False) -> Callable[[VJPRuleCallable], VJPRuleCallable]:
     """Register a Vector-Jacobian Product (VJP) rule and update its ``DifferentiableOpDictionary`` witness.
 
     Args:
         op_name (str): Canonical IR operation name.
+        strict (bool): When ``True``, raise ``ValueError`` on duplicate registration.
 
     Returns:
         Callable[[VJPRuleCallable], VJPRuleCallable]: Decorator function.
     """
-    return _VJPRuleDecorator(op_name)
+    return _VJPRuleDecorator(op_name, strict=strict)
 
 
 def get_vjp_from_data(op_name: str) -> VJPRuleCallable | None:
@@ -168,6 +187,10 @@ def get_vjp_dictionary(op_name: str) -> Result[AutodiffFault, DifferentiableOpDi
             else register_differentiable_op_witness(op_name, vjp_rule=reg_fn)
         )
         return Ok(witness)
+    if op_name in _CANONICAL_BUILTIN_VJPS:
+        canon_fn = _CANONICAL_BUILTIN_VJPS[op_name]
+        _VJP_REGISTRY[op_name] = canon_fn
+        return Ok(register_differentiable_op_witness(op_name, vjp_rule=canon_fn))
     data_vjp = get_vjp_from_data(op_name)
     if data_vjp is not None:
         return Ok(DifferentiableOpDictionary.from_graph_rules(op_name, vjp_rule=data_vjp))

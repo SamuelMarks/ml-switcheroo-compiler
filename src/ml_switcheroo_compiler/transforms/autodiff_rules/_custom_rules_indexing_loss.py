@@ -9,6 +9,7 @@ from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
 from ml_switcheroo_compiler.transforms.autodiff_rules._custom_rules_common import (
     _node_shape_meta,
 )
+from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
 from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import register_jvp
 from ml_switcheroo_compiler.transforms.autodiff_rules.vjp_registry import register_vjp
 
@@ -224,3 +225,115 @@ def log_poisson_loss_jvp(graph: IRGraph, node: IRNode, tangents: Sequence[str] |
         )
 
     return mul_id
+
+
+def _where_vjp_impl(
+    graph: IRGraph,
+    node: IRNode,
+    cotangent: str,
+) -> tuple[UnconnectedGradients | str, ...]:
+    """Compute conditional mask VJPs for ``Where`` / ``where`` ``(condition, x, y)``.
+
+    Args:
+        graph (IRGraph): Target reverse-mode computation graph.
+        node (IRNode): Primal ``Where`` node with inputs ``[condition, x, y]``.
+        cotangent (str): Upstream output cotangent identifier.
+
+    Returns:
+        tuple[UnconnectedGradients | str, ...]: ``(NONE, dx_id, dy_id)`` adjoint tuple.
+    """
+    import uuid
+
+    from ml_switcheroo_ir import LogicalNode
+
+    if len(node.inputs) < 3:
+        return tuple(UnconnectedGradients.NONE for _ in node.inputs)
+
+    cond_id, x_id, y_id = node.inputs[0], node.inputs[1], node.inputs[2]
+    zero_id = f"where_zero_{uuid.uuid4().hex[:6]}"
+    graph.nodes[zero_id] = LogicalNode(
+        id=zero_id,
+        op_type="Constant",
+        domain="ai.onnx",
+        inputs=[],
+        outputs=[zero_id],
+        attributes={"value": 0.0},
+        shape_metadata=(),
+    )
+
+    dx_raw_id = f"where_dx_{uuid.uuid4().hex[:6]}"
+    graph.nodes[dx_raw_id] = LogicalNode(
+        id=dx_raw_id,
+        op_type="Where",
+        domain="ai.onnx",
+        inputs=[cond_id, cotangent, zero_id],
+        outputs=[dx_raw_id],
+        shape_metadata=node.shape_metadata,
+    )
+    dx_id = f"where_dx_red_{uuid.uuid4().hex[:6]}"
+    graph.nodes[dx_id] = LogicalNode(
+        id=dx_id,
+        op_type="BroadcastReduce",
+        inputs=[dx_raw_id, x_id],
+        outputs=[dx_id],
+        attributes={"target_id": x_id},
+        shape_metadata=_node_shape_meta(graph, x_id),
+    )
+
+    dy_raw_id = f"where_dy_{uuid.uuid4().hex[:6]}"
+    graph.nodes[dy_raw_id] = LogicalNode(
+        id=dy_raw_id,
+        op_type="Where",
+        domain="ai.onnx",
+        inputs=[cond_id, zero_id, cotangent],
+        outputs=[dy_raw_id],
+        shape_metadata=node.shape_metadata,
+    )
+    dy_id = f"where_dy_red_{uuid.uuid4().hex[:6]}"
+    graph.nodes[dy_id] = LogicalNode(
+        id=dy_id,
+        op_type="BroadcastReduce",
+        inputs=[dy_raw_id, y_id],
+        outputs=[dy_id],
+        attributes={"target_id": y_id},
+        shape_metadata=_node_shape_meta(graph, y_id),
+    )
+    return (UnconnectedGradients.NONE, dx_id, dy_id)
+
+
+@register_vjp("Where")
+def where_vjp(
+    graph: IRGraph,
+    node: IRNode,
+    cotangent: str,
+) -> tuple[UnconnectedGradients | str, ...]:
+    """VJP for canonical ONNX ``Where(condition, x, y)``.
+
+    Args:
+        graph (IRGraph): Target reverse-mode computation graph.
+        node (IRNode): Primal ``Where`` node.
+        cotangent (str): Upstream output cotangent identifier.
+
+    Returns:
+        tuple[UnconnectedGradients | str, ...]: ``(NONE, dx_id, dy_id)`` adjoint tuple.
+    """
+    return _where_vjp_impl(graph, node, cotangent)
+
+
+@register_vjp("where")
+def where_lower_vjp(
+    graph: IRGraph,
+    node: IRNode,
+    cotangent: str,
+) -> tuple[UnconnectedGradients | str, ...]:
+    """VJP for lowercase ``where(condition, x, y)`` frontend nodes.
+
+    Args:
+        graph (IRGraph): Target reverse-mode computation graph.
+        node (IRNode): Primal ``where`` node.
+        cotangent (str): Upstream output cotangent identifier.
+
+    Returns:
+        tuple[UnconnectedGradients | str, ...]: ``(NONE, dx_id, dy_id)`` adjoint tuple.
+    """
+    return _where_vjp_impl(graph, node, cotangent)

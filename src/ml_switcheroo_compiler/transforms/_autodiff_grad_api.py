@@ -22,6 +22,10 @@ import ml_switcheroo_compiler.transforms.autodiff as _ad_mod
 from ml_switcheroo_compiler.core.errors import AutodiffFault, AutodiffMode, MissingJVPRuleError, _opt_node_id
 from ml_switcheroo_compiler.grad.typeclasses import GraphCotangentElem, TangentKind, build_graph_cotangent_monoid
 from ml_switcheroo_compiler.ir.core import stash_attribute_subgraphs, unstash_attribute_subgraphs
+from ml_switcheroo_compiler.transforms._autodiff_pre_post_norm import (
+    canonicalize_post_autodiff_graph,
+    normalize_primal_for_autodiff,
+)
 from ml_switcheroo_compiler.transforms._autodiff_vjp_core import (
     _copy_graph,
     _get_reachable_from_output,
@@ -221,7 +225,7 @@ def grad_proven(
         Result[AutodiffFault, ProvenGraph[AcyclicSortedPhase]]: ``Ok(proven_grad_graph)`` or ``Err(AutodiffFault)``.
     """
     raw_graph = graph.graph if isinstance(graph, ProvenGraph) else graph
-    lowered = _maybe_vectorize_graph(raw_graph)
+    lowered = normalize_primal_for_autodiff(_maybe_vectorize_graph(raw_graph))
     output_ids: list[str] = [output_id] if isinstance(output_id, str) else list(output_id)
     missing_oid = next((oid for oid in output_ids if oid not in lowered.nodes), None)
     if missing_oid is not None:
@@ -246,7 +250,8 @@ def grad_proven(
     if bwd_fault is not None:
         return Err(bwd_fault)
 
-    return _prove_acyclic_ad_graph(new_graph, "grad")
+    canonical_grad = canonicalize_post_autodiff_graph(new_graph, wrt_ids=wrt)
+    return _prove_acyclic_ad_graph(canonical_grad, "grad")
 
 
 def grad(

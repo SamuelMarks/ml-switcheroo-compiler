@@ -20,6 +20,27 @@ from ml_switcheroo_compiler.backends.edge._webgpu_collectives_cf import _WebGPUC
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
 
 
+def _flatten_wgsl_constant_floats(raw_val: BackendArg) -> list[float]:
+    """Flatten a nested numeric ``Constant`` sequence into row-major ``float`` values for WebGPU upload.
+
+    Args:
+        raw_val (BackendArg): Scalar or nested sequence value attribute.
+
+    Returns:
+        list[float]: Flattened numeric values.
+    """
+    if isinstance(raw_val, bool):
+        return [1.0 if raw_val else 0.0]
+    if isinstance(raw_val, (int, float)):
+        return [float(raw_val)]
+    if isinstance(raw_val, (list, tuple)):
+        acc: list[float] = []
+        for item in raw_val:
+            acc.extend(_flatten_wgsl_constant_floats(item))
+        return acc
+    return [float(coerce_float(raw_val))]
+
+
 class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
     """WebGPU JavaScript host orchestration and arena buffer planner."""
 
@@ -112,13 +133,25 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
 
         js.append("  // Write inputs to arenas")
         for node in self.sorted_nodes:
-            if coerce_str(adapt_backend_module(node).get_symbol("op_type", "")) == "Input":
+            node_op = coerce_str(adapt_backend_module(node).get_symbol("op_type", ""))
+            if node_op == "Input":
                 nid: str = coerce_str(adapt_backend_module(node).get_symbol("id", ""))
                 arena_id = node_arenas.get(nid, "0")
                 offset: int = int(coerce_int(_node_attrs_dict(node).get("buffer_offset", 0)))
                 js.append(
                     get_js_orchestration_template("write_input").format(nid=nid, arena_id=arena_id, offset=offset)
                 )
+            elif node_op == "Constant":
+                raw_c_val = _node_attrs_dict(node).get("value")
+                if isinstance(raw_c_val, (list, tuple)):
+                    nid = coerce_str(adapt_backend_module(node).get_symbol("id", ""))
+                    arena_id = node_arenas.get(nid, "0")
+                    offset = int(coerce_int(_node_attrs_dict(node).get("buffer_offset", 0)))
+                    flat_vals = _flatten_wgsl_constant_floats(raw_c_val)
+                    vals_js = ", ".join(f"{v:.8g}" for v in flat_vals)
+                    js.append(
+                        f"  device.queue.writeBuffer(buf_arena_{arena_id}, {offset}, new Float32Array([{vals_js}]));"
+                    )
 
         js.append("")
         for i, out_id in enumerate(output_ids):
@@ -188,6 +221,8 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
             op_type: str = coerce_str(adapt_backend_module(node).get_symbol("op_type", ""))
             resolved_op: str = self._resolve_wgsl_op_name(op_type)
             if resolved_op in ("Input", "Output"):
+                continue
+            if op_type == "Constant" and isinstance(_node_attrs_dict(node).get("value"), (list, tuple)):
                 continue
             nid: str = coerce_str(adapt_backend_module(node).get_symbol("id", ""))
             clean_id: str = nid.replace("-", "_")

@@ -104,6 +104,32 @@ def _eval_fault(node: LogicalNode | None, reason: str) -> InterpreterEvalFault:
     )
 
 
+@typing.runtime_checkable
+class _FlatListOperandProtocol(typing.Protocol):
+    """Structural protocol for tensor operands exposing ``.to_flat_list()``."""
+
+    def to_flat_list(self) -> list[int | float]:
+        """Return flattened numeric values.
+
+        Returns:
+            list[int | float]: Flattened numeric values.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class _ToListOperandProtocol(typing.Protocol):
+    """Structural protocol for tensor operands exposing ``.tolist()``."""
+
+    def tolist(self) -> AttributeValue:
+        """Return Python scalar or nested list values.
+
+        Returns:
+            AttributeValue: Python scalar or nested list representation.
+        """
+        ...
+
+
 def _parse_int_tuple_attr(val: AttributeValue) -> tuple[int, ...] | None:
     """Extract a concrete integer tuple from an ``AttributeValue`` when valid.
 
@@ -117,6 +143,109 @@ def _parse_int_tuple_attr(val: AttributeValue) -> tuple[int, ...] | None:
         if all(is_non_bool_int(item) for item in val):
             return tuple(int(item) for item in val if is_non_bool_int(item))
     return None
+
+
+def _flatten_nested_constant_sequence(
+    raw_val: Sequence[AttributeValue],
+) -> tuple[list[float], tuple[int, ...]] | None:
+    """Recursively flatten a 1-D or multi-D numeric ``Constant`` sequence and infer its shape.
+
+    Args:
+        raw_val (Sequence[AttributeValue]): Candidate nested numeric sequence attribute.
+
+    Returns:
+        tuple[list[float], tuple[int, ...]] | None: ``(flat_floats, inferred_shape)`` or ``None`` on invalid leaves.
+    """
+    if len(raw_val) == 0:
+        return ([], (0,))
+    first = raw_val[0]
+    if isinstance(first, Sequence) and not isinstance(first, (str, bytes)):
+        return _flatten_multidim_constant_sequence(raw_val)
+    if all(isinstance(elem, (int, float)) and not isinstance(elem, bool) for elem in raw_val):
+        flat_1d = [float(elem) for elem in raw_val if isinstance(elem, (int, float)) and not isinstance(elem, bool)]
+        return (flat_1d, (len(flat_1d),))
+    return None
+
+
+def _flatten_multidim_constant_sequence(
+    raw_val: Sequence[AttributeValue],
+) -> tuple[list[float], tuple[int, ...]] | None:
+    """Flatten a 2-D or higher rectangular numeric sequence attribute.
+
+    Args:
+        raw_val (Sequence[AttributeValue]): Outer sequence whose elements are sub-sequences.
+
+    Returns:
+        tuple[list[float], tuple[int, ...]] | None: ``(flat_floats, inferred_shape)`` or ``None`` if jagged/invalid.
+    """
+    flat_acc: list[float] = []
+    child_shape: tuple[int, ...] | None = None
+    for item in raw_val:
+        if not (isinstance(item, Sequence) and not isinstance(item, (str, bytes))):
+            return None
+        sub = _flatten_nested_constant_sequence(item)
+        if sub is None:
+            return None
+        sub_vals, sub_shape = sub
+        if child_shape is not None and child_shape != sub_shape:
+            return None
+        child_shape = sub_shape
+        flat_acc.extend(sub_vals)
+    return (flat_acc, (len(raw_val), *(child_shape or ())))
+
+
+_OperandProbeT = typing.TypeVar("_OperandProbeT")
+
+
+def _extract_int_tuple_from_operand(operand: _OperandProbeT) -> tuple[int, ...] | None:
+    """Extract a 1-D integer tuple from an evaluated shape or axes tensor operand.
+
+    Args:
+        operand (_OperandProbeT): Evaluated tensor or sequence operand.
+
+    Returns:
+        tuple[int, ...] | None: Concrete integer tuple, or ``None`` when non-numeric.
+    """
+    if isinstance(operand, _FlatListOperandProtocol):
+        return tuple(int(v) for v in operand.to_flat_list())
+    if isinstance(operand, _ToListOperandProtocol):
+        return _extract_int_tuple_from_operand(operand.tolist())
+    if is_non_bool_int(operand):
+        return (int(operand),)
+    if isinstance(operand, float):
+        return (int(operand),)
+    if isinstance(operand, Sequence) and not isinstance(operand, (str, bytes)):
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in operand):
+            return tuple(int(v) for v in operand if isinstance(v, (int, float)) and not isinstance(v, bool))
+    return None
+
+
+def _eval_constant_attr(
+    node: LogicalNode,
+    eager_dict: CoreEagerTypeclass[TensorT],
+) -> Result[CompilerDomainError, TensorT]:
+    """Evaluate a ``Constant`` node's ``value`` attribute into ``TensorT``.
+
+    Args:
+        node (LogicalNode): Constant IR node.
+        eager_dict (CoreEagerTypeclass[TensorT]): Parameterized eager typeclass witness.
+
+    Returns:
+        Result[CompilerDomainError, TensorT]: ``Ok(TensorT)`` or ``Err(CompilerDomainError)``.
+    """
+    raw_val = node.attributes.get("value", 0.0)
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        return Ok(eager_dict.array(float(raw_val), None))
+    if isinstance(raw_val, Sequence) and not isinstance(raw_val, (str, bytes)):
+        parsed_seq = _flatten_nested_constant_sequence(raw_val)
+        if parsed_seq is None:
+            return Err(_eval_fault(node, f"Unsupported Constant sequence value on node {node.id!r}: {raw_val!r}"))
+        flat_vals, inferred_shape = parsed_seq
+        meta_shape = _parse_int_tuple_attr(list(node.shape_metadata)) if node.shape_metadata else None
+        target_shape = meta_shape if meta_shape is not None and len(meta_shape) > 0 else inferred_shape
+        arr = eager_dict.array(flat_vals, None)
+        return Ok(eager_dict.reshape(arr, target_shape) if len(target_shape) > 1 else arr)
+    return Err(_eval_fault(node, f"Unsupported Constant value attribute on node {node.id!r}: {raw_val!r}"))
 
 
 def _eval_creation_node(
@@ -138,19 +267,40 @@ def _eval_creation_node(
         if node.id in inputs:
             return Ok(inputs[node.id])
         return Err(_eval_fault(node, f"Missing required input tensor for node {node.id!r}."))
-    shape_tup = _parse_int_tuple_attr(node.attributes.get("shape")) or (1,)
-    raw_dt = node.attributes.get("dtype")
-    dt_str = raw_dt if isinstance(raw_dt, str) else None
     if node.op_type in ("Zeros", "Ones"):
+        shape_tup = _parse_int_tuple_attr(node.attributes.get("shape")) or (1,)
+        raw_dt = node.attributes.get("dtype")
+        dt_str = raw_dt if isinstance(raw_dt, str) else None
         out_val = eager_dict.zeros(shape_tup, dt_str) if node.op_type == "Zeros" else eager_dict.ones(shape_tup, dt_str)
         return Ok(out_val)
-    raw_val = node.attributes.get("value", 0.0)
-    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
-        return Ok(eager_dict.array(float(raw_val), None))
-    if isinstance(raw_val, Sequence) and not isinstance(raw_val, (str, bytes)):
-        flat_vals = [float(v) for v in raw_val if isinstance(v, (int, float)) and not isinstance(v, bool)]
-        return Ok(eager_dict.array(flat_vals, None))
-    return Err(_eval_fault(node, f"Unsupported Constant value attribute on node {node.id!r}: {raw_val!r}"))
+    return _eval_constant_attr(node, eager_dict)
+
+
+def _eval_reduction_with_typeclass(
+    node: LogicalNode,
+    arg: TensorT,
+    axis_tup: tuple[int, ...] | None,
+    eager_dict: CoreEagerTypeclass[TensorT],
+) -> TensorT:
+    """Evaluate ``Sum``/``ReduceSum``/``Mean``/``ReduceMean`` against ``eager_dict``.
+
+    Args:
+        node (LogicalNode): Reduction IR node.
+        arg (TensorT): Input operand tensor.
+        axis_tup (tuple[int, ...] | None): Extracted integer axes tuple or ``None``.
+        eager_dict (CoreEagerTypeclass[TensorT]): Parameterized eager typeclass witness.
+
+    Returns:
+        TensorT: Reduced tensor (or ``arg`` when ``noop_with_empty_axes`` applies).
+    """
+    if (axis_tup is None or len(axis_tup) == 0) and bool(node.attributes.get("noop_with_empty_axes", 0)):
+        return arg
+    axis_arg: Sequence[int] | int | None = (
+        None if axis_tup is None or len(axis_tup) == 0 else (axis_tup[0] if len(axis_tup) == 1 else axis_tup)
+    )
+    keepdims = bool(node.attributes.get("keepdims", False))
+    red_fn = eager_dict.sum if node.op_type in ("Sum", "ReduceSum") else eager_dict.mean
+    return red_fn(arg, axis_arg, keepdims)
 
 
 def _eval_unary_node(
@@ -187,18 +337,16 @@ def _eval_unary_node(
         if target_shape is None:
             return Err(_eval_fault(node, f"Reshape node {node.id!r} requires concrete integer 'shape' attribute."))
         return Ok(eager_dict.reshape(arg, target_shape))
-    if node.op_type == "Transpose":
+    if node.op_type in ("Transpose", "Permute"):
         raw_perm = node.attributes.get("perm")
-        perm = _parse_int_tuple_attr(raw_perm if raw_perm is not None else node.attributes.get("axes"))
-        return Ok(eager_dict.transpose(arg, perm))
+        if raw_perm is None:
+            raw_perm = node.attributes.get("axes", node.attributes.get("dims"))
+        parsed_perm = _parse_int_tuple_attr(raw_perm)
+        return Ok(eager_dict.transpose(arg, parsed_perm if parsed_perm else None))
     if node.op_type in ("Sum", "ReduceSum", "Mean", "ReduceMean"):
-        keepdims = bool(node.attributes.get("keepdims", False))
-        raw_axis = node.attributes.get("axis")
-        axis_arg: Sequence[int] | int | None = (
-            int(raw_axis) if is_non_bool_int(raw_axis) else _parse_int_tuple_attr(raw_axis)
-        )
-        red_fn = eager_dict.sum if node.op_type in ("Sum", "ReduceSum") else eager_dict.mean
-        return Ok(red_fn(arg, axis_arg, keepdims))
+        raw_axis = node.attributes.get("axes", node.attributes.get("axis"))
+        axis_tup = (int(raw_axis),) if is_non_bool_int(raw_axis) else _parse_int_tuple_attr(raw_axis)
+        return Ok(_eval_reduction_with_typeclass(node, arg, axis_tup, eager_dict))
     return Err(_eval_fault(node, f"Unsupported unary operation {node.op_type!r} on node {node.id!r}."))
 
 
@@ -219,6 +367,14 @@ def _eval_binary_node(
     Returns:
         Result[CompilerDomainError, TensorT]: ``Ok(TensorT)`` or ``Err(CompilerDomainError)``.
     """
+    if node.op_type == "Reshape":
+        target_shape = _extract_int_tuple_from_operand(rhs) or _parse_int_tuple_attr(node.attributes.get("shape"))
+        if target_shape is None:
+            return Err(_eval_fault(node, f"Reshape node {node.id!r} requires concrete integer shape operand."))
+        return Ok(eager_dict.reshape(lhs, target_shape))
+    if node.op_type in ("Sum", "ReduceSum", "Mean", "ReduceMean"):
+        axes_tup = _extract_int_tuple_from_operand(rhs)
+        return Ok(_eval_reduction_with_typeclass(node, lhs, axes_tup, eager_dict))
     binary_table: dict[str, Callable[[TensorT, TensorT], TensorT]] = {
         "Add": eager_dict.add,
         "Sub": eager_dict.subtract,
@@ -283,10 +439,15 @@ def _eval_single_node(
         return _eval_creation_node(node, reader_env)
     resolved_args: list[TensorT] = []
     for inp_name in node.inputs:
+        base_name = inp_name.split(":", 1)[0] if ":" in inp_name else inp_name
         if inp_name in env:
             resolved_args.append(env[inp_name])
         elif inp_name in reader_env.inputs:
             resolved_args.append(reader_env.inputs[inp_name])
+        elif base_name in env:
+            resolved_args.append(env[base_name])
+        elif base_name in reader_env.inputs:
+            resolved_args.append(reader_env.inputs[base_name])
         else:
             return Err(_eval_fault(node, f"Node {node.id!r} references unbound input {inp_name!r}."))
     return eval_core_node_with_env(node, resolved_args, reader_env)
@@ -326,6 +487,8 @@ def evaluate_graph_with_env(
         if isinstance(step_res, Err):
             return step_res
         env[node.id] = step_res.value
+        if len(node.outputs) == 1 and node.outputs[0] and node.outputs[0] != node.id:
+            env[node.outputs[0]] = step_res.value
     merged_scope: dict[str, TensorT] = {**reader_env.inputs, **env}
     raw_outputs = proven_graph.frozen_graph.outputs
     target_outputs = list(raw_outputs) if raw_outputs else [n.id for n in ordered[-1:]]

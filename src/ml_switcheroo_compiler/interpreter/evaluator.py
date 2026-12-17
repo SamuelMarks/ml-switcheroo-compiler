@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ml_switcheroo_ir import AcyclicSortedPhase, AttributeValue, LogicalGraph, LogicalNode, Ok, ProvenGraph
+from ml_switcheroo_ir import (
+    AcyclicSortedPhase,
+    AttributeValue,
+    LogicalGraph,
+    LogicalNode,
+    Ok,
+    ProvenGraph,
+    is_non_bool_int,
+)
 
 from ml_switcheroo_compiler.backends.eager_registry import EagerTensorProtocol
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
@@ -12,6 +20,11 @@ from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.errors import raise_compiler_boundary
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+from ml_switcheroo_compiler.interpreter._onnx_op_handlers import (
+    bind_node_result,
+    resolve_op_target_name,
+    try_dispatch_specialized_onnx_op,
+)
 from ml_switcheroo_compiler.interpreter.environment import Environment, InterpreterValue, as_eval_value
 from ml_switcheroo_compiler.interpreter.op_handlers import (
     InterpreterBackend,
@@ -63,12 +76,19 @@ _ALLOWED_CORE_NODE_ATTRS: dict[str, frozenset[str]] = {
     "Sin": frozenset(),
     "Cos": frozenset(),
     "Tanh": frozenset(),
+    "Cast": frozenset({"to", "dtype"}),
     "Reshape": frozenset({"shape"}),
-    "Transpose": frozenset({"perm", "axes"}),
-    "Sum": frozenset({"axis", "keepdims"}),
-    "ReduceSum": frozenset({"axis", "keepdims"}),
-    "Mean": frozenset({"axis", "keepdims"}),
-    "ReduceMean": frozenset({"axis", "keepdims"}),
+    "Transpose": frozenset({"perm", "axes", "dims"}),
+    "Permute": frozenset({"perm", "axes", "dims"}),
+    "Squeeze": frozenset({"axis", "axes", "noop_with_empty_axes"}),
+    "Unsqueeze": frozenset({"axis", "axes", "noop_with_empty_axes"}),
+    "Sum": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "ReduceSum": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "Mean": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "ReduceMean": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "ReduceMax": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "ReduceMin": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
+    "ReduceProd": frozenset({"axis", "axes", "keepdims", "noop_with_empty_axes"}),
     "Add": frozenset(),
     "Sub": frozenset(),
     "Subtract": frozenset(),
@@ -78,6 +98,25 @@ _ALLOWED_CORE_NODE_ATTRS: dict[str, frozenset[str]] = {
     "Divide": frozenset(),
     "MatMul": frozenset(),
 }
+
+
+def _resolve_env_input(env: Environment, inp: str) -> InterpreterValue:
+    """Resolve ``inp`` from ``env``, stripping any ``:port`` suffix when needed.
+
+    Args:
+        env (Environment): Active interpreter environment.
+        inp (str): SSA input reference (optionally ``node_id:port``).
+
+    Returns:
+        InterpreterValue: Resolved value from ``env``.
+    """
+    if inp in env:
+        return env.get(inp)
+    if ":" in inp:
+        base = inp.split(":", 1)[0]
+        if base in env:
+            return env.get(base)
+    return env.get(inp)
 
 
 def _can_dispatch_via_typeclass(node: LogicalNode) -> bool:
@@ -147,11 +186,54 @@ def evaluate_graph(
 
     outputs: dict[str, InterpreterValue] = {}
     for out_id in raw_graph.outputs:
-        if out_id not in env:
+        base_out = out_id.split(":", 1)[0] if ":" in out_id else out_id
+        if out_id in env:
+            outputs[out_id] = env.get(out_id)
+        elif base_out in env:
+            outputs[out_id] = env.get(base_out)
+        else:
             msg = f"Output node '{out_id}' was never evaluated."
             raise RuntimeError(msg)
-        outputs[out_id] = env.get(out_id)
     return outputs
+
+
+def _dispatch_builtin_indexing_or_ctrl(
+    node: LogicalNode,
+    env: Environment,
+    backend: InterpreterBackend,
+    target_op: str,
+    in_vals: Sequence[InterpreterValue],
+    kwargs: dict[str, AttributeValue],
+) -> bool:
+    """Dispatch indexing, checkpoint, or meshgrid operations if ``target_op`` matches.
+
+    Args:
+        node (LogicalNode): The IR node.
+        env (Environment): The current local variable environment.
+        backend (InterpreterBackend): The active compute backend.
+        target_op (str): Standardized target operation name.
+        in_vals (Sequence[InterpreterValue]): Evaluated positional inputs.
+        kwargs (dict[str, AttributeValue]): Prepared keyword arguments.
+
+    Returns:
+        bool: ``True`` if handled, else ``False``.
+    """
+    handled = True
+    if target_op == "Slice":
+        _handle_slice(node, env, backend, in_vals, kwargs)
+    elif target_op == "GetItem":
+        _handle_getitem(node, env, backend, in_vals, kwargs)
+    elif target_op in ("IndexPut", "SetItem"):
+        _handle_index_put(node, env, backend, in_vals, kwargs)
+    elif target_op == "Checkpoint":
+        _handle_checkpoint(node, env, in_vals)
+    elif target_op == "Meshgrid":
+        _handle_meshgrid(node, env, backend, in_vals, kwargs)
+    else:
+        handled = False
+    if handled and node.id in env:
+        bind_node_result(node, env, env.get(node.id))
+    return handled
 
 
 def _dispatch_op(
@@ -172,31 +254,24 @@ def _dispatch_op(
         in_vals (Sequence[InterpreterValue]): Sequence of evaluated input values.
         kwargs (dict[str, AttributeValue]): Keyword arguments for the operation.
     """
-    if target_op == "Slice":
-        _handle_slice(node, env, backend, in_vals, kwargs)
-    elif target_op == "GetItem":
-        _handle_getitem(node, env, backend, in_vals, kwargs)
-    elif target_op in ("IndexPut", "SetItem"):
-        _handle_index_put(node, env, backend, in_vals, kwargs)
-    elif target_op == "Checkpoint":
-        _handle_checkpoint(node, env, in_vals)
-    elif target_op == "Meshgrid":
-        _handle_meshgrid(node, env, backend, in_vals, kwargs)
-    else:
-        from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_execute_op
+    if _dispatch_builtin_indexing_or_ctrl(node, env, backend, target_op, in_vals, kwargs):
+        return
+    if try_dispatch_specialized_onnx_op(node, env, backend, target_op, in_vals, kwargs):
+        return
+    from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_execute_op
 
-        call_in_vals: list[InterpreterValue] = list(in_vals)
-        call_kwargs: dict[str, AttributeValue] = dict(kwargs)
-        if target_op == "Split" and len(call_in_vals) == 1:
-            split_spec = call_kwargs.pop("num_outputs", call_kwargs.pop("split_size_or_sections", None))
-            call_kwargs.pop("split_size_or_sections", None)
-            if split_spec is not None:
-                call_in_vals.append(as_eval_value(split_spec))
-        result = _invoke_backend_execute_op(backend, target_op, *call_in_vals, **call_kwargs)
-        env.set(node.id, as_eval_value(result))
-        if len(node.outputs) > 1 and isinstance(result, (list, tuple)) and len(result) == len(node.outputs):
-            for out_id, out_val in zip(node.outputs, result):
-                env.set(out_id, as_eval_value(out_val))
+    call_in_vals: list[InterpreterValue] = list(in_vals)
+    call_kwargs: dict[str, AttributeValue] = dict(kwargs)
+    if target_op == "Split" and len(call_in_vals) == 1:
+        split_spec = call_kwargs.pop("num_outputs", call_kwargs.pop("split_size_or_sections", None))
+        call_kwargs.pop("split_size_or_sections", None)
+        if split_spec is not None:
+            call_in_vals.append(as_eval_value(split_spec))
+    result = _invoke_backend_execute_op(backend, target_op, *call_in_vals, **call_kwargs)
+    bind_node_result(node, env, as_eval_value(result))
+    if len(node.outputs) > 1 and isinstance(result, (list, tuple)) and len(result) == len(node.outputs):
+        for out_id, out_val in zip(node.outputs, result):
+            env.set(out_id, as_eval_value(out_val))
 
 
 def _evaluate_if_node(node: LogicalNode, env: Environment, backend: InterpreterBackend) -> None:
@@ -272,7 +347,7 @@ def _evaluate_identity_node(node: LogicalNode, env: Environment, backend: Interp
         env (Environment): The local variable environment.
         backend (InterpreterBackend): The active compute backend.
     """
-    in_vals = [env.get(inp) for inp in node.inputs if inp]
+    in_vals = [_resolve_env_input(env, inp) for inp in node.inputs if inp]
     val: InterpreterValue = in_vals[0] if in_vals else None
     raw_backend: OpValue | InterpreterBackend = backend
     if _has_execute_op(raw_backend):
@@ -280,7 +355,7 @@ def _evaluate_identity_node(node: LogicalNode, env: Environment, backend: Interp
             val = as_eval_value(raw_backend.execute_op("Identity", *in_vals))
         except (AttributeError, KeyError, NotImplementedError, RuntimeError, TypeError, ValueError):
             val = in_vals[0] if in_vals else None
-    env.set(node.id, val)
+    bind_node_result(node, env, val)
 
 
 def _evaluate_vmap_node(node: LogicalNode, env: Environment, backend: InterpreterBackend) -> None:
@@ -382,13 +457,20 @@ def _evaluate_constant_node(
     """
     if reader_env is not None and strict_reader_env:
         const_res = eval_core_node_with_env(node, (), reader_env)
-        env.set(node.id, as_eval_value(raise_compiler_boundary(const_res)))
+        bind_node_result(node, env, as_eval_value(raise_compiler_boundary(const_res)))
         return
-    from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_array
+    from ml_switcheroo_compiler.interpreter.op_handlers import _invoke_backend_array, _invoke_backend_execute_op
 
     const_val = node.attributes["value"]
-    arr_val = _invoke_backend_array(backend, const_val)
-    env.set(node.id, as_eval_value(arr_val))
+    arr_val = as_eval_value(_invoke_backend_array(backend, const_val))
+    if isinstance(const_val, (list, tuple)) and node.shape_metadata and _has_eval_shape(arr_val):
+        meta_dims = tuple(int(d) for d in node.shape_metadata if is_non_bool_int(d))
+        if len(meta_dims) == len(node.shape_metadata) and tuple(arr_val.shape) != meta_dims:
+            try:
+                arr_val = as_eval_value(_invoke_backend_execute_op(backend, "Reshape", arr_val, newshape=meta_dims))
+            except (AttributeError, KeyError, NotImplementedError, RuntimeError, TypeError, ValueError):
+                pass
+    bind_node_result(node, env, arr_val)
 
 
 def _evaluate_standard_op_node(
@@ -407,16 +489,16 @@ def _evaluate_standard_op_node(
         reader_env (EvalEnv[BackendOperand] | None): Optional Reader environment.
         strict_reader_env (bool): Whether explicit ``reader_env`` mode is active.
     """
-    in_vals = [env.get(inp) for inp in node.inputs]
+    in_vals = [_resolve_env_input(env, inp) for inp in node.inputs]
     if reader_env is not None and _can_dispatch_via_typeclass(node):
         operand_args: list[BackendOperand] = list(in_vals)
         tc_res = eval_core_node_with_env(node, operand_args, reader_env)
         if isinstance(tc_res, Ok):
-            env.set(node.id, as_eval_value(tc_res.value))
+            bind_node_result(node, env, as_eval_value(tc_res.value))
             return
         if strict_reader_env:
             raise_compiler_boundary(tc_res)
-    target_op = _get_op_alias(node.op_type)
+    target_op = resolve_op_target_name(node.op_type, len(in_vals))
     kwargs = _prepare_node_kwargs(node, target_op)
     _dispatch_op(node, env, backend, target_op, in_vals, kwargs)
 

@@ -301,7 +301,7 @@ def _mk_tensor(arr: np.ndarray[tuple[int, ...], np.dtype[np.float32]]) -> Tensor
 
 def test_eager_ops_evaluate_proven_graphs_via_ir() -> None:
     """Verify eager ops construct and evaluate ProvenGraph[AcyclicAndSchemaPhase] via evaluate_eager_op_ir."""
-    assert __version__ == "0.0.5"
+    assert __version__ == "0.0.6"
     prev_eager = config.eager_mode
     config.eager_mode = True
     try:

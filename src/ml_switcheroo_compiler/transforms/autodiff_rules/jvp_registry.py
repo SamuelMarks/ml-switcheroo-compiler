@@ -91,6 +91,17 @@ def load_primitive_jvp_rules(path: str | None = None) -> dict[str, JVPRuleModel]
 
 
 _JVP_REGISTRY: dict[str, JVPRuleCallable] = {}
+_CANONICAL_BUILTIN_JVPS: dict[str, JVPRuleCallable] = {}
+
+
+def freeze_canonical_builtin_jvps() -> None:
+    """Snapshot all currently registered and declarative built-in JVP rules into ``_CANONICAL_BUILTIN_JVPS``."""
+    for op_name in load_primitive_jvp_rules():
+        if op_name not in _CANONICAL_BUILTIN_JVPS:
+            data_fn = get_jvp_from_data(op_name)
+            if data_fn is not None:
+                _CANONICAL_BUILTIN_JVPS[op_name] = data_fn
+    _CANONICAL_BUILTIN_JVPS.update(_JVP_REGISTRY)
 
 
 def _adapt_jvp_witness(func: JVPRuleCallable) -> GraphJvpRuleProtocol:
@@ -115,11 +126,12 @@ def _adapt_jvp_witness(func: JVPRuleCallable) -> GraphJvpRuleProtocol:
     )
 
 
-def register_jvp(op_name: str) -> Callable[[JVPRuleCallable], JVPRuleCallable]:
+def register_jvp(op_name: str, *, strict: bool = False) -> Callable[[JVPRuleCallable], JVPRuleCallable]:
     """Register a Jacobian-Vector Product (JVP) rule and update its ``DifferentiableOpDictionary`` witness.
 
     Args:
         op_name (str): Canonical IR operation name.
+        strict (bool): When ``True``, raise ``ValueError`` on duplicate registration.
 
     Returns:
         Callable[[JVPRuleCallable], JVPRuleCallable]: Decorator function.
@@ -135,11 +147,16 @@ def register_jvp(op_name: str) -> Callable[[JVPRuleCallable], JVPRuleCallable]:
             JVPRuleCallable: Unmodified JVP rule callable.
 
         Raises:
-            ValueError: If a JVP rule is already registered for ``op_name``.
+            ValueError: If ``strict`` is ``True`` and a JVP rule is already registered for ``op_name``.
         """
-        if op_name in _JVP_REGISTRY:
+        if (op_name in _JVP_REGISTRY or op_name in _CANONICAL_BUILTIN_JVPS) and strict:
             msg = f"JVP for operation '{op_name}' is already registered."
             raise ValueError(msg)
+        if not strict and op_name in _CANONICAL_BUILTIN_JVPS:
+            canon_fn = _CANONICAL_BUILTIN_JVPS[op_name]
+            _JVP_REGISTRY[op_name] = canon_fn
+            register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(canon_fn))
+            return func
         _JVP_REGISTRY[op_name] = func
         register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(func))
         return func
@@ -179,6 +196,10 @@ def get_jvp_dictionary(op_name: str) -> Result[AutodiffFault, DifferentiableOpDi
             else register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(reg_fn))
         )
         return Ok(witness)
+    if op_name in _CANONICAL_BUILTIN_JVPS:
+        canon_fn = _CANONICAL_BUILTIN_JVPS[op_name]
+        _JVP_REGISTRY[op_name] = canon_fn
+        return Ok(register_differentiable_op_witness(op_name, jvp_rule=_adapt_jvp_witness(canon_fn)))
     data_jvp = get_jvp_from_data(op_name)
     if data_jvp is not None:
         return Ok(DifferentiableOpDictionary.from_graph_rules(op_name, jvp_rule=_adapt_jvp_witness(data_jvp)))
@@ -208,6 +229,10 @@ def get_jvp(op_name: str) -> JVPRuleCallable:
     """
     if op_name in _JVP_REGISTRY:
         return _JVP_REGISTRY[op_name]
+    if op_name in _CANONICAL_BUILTIN_JVPS:
+        canon_fn = _CANONICAL_BUILTIN_JVPS[op_name]
+        _JVP_REGISTRY[op_name] = canon_fn
+        return canon_fn
     data_jvp = get_jvp_from_data(op_name)
     if data_jvp is not None:
         return data_jvp
@@ -225,4 +250,9 @@ def has_jvp(op_name: str) -> bool:
     Returns:
         bool: ``True`` if a JVP rule exists.
     """
-    return op_name in _JVP_REGISTRY or get_jvp_from_data(op_name) is not None or op_name in _JVP_REGISTRY
+    return (
+        op_name in _JVP_REGISTRY
+        or op_name in _CANONICAL_BUILTIN_JVPS
+        or get_jvp_from_data(op_name) is not None
+        or op_name in _JVP_REGISTRY
+    )

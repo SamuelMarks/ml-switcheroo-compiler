@@ -24,6 +24,7 @@ from ml_switcheroo_compiler.contracts.iso import (
     codec_to_checked_iso,
     verify_checked_iso_laws,
 )
+from ml_switcheroo_compiler.core.config import EagerExecutionScope
 from ml_switcheroo_compiler.core.device import COMPILER_DEVICE_EQ, Device
 from ml_switcheroo_compiler.core.dtype import COMPILER_DTYPE_EQ, DType
 from ml_switcheroo_compiler.core.errors import (
@@ -32,6 +33,7 @@ from ml_switcheroo_compiler.core.errors import (
     format_compiler_domain_error,
 )
 from ml_switcheroo_compiler.core.tensor import Tensor
+from ml_switcheroo_compiler.ops.dispatcher import dispatch_op
 
 if typing.TYPE_CHECKING:
     from typing import TypeAlias
@@ -59,6 +61,129 @@ class SpatialLayout(str, enum.Enum):
 
     NCHW = "NCHW"
     NHWC = "NHWC"
+
+
+class ConvKernelLayout(str, enum.Enum):
+    """Canonical 2-D convolution filter weight layout convention declared by a framework dialect."""
+
+    HWIO = "HWIO"
+    OIHW = "OIHW"
+    OHWI = "OHWI"
+
+
+DialectRuntimeId: TypeAlias = str
+
+
+def dialect_default_spatial_layout(dialect: DialectRuntimeId) -> SpatialLayout:
+    """Return the canonical 4-D spatial activation layout (``NCHW`` or ``NHWC``) for ``dialect``.
+
+    Args:
+        dialect (DialectRuntimeId): Frontend dialect identifier (e.g. ``'pytorch'``, ``'jax'``, ``'mlx'``).
+
+    Returns:
+        SpatialLayout: ``SpatialLayout.NCHW`` for PyTorch/ONNX, else ``SpatialLayout.NHWC``.
+    """
+    norm = dialect.strip().lower().replace("-", "_")
+    if norm in ("pytorch", "torch", "zero_torch", "zero_pytorch", "onnx", "edge_onnx"):
+        return SpatialLayout.NCHW
+    return SpatialLayout.NHWC
+
+
+def dialect_default_conv_kernel_layout(dialect: DialectRuntimeId) -> ConvKernelLayout:
+    """Return the canonical 4-D convolution kernel layout (``HWIO``, ``OIHW``, or ``OHWI``) for ``dialect``.
+
+    Args:
+        dialect (DialectRuntimeId): Frontend dialect identifier.
+
+    Returns:
+        ConvKernelLayout: ``OIHW`` for PyTorch/ONNX, ``OHWI`` for MLX, else ``HWIO``.
+    """
+    norm = dialect.strip().lower().replace("-", "_")
+    if norm in ("pytorch", "torch", "zero_torch", "zero_pytorch", "onnx", "edge_onnx"):
+        return ConvKernelLayout.OIHW
+    if norm in ("mlx", "zero_mlx"):
+        return ConvKernelLayout.OHWI
+    return ConvKernelLayout.HWIO
+
+
+def permute_4d_activation(tensor: Tensor, src: SpatialLayout, dst: SpatialLayout) -> Tensor:
+    """Permute a 4-D activation tensor between ``SpatialLayout.NHWC`` and ``SpatialLayout.NCHW``.
+
+    Args:
+        tensor (Tensor): 4-D activation tensor (returned unchanged if ``src == dst`` or ``ndim != 4``).
+        src (SpatialLayout): Source spatial layout.
+        dst (SpatialLayout): Destination spatial layout.
+
+    Returns:
+        Tensor: Layout-permuted 4-D activation tensor.
+    """
+    if src == dst or len(tensor.shape) != 4:
+        return tensor
+    perm = (0, 2, 3, 1) if (src is SpatialLayout.NCHW and dst is SpatialLayout.NHWC) else (0, 3, 1, 2)
+    with EagerExecutionScope(True):
+        return dispatch_op("Transpose", tensor, axes=perm)
+
+
+def permute_4d_conv_kernel(tensor: Tensor, src: ConvKernelLayout, dst: ConvKernelLayout) -> Tensor:
+    """Permute a 4-D 2-D convolution filter tensor between ``HWIO``, ``OIHW``, and ``OHWI``.
+
+    Args:
+        tensor (Tensor): 4-D kernel tensor (returned unchanged if ``src == dst`` or ``ndim != 4``).
+        src (ConvKernelLayout): Source kernel layout.
+        dst (ConvKernelLayout): Destination kernel layout.
+
+    Returns:
+        Tensor: Layout-permuted 4-D convolution kernel tensor.
+    """
+    if src == dst or len(tensor.shape) != 4:
+        return tensor
+    perm = tuple(src.value.index(axis_char) for axis_char in dst.value)
+    with EagerExecutionScope(True):
+        return dispatch_op("Transpose", tensor, axes=perm)
+
+
+def permute_flattened_spatial_linear_weight(
+    tensor: Tensor,
+    spatial_hwc: tuple[int, int, int],
+    src: SpatialLayout,
+    dst: SpatialLayout,
+) -> Tensor:
+    """Permute a 2-D ``Linear`` weight matrix following a flattened ``(H, W, C)`` / ``(C, H, W)`` feature map.
+
+    Supports both ``(in_features, out_features)`` (JAX/Flax/Pax/Keras/TF) and
+    ``(out_features, in_features)`` (PyTorch/MLX ``nn.Linear``) 2-D weight shapes.
+
+    Args:
+        tensor (Tensor): 2-D dense projection weight matrix.
+        spatial_hwc (tuple[int, int, int]): Pre-flatten ``(height, width, channels)`` dimensions.
+        src (SpatialLayout): Spatial layout that produced ``tensor``'s flattened feature axis.
+        dst (SpatialLayout): Target spatial layout for the flattened feature axis.
+
+    Returns:
+        Tensor: 2-D weight matrix with its flattened spatial feature axis reordered from ``src`` to ``dst``.
+    """
+    if src == dst or len(tensor.shape) != 2:
+        return tensor
+    h_dim, w_dim, c_dim = spatial_hwc
+    flat_dim = h_dim * w_dim * c_dim
+    d0, d1 = tensor.shape[0], tensor.shape[1]
+    if not (isinstance(d0, int) and isinstance(d1, int)) or flat_dim <= 0:
+        return tensor
+
+    with EagerExecutionScope(True):
+        if d0 == flat_dim:
+            unflat_shape = (h_dim, w_dim, c_dim, d1) if src is SpatialLayout.NHWC else (c_dim, h_dim, w_dim, d1)
+            perm = (2, 0, 1, 3) if src is SpatialLayout.NHWC else (1, 2, 0, 3)
+            reshaped = dispatch_op("Reshape", tensor, newshape=unflat_shape)
+            transposed = dispatch_op("Transpose", reshaped, axes=perm)
+            return dispatch_op("Reshape", transposed, newshape=(flat_dim, d1))
+        if d1 == flat_dim:
+            unflat_shape = (d0, h_dim, w_dim, c_dim) if src is SpatialLayout.NHWC else (d0, c_dim, h_dim, w_dim)
+            perm = (0, 3, 1, 2) if src is SpatialLayout.NHWC else (0, 2, 3, 1)
+            reshaped = dispatch_op("Reshape", tensor, newshape=unflat_shape)
+            transposed = dispatch_op("Transpose", reshaped, axes=perm)
+            return dispatch_op("Reshape", transposed, newshape=(d0, flat_dim))
+    return tensor
 
 
 class StateParadigm(str, enum.Enum):
@@ -402,8 +527,10 @@ def verify_frontend_dialect_laws(
 
 
 __all__ = [
+    "ConvKernelLayout",
     "DialectEqualityWitnesses",
     "DialectLawSamples",
+    "DialectRuntimeId",
     "FrontendDialectContract",
     "FunctionalizedModule",
     "PureForwardFn",
@@ -411,6 +538,11 @@ __all__ = [
     "SpatialLayout",
     "StateParadigm",
     "TensorTree",
+    "dialect_default_conv_kernel_layout",
+    "dialect_default_spatial_layout",
+    "permute_4d_activation",
+    "permute_4d_conv_kernel",
+    "permute_flattened_spatial_linear_weight",
     "tensor_tree_leaves",
     "tensor_tree_map",
     "verify_frontend_dialect_laws",

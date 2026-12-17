@@ -28,6 +28,7 @@ from ml_switcheroo_ir import (
 from ml_switcheroo_compiler import contracts as contracts
 from ml_switcheroo_compiler import random as random
 from ml_switcheroo_compiler import tree_util as tree_util
+from ml_switcheroo_compiler import verification as verification
 from ml_switcheroo_compiler.backends.typeclasses import (
     AOTCompilerDictionary,
     AOTCompilerTypeclass,
@@ -42,6 +43,7 @@ from ml_switcheroo_compiler.backends.typeclasses import (
 from ml_switcheroo_compiler.contracts import (
     BackendAlgebraBundle,
     CheckedIso,
+    ConvKernelLayout,
     DialectConversionOutput,
     DialectEqualityWitnesses,
     DialectLawSamples,
@@ -61,6 +63,7 @@ from ml_switcheroo_compiler.contracts import (
     verify_dialect_conversion_commutativity,
     verify_frontend_dialect_laws,
 )
+from ml_switcheroo_compiler.core.config import EagerExecutionScope
 from ml_switcheroo_compiler.core.errors import (
     COMPILER_DOMAIN_ERROR_EQ,
     COMPILER_DOMAIN_ERROR_PRETTY,
@@ -78,6 +81,8 @@ from ml_switcheroo_compiler.core.errors import (
     IrUpstreamFault,
     PassExecutionFault,
     ShapeDTypeFault,
+    VerificationError,
+    VerificationFailureKind,
     format_compiler_domain_error,
     raise_compiler_boundary,
     to_compiler_boundary_exception,
@@ -152,7 +157,7 @@ from ml_switcheroo_compiler.tree_util import (
     tree_unflatten_result,
 )
 
-__version__: Final[str] = "0.0.5"
+__version__: Final[str] = "0.0.6"
 
 __all__ = [
     "AOTCompilerDictionary",
@@ -182,6 +187,7 @@ __all__ = [
     "CodecError",
     "CompilerDomainError",
     "CompilerError",
+    "ConvKernelLayout",
     "CoreEagerDictionary",
     "CoreEagerTypeclass",
     "DialectConversionOutput",
@@ -189,6 +195,7 @@ __all__ = [
     "DialectLawSamples",
     "DifferentiableOpDictionary",
     "DistributedTopologyFault",
+    "EagerExecutionScope",
     "Eq",
     "Err",
     "FROZEN_TENSOR_ARCHIVE_CODEC",
@@ -237,6 +244,8 @@ __all__ = [
     "UTF8_BYTES_STR_CODEC",
     "Valid",
     "Validation",
+    "VerificationError",
+    "VerificationFailureKind",
     "__version__",
     "build_graph_cotangent_monoid",
     "build_grounding_proof_pass",
@@ -274,6 +283,7 @@ __all__ = [
     "tree_unflatten",
     "tree_unflatten_result",
     "typed_pass_to_proven_endo",
+    "verification",
     "verify_backend_algebra_bundle",
     "verify_capability_bundle",
     "verify_checked_iso_laws",

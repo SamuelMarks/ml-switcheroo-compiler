@@ -349,20 +349,24 @@ prelude: "#include <iostream>\n#include <vector>\n#include <cmath>\n#include <nu
   \        }\n        strides.resize(s.size(), 1);\n        for (int i = (int)s.size()\
   \ - 2; i >= 0; --i) {\n            strides[i] = strides[i + 1] * s[i + 1];\n   \
   \     }\n    }\n\n    T& get(const std::vector<int>& indices) {\n        int offset\
-  \ = 0;\n        for (size_t i = 0; i < indices.size(); ++i) {\n            int idx\
-  \ = (shape[i] == 1) ? 0 : indices[i];\n            if (bounds_checked) {\n     \
-  \           assert(idx >= 0 && idx < shape[i] && \"NDArrayView coordinate index\
-  \ out of bounds\");\n            }\n            offset += idx * strides[i];\n  \
-  \      }\n        if (bounds_checked) {\n            assert(offset >= 0 && offset\
-  \ < (int)data.size() && \"NDArrayView linear offset out of bounds\");\n        }\n\
-  \        return data[offset];\n    }\n\n    const T& get(const std::vector<int>&\
-  \ indices) const {\n        int offset = 0;\n        for (size_t i = 0; i < indices.size();\
-  \ ++i) {\n            int idx = (shape[i] == 1) ? 0 : indices[i];\n            if\
+  \ = 0;\n        size_t rank_offset = (indices.size() > shape.size()) ? (indices.size()\
+  \ - shape.size()) : 0;\n        for (size_t i = 0; i < shape.size(); ++i) {\n  \
+  \          int raw_idx = (rank_offset + i < indices.size()) ? indices[rank_offset\
+  \ + i] : 0;\n            int idx = (shape[i] == 1) ? 0 : raw_idx;\n            if\
   \ (bounds_checked) {\n                assert(idx >= 0 && idx < shape[i] && \"NDArrayView\
   \ coordinate index out of bounds\");\n            }\n            offset += idx *\
   \ strides[i];\n        }\n        if (bounds_checked) {\n            assert(offset\
   \ >= 0 && offset < (int)data.size() && \"NDArrayView linear offset out of bounds\"\
-  );\n        }\n        return data[offset];\n    }\n\n    int size() const { return\
+  );\n        }\n        return data[offset];\n    }\n\n    const T& get(const std::vector<int>&\
+  \ indices) const {\n        int offset = 0;\n        size_t rank_offset = (indices.size()\
+  \ > shape.size()) ? (indices.size() - shape.size()) : 0;\n        for (size_t i\
+  \ = 0; i < shape.size(); ++i) {\n            int raw_idx = (rank_offset + i < indices.size())\
+  \ ? indices[rank_offset + i] : 0;\n            int idx = (shape[i] == 1) ? 0 : raw_idx;\n\
+  \            if (bounds_checked) {\n                assert(idx >= 0 && idx < shape[i]\
+  \ && \"NDArrayView coordinate index out of bounds\");\n            }\n         \
+  \   offset += idx * strides[i];\n        }\n        if (bounds_checked) {\n    \
+  \        assert(offset >= 0 && offset < (int)data.size() && \"NDArrayView linear\
+  \ offset out of bounds\");\n        }\n        return data[offset];\n    }\n\n    int size() const { return\
   \ data.size(); }\n};\n\ninline std::vector<int> broadcast_shape(const std::vector<int>&\
   \ s1, const std::vector<int>& s2) {\n    std::vector<int> out_shape;\n    int n1\
   \ = s1.size(), n2 = s2.size();\n    int ndim = std::max(n1, n2);\n    out_shape.resize(ndim,\

@@ -64,6 +64,7 @@ class ConfigState(pydantic.BaseModel):
 
 
 _config_state_var: ContextVar[ConfigState | None] = ContextVar("config_state", default=None)
+_eager_scope_override_var: ContextVar[bool | None] = ContextVar("eager_scope_override", default=None)
 
 
 def _get_config_state() -> ConfigState:
@@ -332,6 +333,9 @@ class Config:
 
         if global_tracing_state.is_tracing:
             return False
+        scoped_override = _eager_scope_override_var.get()
+        if scoped_override is not None:
+            return scoped_override
         if os.environ.get("SWITCHEROO_EAGER_MODE") == "1":
             return True
         return self._state.execution.eager_mode
@@ -388,6 +392,28 @@ def ConfigContext(**kwargs: IRAttrValue) -> Iterator[None]:
         yield
     finally:
         _config_state_var.reset(token)
+
+
+@contextmanager
+def EagerExecutionScope(enabled: bool = True) -> Iterator[None]:
+    """Temporarily override ``config.eager_mode`` with explicit precedence over ``SWITCHEROO_EAGER_MODE``.
+
+    Args:
+        enabled (bool): Desired eager execution mode inside the scope.
+
+    Yields:
+        None: Yields control while the scoped eager flag is active.
+    """
+    old_state = _get_config_state()
+    new_state = old_state.clone()
+    new_state.execution = new_state.execution.model_copy(update={"eager_mode": enabled})
+    state_token = _config_state_var.set(new_state)
+    override_token = _eager_scope_override_var.set(enabled)
+    try:
+        yield
+    finally:
+        _eager_scope_override_var.reset(override_token)
+        _config_state_var.reset(state_token)
 
 
 def EagerMode() -> AbstractContextManager[None]:

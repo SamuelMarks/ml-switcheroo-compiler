@@ -5,23 +5,24 @@ from __future__ import annotations
 import inspect
 import types
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from unittest.mock import NonCallableMock
 
 import pydantic
+from ml_switcheroo_ir import IRGraph, IRNode, Result
 
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     require_callable,
 )
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_compiler.core.shape import IRAttrValue as AttributeValue
 from ml_switcheroo_compiler.core.shape import OpValue as OpValue
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
-
-from ml_switcheroo_ir import IRGraph, IRNode
+    from ml_switcheroo_compiler.core.tensor import Tensor
 
 from ml_switcheroo_compiler.backends.formatters import CodeFormatter
 
@@ -137,6 +138,32 @@ class CompiledArtifact(pydantic.BaseModel):
         if _is_cleanable_resource(self.temp_dir):
             self.temp_dir.cleanup()
             self.temp_dir = None
+
+    def execute_tensors(
+        self,
+        inputs: Sequence[Tensor],
+        *,
+        backend: str | None = None,
+        expected_output_shapes: Sequence[tuple[int, ...]] | None = None,
+    ) -> Result[CompilerDomainError, tuple[Tensor, ...]]:
+        """Execute this artifact with ``Tensor`` inputs and marshal outputs back into ``tuple[Tensor, ...]``.
+
+        Args:
+            inputs (Sequence[Tensor]): Positional ``Tensor`` inputs matching ``graph.inputs``.
+            backend (str | None): Optional explicit target backend name override.
+            expected_output_shapes (Sequence[tuple[int, ...]] | None): Optional concrete output shapes.
+
+        Returns:
+            Result[CompilerDomainError, tuple[Tensor, ...]]: ``Ok`` output tensors or ``Err`` domain fault.
+        """
+        from ml_switcheroo_compiler.backends.aot_marshaling import execute_compiled_artifact_tensors
+
+        return execute_compiled_artifact_tensors(
+            self,
+            inputs,
+            backend=backend,
+            expected_output_shapes=expected_output_shapes,
+        )
 
     def __getitem__(self, item: str) -> BackendArg:
         """Allow dictionary-style access to metadata and artifact attributes.

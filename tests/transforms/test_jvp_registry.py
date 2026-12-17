@@ -45,6 +45,8 @@ def test_jvp_registry_coverage_brute() -> None:
 
     with patch("ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry.get_jvp_from_data", return_value=None):
         assert id(get_jvp("fake_op")) == id(fake_jvp)
+    # Default registration is idempotent; strict=True raises ValueError
+    register_jvp("fake_op")(fake_jvp)
     with pytest.raises(ValueError, match="already registered"):
 
         def fake_jvp2(g: LogicalGraph, n: LogicalNode, t: Sequence[str] | str) -> str:
@@ -61,7 +63,7 @@ def test_jvp_registry_coverage_brute() -> None:
             del g, n, t
             return ""
 
-        register_jvp("fake_op")(fake_jvp2)
+        register_jvp("fake_op", strict=True)(fake_jvp2)
 
     with patch("ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry.get_jvp_from_data", return_value=None):
         with pytest.raises(ValueError, match="No JVP rule"):

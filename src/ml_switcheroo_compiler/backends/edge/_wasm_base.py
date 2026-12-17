@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import typing
 from collections.abc import Sequence
 
@@ -206,7 +207,7 @@ class _WasmGenBase(BaseGenerator):
             intrinsics: dict[str, dict[str, str]] = data.get("intrinsics", {})
             for _op, intrinsic_data in intrinsics.items():
                 if intrinsic_data.get("macro_name") and intrinsic_data.get("simd_expr"):
-                    is_binary: bool = "b" in intrinsic_data["simd_expr"]
+                    is_binary: bool = bool(re.search(r"\bb\b", intrinsic_data["simd_expr"]))
                     arg_sig: str = "v128_t a, v128_t b" if is_binary else "v128_t x"
                     helpers.append(f"inline v128_t {intrinsic_data['macro_name']}({arg_sig}) {{")
                     for line in intrinsic_data["simd_expr"].split("\n"):

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import typing
 from collections.abc import Callable, Sequence
 
-from ml_switcheroo_ir import Err, IRGraph, NodeId, OpName
+from ml_switcheroo_ir import DType as IRDType
+from ml_switcheroo_ir import Err, IRGraph, LogicalGraph, LogicalNode, NodeId, OpName, is_non_bool_int
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.core.errors import (
@@ -14,6 +16,7 @@ from ml_switcheroo_compiler.core.errors import (
     CapabilityKind,
     raise_compiler_boundary,
 )
+from ml_switcheroo_compiler.ir.core import clone_logical_node
 
 _STRUCTURAL_OPS: frozenset[str] = frozenset({"Input", "Output", "Parameter", "Constant"})
 
@@ -47,19 +50,180 @@ def graph_needs_lowering(graph: IRGraph, backend: str) -> bool:
         _BACKEND_NATIVE_COMPOSITE_OPS,
         _COMPOSITE_LOWERERS,
         _OP_NAME_CANONICAL_MAP,
+        _SHADER_HARDWARE_BACKENDS,
     )
 
     bname = backend.lower()
     native = _BACKEND_NATIVE_COMPOSITE_OPS.get(bname, frozenset())
     for node in graph.nodes.values():
         op = node.op_type
-        if op in _OP_NAME_CANONICAL_MAP:
+        if op in _OP_NAME_CANONICAL_MAP or node.domain == "chex":
+            return True
+        if bname in _SHADER_HARDWARE_BACKENDS and op in ("Cast", "Where"):
             return True
         if bname != "edge_stablehlo" and op in ("ConvGeneralDilated", "ReduceWindow"):
             return True
         if op in _COMPOSITE_LOWERERS and op not in native and len(node.inputs) >= 1:
             return True
     return False
+
+
+def _is_valid_c_identifier(name: str) -> bool:
+    """Return ``True`` when ``name`` is a legal C/C++/Metal/WGSL/GLSL variable identifier.
+
+    Args:
+        name (str): Candidate SSA or node identifier string.
+
+    Returns:
+        bool: ``True`` if ``name`` matches ``^[A-Za-z_][A-Za-z0-9_]*$``, else ``False``.
+    """
+    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name))
+
+
+def _clone_ir_graph_shallow_nodes(graph: IRGraph) -> LogicalGraph:
+    """Clone ``graph`` via ``clone_logical_node`` without ``deepcopy`` pitfalls on ``NodeDict``.
+
+    Args:
+        graph (IRGraph): Source computation graph.
+
+    Returns:
+        LogicalGraph: Cloned ``LogicalGraph``.
+    """
+    cloned = LogicalGraph(
+        name=graph.name,
+        inputs=list(graph.inputs),
+        outputs=list(graph.outputs),
+        input_specs=dict(graph.input_specs),
+        initializers=dict(graph.initializers),
+        attributes=dict(graph.attributes),
+        metadata=dict(graph.metadata),
+        mesh=graph.mesh,
+        pipeline_topology=graph.pipeline_topology,
+        loop_options=graph.loop_options,
+    )
+    for nid, node in graph.nodes.items():
+        cloned.nodes[nid] = clone_logical_node(node)
+    return cloned
+
+
+def _allocate_clean_c_name(raw_id: str, used_names: set[str], rename_map: dict[str, str], counter: int) -> int:
+    """Record a unique valid C identifier for ``raw_id`` in ``rename_map`` when ``raw_id`` is invalid.
+
+    Args:
+        raw_id (str): Candidate identifier string.
+        used_names (set[str]): Mutable set of reserved valid identifiers.
+        rename_map (dict[str, str]): Mutable mapping from dirty IDs to clean C identifiers.
+        counter (int): Monotonic fallback counter.
+
+    Returns:
+        int: Updated fallback counter.
+    """
+    if _is_valid_c_identifier(raw_id):
+        used_names.add(raw_id)
+        return counter
+    if raw_id in rename_map:
+        return counter
+    cand = re.sub(r"[^A-Za-z0-9_]", "_", raw_id)
+    if not cand or cand[0].isdigit():
+        cand = f"v_{cand}"
+    if not _is_valid_c_identifier(cand) or cand in used_names:
+        while f"v_{counter}" in used_names:
+            counter += 1
+        cand = f"v_{counter}"
+        counter += 1
+    used_names.add(cand)
+    rename_map[raw_id] = cand
+    return counter
+
+
+def _remap_ssa_ref(ref: str, rename_map: dict[str, str]) -> str:
+    """Rewrite an SSA reference against ``rename_map`` while preserving any ``:port`` suffix.
+
+    Args:
+        ref (str): Raw SSA operand or output reference.
+        rename_map (dict[str, str]): Identifier rename dictionary.
+
+    Returns:
+        str: Remapped SSA reference.
+    """
+    if ":" in ref and ref not in rename_map:
+        base, port = ref.split(":", 1)
+        return f"{rename_map.get(base, base)}:{port}"
+    return rename_map.get(ref, ref)
+
+
+def sanitize_graph_node_identifiers(graph: IRGraph) -> LogicalGraph:
+    """Sanitize SSA identifiers containing ``.``, ``-``, ``/``, ``:``, or leading digits into C identifiers.
+
+    Args:
+        graph (IRGraph): Source computation graph.
+
+    Returns:
+        LogicalGraph: Cloned ``LogicalGraph`` whose node, input, output, and spec IDs are valid C identifiers.
+    """
+    cloned = _clone_ir_graph_shallow_nodes(graph)
+    rename_map: dict[str, str] = {}
+    used_names: set[str] = {
+        name for name in (*cloned.inputs, *cloned.initializers.keys()) if _is_valid_c_identifier(name)
+    }
+    counter = 0
+    for raw_id in (*cloned.inputs, *(str(k) for k in cloned.initializers), *list(cloned.nodes.keys())):
+        counter = _allocate_clean_c_name(raw_id, used_names, rename_map, counter)
+    if not rename_map:
+        return cloned
+
+    rebuilt_nodes: dict[str, LogicalNode] = {}
+    for old_id, node in cloned.nodes.items():
+        new_id = rename_map.get(old_id, old_id)
+        node.id = new_id
+        node.inputs = [_remap_ssa_ref(inp, rename_map) for inp in node.inputs]
+        node.outputs[:] = [_remap_ssa_ref(out, rename_map) for out in node.outputs] or [new_id]
+        rebuilt_nodes[new_id] = node
+
+    cloned.nodes.clear()
+    cloned.nodes.update(rebuilt_nodes)
+    cloned.inputs = [_remap_ssa_ref(inp, rename_map) for inp in cloned.inputs]
+    cloned.outputs = [_remap_ssa_ref(out, rename_map) for out in cloned.outputs]
+    cloned.input_specs = {rename_map.get(k, k): v for k, v in cloned.input_specs.items()}
+    cloned.initializers = {rename_map.get(str(k), str(k)): v for k, v in cloned.initializers.items()}
+    return cloned
+
+
+def normalize_graph_input_nodes(graph: IRGraph) -> LogicalGraph:
+    """Materialize explicit structural ``Input`` nodes in ``graph.inputs`` order on a clone.
+
+    Args:
+        graph (IRGraph): Source computation graph.
+
+    Returns:
+        LogicalGraph: Cloned ``LogicalGraph`` with explicit ``Input`` nodes for every non-initializer input.
+    """
+    cloned = _clone_ir_graph_shallow_nodes(graph)
+    ordered_nodes: dict[str, LogicalNode] = {}
+    for inp_id in cloned.inputs:
+        if inp_id in cloned.nodes:
+            ordered_nodes[inp_id] = cloned.nodes[inp_id]
+        elif inp_id not in cloned.initializers:
+            spec = cloned.input_specs.get(inp_id)
+            shape_meta: tuple[int | str, ...] = (
+                tuple(int(d) if is_non_bool_int(d) else str(d) for d in spec.shape) if spec is not None else ()
+            )
+            dt_val = spec.dtype if spec is not None else IRDType("float32")
+            ordered_nodes[inp_id] = LogicalNode(
+                id=inp_id,
+                op_type="Input",
+                domain="ai.onnx",
+                inputs=[],
+                outputs=[inp_id],
+                shape_metadata=shape_meta,
+                dtype=dt_val,
+            )
+    for node_id, node in cloned.nodes.items():
+        if node_id not in ordered_nodes:
+            ordered_nodes[node_id] = node
+    cloned.nodes.clear()
+    cloned.nodes.update(ordered_nodes)
+    return cloned
 
 
 def lower_graph_for_backend(graph: IRGraph, backend: str) -> IRGraph:
@@ -78,9 +242,11 @@ def lower_graph_for_backend(graph: IRGraph, backend: str) -> IRGraph:
         canonicalize_op_names_pass,
         decompose_composite_nn_ops_pass,
     )
+    from ml_switcheroo_compiler.transforms.passes.strip_offline_nodes import strip_offline_diagnostic_nodes_pass
 
+    stripped = strip_offline_diagnostic_nodes_pass(_clone_ir_graph_shallow_nodes(graph))
     return decompose_composite_nn_ops_pass(
-        canonicalize_op_names_pass(graph, target_backend=backend),
+        canonicalize_op_names_pass(stripped, target_backend=backend),
         capability_bundle=backend,
     )
 
@@ -198,7 +364,9 @@ __all__ = [
     "bind_aot_positional_inputs",
     "graph_needs_lowering",
     "lower_graph_for_backend",
+    "normalize_graph_input_nodes",
     "raise_backend_capability_fault",
     "raise_backend_emit_fault",
+    "sanitize_graph_node_identifiers",
     "validate_domain_graph_ops",
 ]

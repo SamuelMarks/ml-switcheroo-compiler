@@ -4,12 +4,27 @@ from __future__ import annotations
 
 import logging
 import typing
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from ml_switcheroo_ir import IRGraph, IRNode
 
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
+
+_RefItemT = typing.TypeVar("_RefItemT")
+
+
+def _collect_str_set(items: Sequence[_RefItemT]) -> set[str]:
+    """Collect ``str`` elements from ``items`` while ignoring non-string mock objects.
+
+    Args:
+        items (Sequence[_RefItemT]): Candidate output or operand sequence.
+
+    Returns:
+        set[str]: Set of string identifiers.
+    """
+    return {item for item in items if isinstance(item, str)}
+
 
 OFFLINE_DIAGNOSTIC_OPS: frozenset[str] = frozenset(
     {
@@ -64,7 +79,7 @@ def export_graph_to_dot_string(graph: IRGraph) -> str:
 
 
 def _find_offline_nodes_and_rewires(graph: IRGraph) -> tuple[list[str], dict[str, str]]:
-    """Identify offline diagnostic nodes and map consumer bypass connections.
+    """Identify offline diagnostic and ``chex`` assertion nodes and map consumer bypass connections.
 
     Args:
         graph (IRGraph): Target computational graph.
@@ -76,14 +91,26 @@ def _find_offline_nodes_and_rewires(graph: IRGraph) -> tuple[list[str], dict[str
     nodes_to_remove: list[str] = []
     rewire_map: dict[str, str] = {}
 
+    referenced_by_non_chex: set[str] = _collect_str_set(graph.outputs or [])
+    for cand in graph.nodes.values():
+        if cand.domain != "chex" and cand.op_type not in OFFLINE_DIAGNOSTIC_OPS:
+            for inp_ref in cand.inputs:
+                referenced_by_non_chex.add(inp_ref)
+                referenced_by_non_chex.add(inp_ref.split(":", 1)[0])
+
     for node_id, node in list(graph.nodes.items()):
         op_type = node.op_type
-        if op_type not in OFFLINE_DIAGNOSTIC_OPS:
+        is_dead_chex = (
+            node.domain == "chex"
+            and node_id not in referenced_by_non_chex
+            and all(out_id not in referenced_by_non_chex for out_id in node.outputs)
+        )
+        if op_type not in OFFLINE_DIAGNOSTIC_OPS and not is_dead_chex:
             continue
         nodes_to_remove.append(node_id)
         inputs: list[str] = node.inputs
         primary_input = inputs[0] if inputs else ""
-        if primary_input:
+        if primary_input and not is_dead_chex:
             rewire_map[node_id] = primary_input
 
         attrs = node.attributes

@@ -119,9 +119,11 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         expr_format_args.update(mapping)
 
         body: str = template["body"].format(**expr_format_args)
+        self.add_line("  {")
         for line in body.split("\n"):
             if line.strip():
-                self.add_line(f"  {line}")
+                self.add_line(f"    {line}")
+        self.add_line("  }")
 
     def _generate_op(
         self, node: IRNode, op_type: str, clean_id: str, inputs: list[str], shape: list[int], nelem: int

@@ -78,12 +78,13 @@ class WasmCodeGenerator(_WasmCodeGenCore):
                 wasm_out: str = os.path.join(output_dir, "kernel.wasm")
                 cmd: list[str] = [
                     emcc_bin,
-                    "-O3",
+                    "-O2",
                     "-msimd128",
+                    "--no-entry",
                     "-s",
                     "EXPORTED_FUNCTIONS=['_main_kernel']",
                     "-s",
-                    "STANDALONE_WASM",
+                    "STANDALONE_WASM=1",
                     temp_file_path,
                     "-o",
                     js_out,
@@ -127,24 +128,59 @@ class WasmCodeGenerator(_WasmCodeGenCore):
                 os.remove(temp_file_path)
 
     def _compile_aot_impl(self, graph: IRGraph, **kwargs: BackendArg) -> tuple[str, str]:
-        """Compile IRGraph into a standalone .wasm binary via compile_wasm.
+        r"""Compile IRGraph into a standalone ``.wasm`` binary via ``compile_wasm`` and validate via ``node``.
 
         Args:
             graph (IRGraph): Target computational graph.
             **kwargs (BackendArg): Compiler options.
 
         Returns:
-            tuple[str, str]: Paths to generated js loader and wasm binary files.
+            tuple[str, str]: ``(js_path, wasm_path)`` emitted by ``compile_wasm``.
+
+        Raises:
+            CompilationError: If the compiled ``.wasm`` header or ``node`` ``WebAssembly.validate`` check fails.
         """
+        import shutil
+        import subprocess
+        import tempfile
+
+        from ml_switcheroo_compiler.core.errors import CompilationError
+
         if graph != self.graph:
             self.graph = graph
             from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
 
             self.sorted_nodes = topological_sort(graph)
 
-        out_dir = str(kwargs.get("output_dir", "."))
+        temp_dir_handle: tempfile.TemporaryDirectory[str] | None = None
+        if "output_dir" in kwargs and kwargs["output_dir"] is not None:
+            out_dir = str(kwargs["output_dir"])
+        else:
+            temp_dir_handle = tempfile.TemporaryDirectory()
+            out_dir = temp_dir_handle.name
+        self._aot_temp_dir: tempfile.TemporaryDirectory[str] | None = temp_dir_handle
+
         res = self.compile_wasm(output_dir=out_dir)
-        return res if res is not None else ("", "")
+        pair: tuple[str, str] = res if res is not None else ("", "")
+        wasm_path = pair[1]
+        if wasm_path and os.path.isfile(wasm_path):
+            with open(wasm_path, "rb") as wf:
+                wasm_bytes = wf.read()
+            if len(wasm_bytes) < 8 or wasm_bytes[:4] != b"\x00asm":
+                raise CompilationError("Compiled WASM binary lacked '\\x00asm' magic header.")
+            node_bin = shutil.which("node")
+            if node_bin is not None:
+                js_validate = (
+                    "const fs = require('fs');"
+                    "const buf = fs.readFileSync(process.argv[1]);"
+                    "if (!WebAssembly.validate(buf)) { process.exit(2); }"
+                )
+                proc = subprocess.run([node_bin, "-e", js_validate, wasm_path], check=False, capture_output=True)
+                if proc.returncode != 0:
+                    stderr_txt = proc.stderr.decode("utf-8", errors="replace")
+                    raise CompilationError(f"Node WebAssembly.validate failed: {stderr_txt}")
+
+        return pair
 
     def export_graph_payload(self) -> dict[str, list[str] | list[dict[str, str | list[str] | list[int]]]]:
         """Export serialized graph definition for browser-side WASM execution.

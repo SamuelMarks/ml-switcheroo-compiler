@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
+import importlib.util
 import logging
+import platform
+import shutil
+import subprocess
+import sys
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from types import ModuleType
 
 if typing.TYPE_CHECKING:
@@ -76,6 +82,143 @@ from ml_switcheroo_compiler.backends.protocols import (
     adapt_backend_module as adapt_backend_module,
 )
 from ml_switcheroo_compiler.core.config import config
+
+BackendExecutionMode = typing.Literal["native_execution", "codegen_only", "unavailable"]
+
+
+@dataclasses.dataclass(frozen=True)
+class BackendRuntimeAvailability:
+    """Real host toolchain, library, and physical GPU availability report for a backend.
+
+    Attributes:
+        backend: Canonical backend identifier.
+        registered: Whether ``backend`` is registered in ``BackendRegistry``.
+        codegen_available: Whether pure-Python IR lowering and source/wire emission are available.
+        native_execution_available: Whether real host execution (library/compiler/physical GPU) is available.
+        mode: One of ``'native_execution'``, ``'codegen_only'``, or ``'unavailable'``.
+        reason: Unavailability explanation when ``native_execution_available`` is ``False``, else ``None``.
+    """
+
+    backend: str
+    registered: bool
+    codegen_available: bool
+    native_execution_available: bool
+    mode: BackendExecutionMode
+    reason: str | None
+
+
+_PYTHON_PACKAGE_BACKEND_DEPS: dict[str, tuple[str, ...]] = {
+    "numpy": ("numpy",),
+    "jax": ("jax", "jaxlib"),
+    "pytorch": ("torch",),
+    "tensorflow": ("tensorflow",),
+    "keras": ("keras", "numpy"),
+    "dask": ("dask", "numpy"),
+    "numba": ("numba", "numpy"),
+    "sparse": ("sparse", "scipy", "numpy"),
+    "sparse_coo": ("sparse", "scipy", "numpy"),
+    "awkward": ("awkward", "numpy"),
+    "dpnp": ("dpnp",),
+    "pyarrow_compute": ("pyarrow",),
+    "edge_onnx": ("onnx",),
+    "onnx": ("onnx",),
+    "edge_stablehlo": ("jax", "jaxlib"),
+    "stablehlo": ("jax", "jaxlib"),
+}
+
+
+def _has_all_python_packages(packages: Sequence[str]) -> bool:
+    """Return ``True`` iff ``importlib.util.find_spec`` resolves every package in ``packages``.
+
+    Args:
+        packages (Sequence[str]): Top-level Python package names to probe.
+
+    Returns:
+        bool: ``True`` if every package is installed on ``sys.path``.
+    """
+    return all(importlib.util.find_spec(pkg) is not None for pkg in packages)
+
+
+def _has_macos_metal_cli() -> bool:
+    """Return ``True`` when Apple's ``xcrun -sdk macosx --find metal`` toolchain resolves cleanly.
+
+    Returns:
+        bool: ``True`` when ``xcrun`` locates the ``metal`` compiler with exit code ``0``.
+    """
+    xcrun_bin = shutil.which("xcrun")
+    if xcrun_bin is None:
+        return False
+    proc = subprocess.run([xcrun_bin, "-sdk", "macosx", "--find", "metal"], check=False, capture_output=True)
+    return proc.returncode == 0
+
+
+def _probe_hardware_or_edge_runtime(resolved: str) -> tuple[bool, str | None]:
+    """Probe physical GPU hardware, native CLI compilers, or headless runtime for ``resolved``.
+
+    Args:
+        resolved (str): Canonical lowercase backend name.
+
+    Returns:
+        tuple[bool, str | None]: ``(native_execution_available, skip_reason)``.
+    """
+    from ml_switcheroo_compiler.backends.cuda.cuda import CUDARunner
+    from ml_switcheroo_compiler.backends.metal.metal import MetalRunner
+    from ml_switcheroo_compiler.backends.rocm.rocm import ROCmRunner
+
+    if resolved == "mlx":
+        is_apple = sys.platform == "darwin" and platform.machine() == "arm64"
+        if not is_apple:
+            return (False, "Apple Silicon (darwin/arm64) hardware required for 'mlx'.")
+        ok_mlx = _has_all_python_packages(("mlx",))
+        return (True, None) if ok_mlx else (False, "Optional Python package 'mlx' is not installed.")
+    if resolved == "llvm_cpp":
+        has_cpp = shutil.which("clang++") is not None or shutil.which("g++") is not None
+        return (True, None) if has_cpp else (False, "Neither 'clang++' nor 'g++' C++17 compiler is installed.")
+    if resolved in ("cuda", "cupy"):
+        has_host = shutil.which("nvcc") is not None if resolved == "cuda" else _has_all_python_packages(("cupy",))
+        ok_cuda = has_host and CUDARunner.is_available()
+        msg = (
+            "NVIDIA 'nvcc' compiler and physical CUDA GPU are unavailable."
+            if resolved == "cuda"
+            else "Python 'cupy' package and physical CUDA GPU are unavailable."
+        )
+        return (True, None) if ok_cuda else (False, msg)
+    return _probe_rocm_metal_or_edge_runtime(resolved, ROCmRunner.is_available, MetalRunner.is_available)
+
+
+def _probe_rocm_metal_or_edge_runtime(
+    resolved: str,
+    rocm_gpu_fn: Callable[[], bool],
+    metal_gpu_fn: Callable[[], bool],
+) -> tuple[bool, str | None]:
+    """Probe ROCm, Apple Metal, WASM SIMD, or WebGPU/WebGL runtime availability.
+
+    Args:
+        resolved (str): Canonical lowercase backend name.
+        rocm_gpu_fn (Callable[[], bool]): Physical ROCm GPU availability probe.
+        metal_gpu_fn (Callable[[], bool]): Physical Metal GPU availability probe.
+
+    Returns:
+        tuple[bool, str | None]: ``(native_execution_available, skip_reason)``.
+    """
+    if resolved == "rocm":
+        ok_rocm = shutil.which("hipcc") is not None and rocm_gpu_fn()
+        return (True, None) if ok_rocm else (False, "AMD 'hipcc' compiler and physical ROCm GPU are unavailable.")
+    if resolved == "metal":
+        ok_metal = (
+            sys.platform == "darwin" and platform.machine() == "arm64" and _has_macos_metal_cli() and metal_gpu_fn()
+        )
+        return (
+            (True, None) if ok_metal else (False, "Apple Silicon Metal GPU and Xcode 'metal' compiler are unavailable.")
+        )
+    if resolved in ("edge_wasm_simd", "edge_wasm"):
+        ok_wasm = shutil.which("emcc") is not None and shutil.which("node") is not None
+        return (
+            (True, None)
+            if ok_wasm
+            else (False, "Emscripten 'emcc' and 'node' WebAssembly SIMD runtime are unavailable.")
+        )
+    return (False, f"Headless browser GPU runtime for {resolved!r} is unavailable.")
 
 
 class COOTensor:
@@ -509,6 +652,58 @@ class BackendRegistry:
             return bool(sphinx_hint and importlib.util.find_spec("sphinx") is not None)
         except ValueError:
             return True
+
+    @classmethod
+    def detect_runtime_availability(cls, name: BackendName | str) -> BackendRuntimeAvailability:
+        """Probe real host libraries, native compilers, and physical GPUs for ``name`` (zero simulators).
+
+        Args:
+            name (BackendName | str): Target backend identifier.
+
+        Returns:
+            BackendRuntimeAvailability: Frozen availability report with ``mode`` and optional ``reason``.
+        """
+        raw_str = str(name)
+        resolved = "pytorch" if raw_str == "torch" else ("edge_webgl" if raw_str == "webgl" else raw_str)
+        is_known = resolved in cls._registry or resolved in cls._LAZY_MODULES
+        if not is_known:
+            return BackendRuntimeAvailability(
+                backend=raw_str,
+                registered=False,
+                codegen_available=False,
+                native_execution_available=False,
+                mode="unavailable",
+                reason=f"Backend {raw_str!r} is not registered.",
+            )
+        if resolved == "pure_python":
+            return BackendRuntimeAvailability(
+                backend=resolved,
+                registered=True,
+                codegen_available=True,
+                native_execution_available=True,
+                mode="native_execution",
+                reason=None,
+            )
+        if resolved in _PYTHON_PACKAGE_BACKEND_DEPS:
+            needed = _PYTHON_PACKAGE_BACKEND_DEPS[resolved]
+            ok = _has_all_python_packages(needed)
+            return BackendRuntimeAvailability(
+                backend=resolved,
+                registered=True,
+                codegen_available=True,
+                native_execution_available=ok,
+                mode="native_execution" if ok else "codegen_only",
+                reason=None if ok else f"Optional Python packages {needed} are not installed for {resolved!r}.",
+            )
+        native_ok, skip_reason = _probe_hardware_or_edge_runtime(resolved)
+        return BackendRuntimeAvailability(
+            backend=resolved,
+            registered=True,
+            codegen_available=True,
+            native_execution_available=native_ok,
+            mode="native_execution" if native_ok else "codegen_only",
+            reason=skip_reason,
+        )
 
 
 def get_active_backend() -> type[BaseGenerator]:
