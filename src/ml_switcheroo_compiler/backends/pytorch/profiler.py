@@ -19,7 +19,12 @@ from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_float,
     require_callable,
 )
-from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
+from ml_switcheroo_compiler.backends.protocols import (
+    BackendModuleProtocol,
+    EagerBackendAdapter,
+    adapt_backend_module,
+)
+from ml_switcheroo_compiler.backends.pytorch.types import TorchExportedProgramProtocol
 from ml_switcheroo_compiler.benchmarks.metrics import ProfileMetricsDict
 from ml_switcheroo_compiler.core.shape import TypedVariadicCallable
 from ml_switcheroo_compiler.core.utils.graph_utils import topological_sort
@@ -126,6 +131,51 @@ class TorchGraphModule:
                 return out_map
             return raw_res
         return require_callable(self.model)(*args, **kwargs)
+
+
+_COMPILE_FALLBACK_ERRORS: tuple[type[Exception], ...] = (
+    AttributeError,
+    ImportError,
+    LookupError,
+    OSError,
+    ArithmeticError,
+    RuntimeError,
+    SyntaxError,
+    TypeError,
+    ValueError,
+)
+
+
+def _try_aot_fallback_compile(
+    torch_adp: EagerBackendAdapter,
+    base_module: TorchGraphModule,
+    example_inputs: tuple[BackendArg, ...],
+) -> TypedVariadicCallable[BackendArg] | TorchGraphModule:
+    """Compile ``base_module`` via ``torch.export.export`` (PyTorch 2.1+) or legacy ``torch.jit.trace``.
+
+    Args:
+        torch_adp (EagerBackendAdapter): Adapted ``torch`` runtime module.
+        base_module (TorchGraphModule): Eager graph module wrapper holding ``base_module.model``.
+        example_inputs (tuple[BackendArg, ...]): Non-empty tuple of example positional tensor inputs.
+
+    Returns:
+        TypedVariadicCallable[BackendArg] | TorchGraphModule: Exported/traced callable, or ``base_module`` on failure.
+    """
+    export_fn = torch_adp.get_op("export.export")
+    if export_fn is not None:
+        try:
+            exported_prog = export_fn(base_module.model, example_inputs)
+            if isinstance(exported_prog, TorchExportedProgramProtocol):
+                return require_callable(exported_prog.module())
+        except _COMPILE_FALLBACK_ERRORS:
+            logging.getLogger(__name__).debug("torch.export.export fallback failed in %s", __name__)
+    trace_fn = torch_adp.get_op("jit.trace")
+    if trace_fn is not None:
+        try:
+            return require_callable(trace_fn(base_module, example_inputs))
+        except _COMPILE_FALLBACK_ERRORS:
+            return base_module
+    return base_module
 
 
 class PyTorchProfiler:
@@ -280,7 +330,7 @@ class PyTorchProfiler:
             input_list (list[BackendArg]): Input tensor examples for tracing.
 
         Returns:
-            Optional[Union[TypedVariadicCallable[BackendArg], TorchGraphModule]]: Compiled PyTorch module.
+            TypedVariadicCallable[BackendArg] | TorchGraphModule | None: Compiled PyTorch module.
         """
         base_module = TorchGraphModule(graph).to(device)
         compiled: TypedVariadicCallable[BackendArg] | TorchGraphModule = base_module
@@ -289,41 +339,10 @@ class PyTorchProfiler:
             try:
                 comp_res = torch_adp.require_op("compile")(base_module)
                 compiled = require_callable(comp_res)
-            except (
-                AttributeError,
-                ImportError,
-                LookupError,
-                OSError,
-                ArithmeticError,
-                RuntimeError,
-                SyntaxError,
-                TypeError,
-                ValueError,
-            ):
+            except _COMPILE_FALLBACK_ERRORS:
                 compiled = base_module
-        if (
-            compiled is base_module
-            and torch_adp.has_symbol("jit")
-            and callable(adapt_backend_module(torch_adp.require_symbol("jit")).get_symbol("trace", None))
-            and input_list
-        ):
-            try:
-                traced_res = adapt_backend_module(torch_adp.require_symbol("jit")).require_op("trace")(
-                    base_module, tuple(input_list)
-                )
-                compiled = require_callable(traced_res)
-            except (
-                AttributeError,
-                ImportError,
-                LookupError,
-                OSError,
-                ArithmeticError,
-                RuntimeError,
-                SyntaxError,
-                TypeError,
-                ValueError,
-            ):
-                compiled = base_module
+        if compiled is base_module and input_list:
+            compiled = _try_aot_fallback_compile(torch_adp, base_module, tuple(input_list))
         return compiled
 
     def _measure_latencies(

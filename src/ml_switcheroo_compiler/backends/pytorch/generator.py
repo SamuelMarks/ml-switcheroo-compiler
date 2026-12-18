@@ -533,16 +533,18 @@ class PyTorchCodeGenerator(PyTorchLinalgMixin, PyTorchNNMixin, ClassBasedGenerat
             mode = str(kwargs.get("mode", "default"))
             sample_inputs = kwargs.get("sample_inputs")
 
-            if adapt_backend_module(torch).has_symbol("compile"):
+            torch_adp = adapt_backend_module(torch)
+            if torch_adp.has_symbol("compile"):
                 try:
                     compiled_fn = torch.compile(mod, backend=backend, mode=mode)
                     return self._wrap_pytorch_runner(compiled_fn, torch)
                 except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
                     logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
-            if sample_inputs is not None and isinstance(sample_inputs, (list, tuple)):
+            trace_fn = torch_adp.get_op("jit.trace")
+            if sample_inputs is not None and isinstance(sample_inputs, (list, tuple)) and trace_fn is not None:
                 pt_samples = [torch.as_tensor(x) for x in sample_inputs]
-                traced = torch.jit.trace(mod, pt_samples)
+                traced = trace_fn(mod, pt_samples)
                 return self._wrap_pytorch_runner(traced, torch)
 
             return mod

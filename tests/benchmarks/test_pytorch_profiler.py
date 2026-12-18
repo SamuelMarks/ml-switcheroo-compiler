@@ -11,6 +11,7 @@ from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph
 
 from ml_switcheroo_compiler.backends.pytorch.profiler import PyTorchProfiler
 from ml_switcheroo_compiler.ir.core import ensure_graph
+from tests.fixtures.profiler_stubs import ExportedProgramStub, LegacyJitTraceStub
 from tests.testing_utils import EagerTensorProtocol, adapt_backend_module, coerce_operand_list
 
 if typing.TYPE_CHECKING:
@@ -179,9 +180,9 @@ def _test_pytorch_profiler_exhaustive_part_4(_state: _TestPytorchProfilerExhaust
         res_no_compile = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
         assert res_no_compile["latency_ms"] >= 0.0
 
-    # Fallback when torch.compile fails with Exception and jit.trace fails with Exception
+    # Fallback when torch.compile fails with Exception and torch.export.export fails with Exception
     with patch("torch.compile", side_effect=RuntimeError("compile fail")):
-        with patch.object(torch.jit, "trace", side_effect=RuntimeError("trace fail")):
+        with patch.object(torch.export, "export", side_effect=RuntimeError("export fail")):
             res_fail = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
             assert len(res_fail["latencies"]) == 1
     _state.update({"g_no_out": g_no_out, "g_ops": g_ops, "profiler": profiler})
@@ -191,19 +192,33 @@ def _test_pytorch_profiler_exhaustive_part_5(_state: _TestPytorchProfilerExhaust
     """Execute part 5 of test_pytorch_profiler_exhaustive.
 
     Args:
-        _state: Shared test state dictionary.
+        _state (_TestPytorchProfilerExhaustiveState): Shared test state dictionary.
     """
     g_ops, profiler = _state["g_ops"], _state["profiler"]
     with patch("torch.compile", side_effect=RuntimeError("compile fail")):
         compiled_empty = profiler._compile_module(g_ops, torch.device("cpu"), input_list=[])
         assert compiled_empty is not None
 
-    # When torch.compile fails but torch.jit.trace succeeds
-    mock_traced = MagicMock()
+    # When torch.compile fails, test torch.export.export success and legacy torch.jit.trace fallbacks
+    mock_exported = MagicMock()
+    legacy_jit_ok = LegacyJitTraceStub(traced_fn=MagicMock())
+    legacy_jit_fail = LegacyJitTraceStub(should_fail=True)
     with patch("torch.compile", side_effect=RuntimeError("compile fail")):
-        with patch.object(torch.jit, "trace", return_value=mock_traced):
+        with patch.object(torch.export, "export", return_value=ExportedProgramStub(mock_exported)):
+            res_exported = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_exported["latencies"]) == 1
+            assert mock_exported.called
+        with patch.object(torch.export, "export", return_value=None):
+            res_non_prog = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_non_prog["latencies"]) == 1
+        with patch.object(torch, "export", None), patch.object(torch, "jit", legacy_jit_ok):
             res_traced = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
             assert len(res_traced["latencies"]) == 1
+            assert legacy_jit_ok.call_count == 1
+        with patch.object(torch, "export", None), patch.object(torch, "jit", legacy_jit_fail):
+            res_trace_fail = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_trace_fail["latencies"]) == 1
+            assert legacy_jit_fail.call_count == 1
 
     # Call _prepare_inputs directly
     prepared = profiler._prepare_inputs({"a": torch.tensor([1.0]), "b": [2.0]}, torch.device("cpu"))

@@ -194,6 +194,30 @@ def load_backend_snapshot_targets(
     return BackendSnapshotTargetsConfig.model_validate(raw_data)
 
 
+def _should_bind_endpoint_key(
+    key_str: str,
+    new_api_path: str,
+    existing_api_path: str | None,
+) -> bool:
+    """Return True when ``key_str`` should bind or overwrite an existing short-name entry.
+
+    Fully-qualified keys (containing ``'.'``) or previously unbound keys always bind.
+    For unqualified short names, shallower module paths (e.g. ``numpy.diagonal``) take
+    precedence over deeper submodule paths (e.g. ``numpy.linalg.diagonal``).
+
+    Args:
+        key_str (str): Candidate lookup key (qualified path, short name, or alias).
+        new_api_path (str): Canonical ``api_path`` of the incoming snapshot entry.
+        existing_api_path (str | None): Canonical ``api_path`` of any existing bound entry.
+
+    Returns:
+        bool: True if the incoming entry should be stored under ``key_str``.
+    """
+    if "." in key_str or not existing_api_path or not new_api_path:
+        return True
+    return new_api_path.count(".") <= existing_api_path.count(".")
+
+
 def _extract_item_endpoints(
     item: dict[str, AttributeValue],
     endpoints: set[str],
@@ -206,12 +230,18 @@ def _extract_item_endpoints(
         endpoints (set[str]): Destination set to populate with valid endpoint strings.
         item_map (dict[str, dict[str, AttributeValue]] | None): Optional destination map from endpoint to item data.
     """
+    raw_api_path: AttributeValue = item.get("api_path")
+    new_api_path: str = raw_api_path if isinstance(raw_api_path, str) else ""
     for key in ("api_path", "name", "mnemonic"):
         val: AttributeValue = item.get(key)
         if isinstance(val, str) and val:
             endpoints.add(val)
             if item_map is not None:
-                item_map[val] = item
+                prev_item = item_map.get(val)
+                prev_path_raw: AttributeValue = prev_item.get("api_path") if prev_item is not None else None
+                prev_path: str | None = prev_path_raw if isinstance(prev_path_raw, str) else None
+                if _should_bind_endpoint_key(val, new_api_path, prev_path):
+                    item_map[val] = item
 
     aliases_obj: AttributeValue = item.get("aliases")
     if isinstance(aliases_obj, (list, tuple)):
@@ -628,11 +658,16 @@ def _register_ghost_ref(
     """
     endpoints.add(sym)
     ref_map[sym] = ref
-    item_map[sym] = ref.model_dump()
+    dumped = ref.model_dump()
+    item_map[sym] = dumped
+    new_api_path = ref.api_path or ""
     for key in filter(None, (ref.api_path, ref.name, *(ref.aliases or ()))):
         endpoints.add(key)
-        ref_map[key] = ref
-        item_map[key] = ref.model_dump()
+        prev_ref = ref_map.get(key)
+        prev_path = prev_ref.api_path if prev_ref is not None else None
+        if _should_bind_endpoint_key(key, new_api_path, prev_path):
+            ref_map[key] = ref
+            item_map[key] = dumped
 
 
 def _populate_from_grounding_engine(
@@ -769,6 +804,26 @@ def _populate_from_snapshot_data(
                 ref_map[sym] = hydrated
 
 
+def _index_method_ghost_refs(
+    ref_map: dict[str, ExtendedGhostRef],
+) -> dict[str, list[ExtendedGhostRef]]:
+    """Index ``kind == 'method'`` ghost references by unqualified short method name.
+
+    Args:
+        ref_map (dict[str, ExtendedGhostRef]): Map of endpoint keys to hydrated ghost refs.
+
+    Returns:
+        dict[str, list[ExtendedGhostRef]]: Mapping from short method name to distinct method ghost refs.
+    """
+    by_name: dict[str, list[ExtendedGhostRef]] = {}
+    seen_paths: set[str] = set()
+    for ref in ref_map.values():
+        if ref.kind == "method" and ref.api_path not in seen_paths:
+            seen_paths.add(ref.api_path)
+            by_name.setdefault(ref.name, []).append(ref)
+    return by_name
+
+
 def _param_to_dict(p: OpValue | AttributeValue) -> dict[str, AttributeValue]:
     """Convert a parameter model or mapping into a dictionary specification.
 
@@ -872,6 +927,7 @@ class SnapshotGroundingEngine:
         self._endpoint_cache: dict[str, set[str]] = {}
         self._endpoint_item_cache: dict[str, dict[str, dict[str, AttributeValue]]] = {}
         self._ghost_ref_cache: dict[str, dict[str, ExtendedGhostRef]] = {}
+        self._method_ref_cache: dict[str, dict[str, list[ExtendedGhostRef]]] = {}
         self._raw_snapshots: dict[str, dict[str, AttributeValue] | list[AttributeValue]] = {}
         sibling_fw_dir: str = os.path.abspath(os.path.join(os.path.dirname(self.snapshot_dir), "frameworks"))
         repo_fw_dir: str = os.path.abspath(
@@ -1031,7 +1087,36 @@ class SnapshotGroundingEngine:
         self._endpoint_cache[backend_name] = endpoints
         self._endpoint_item_cache[backend_name] = item_map
         self._ghost_ref_cache[backend_name] = ref_map
+        self._method_ref_cache[backend_name] = _index_method_ghost_refs(ref_map)
         return endpoints
+
+    def _candidate_endpoint_keys(
+        self,
+        target: BackendSnapshotTargetModel,
+        endpoint: str,
+    ) -> list[str]:
+        """Build ordered lookup keys for ``endpoint`` prioritizing fully-qualified framework paths.
+
+        Args:
+            target (BackendSnapshotTargetModel): Configured snapshot target metadata.
+            endpoint (str): Fully qualified or short API path.
+
+        Returns:
+            list[str]: Ordered candidate keys to probe against snapshot maps.
+        """
+        candidates: list[str] = [endpoint]
+        for root in target.canonical_roots:
+            if endpoint.startswith(f"{root}."):
+                suffix: str = endpoint[len(root) + 1 :]
+                candidates.extend(
+                    [
+                        f"{target.framework}.{suffix}",
+                        *(f"{alt_root}.{suffix}" for alt_root in target.canonical_roots),
+                        suffix,
+                        suffix.split(".")[-1],
+                    ]
+                )
+        return candidates
 
     def get_endpoint_ghost_ref(self, backend_name: str, endpoint: str) -> ExtendedGhostRef | None:
         """Retrieve the canonical ExtendedGhostRef for an endpoint.
@@ -1050,20 +1135,7 @@ class SnapshotGroundingEngine:
         self.get_valid_endpoints(backend_name)
         ref_map: dict[str, ExtendedGhostRef] = self._ghost_ref_cache.get(backend_name, {})
 
-        candidates: list[str] = [endpoint]
-        for root in target.canonical_roots:
-            if endpoint.startswith(f"{root}."):
-                suffix: str = endpoint[len(root) + 1 :]
-                candidates.extend(
-                    [
-                        suffix,
-                        *(f"{alt_root}.{suffix}" for alt_root in target.canonical_roots),
-                        f"{target.framework}.{suffix}",
-                        suffix.split(".")[-1],
-                    ]
-                )
-
-        for cand in candidates:
+        for cand in self._candidate_endpoint_keys(target, endpoint):
             if cand in ref_map:
                 return ref_map[cand]
 
@@ -1086,20 +1158,7 @@ class SnapshotGroundingEngine:
         self.get_valid_endpoints(backend_name)
         item_map: dict[str, dict[str, AttributeValue]] = self._endpoint_item_cache.get(backend_name, {})
 
-        candidates: list[str] = [endpoint]
-        for root in target.canonical_roots:
-            if endpoint.startswith(f"{root}."):
-                suffix: str = endpoint[len(root) + 1 :]
-                candidates.extend(
-                    [
-                        suffix,
-                        *(f"{alt_root}.{suffix}" for alt_root in target.canonical_roots),
-                        f"{target.framework}.{suffix}",
-                        suffix.split(".")[-1],
-                    ]
-                )
-
-        for cand in candidates:
+        for cand in self._candidate_endpoint_keys(target, endpoint):
             if cand in item_map:
                 return item_map[cand]
 
@@ -1118,6 +1177,10 @@ class SnapshotGroundingEngine:
         ref: ExtendedGhostRef | None = self.get_endpoint_ghost_ref(backend_name, endpoint)
         if ref is not None:
             signatures: list[list[dict[str, AttributeValue]]] = _signatures_from_ghost_ref(ref)
+            if "." not in endpoint:
+                for mref in self._method_ref_cache.get(backend_name, {}).get(endpoint, ()):
+                    if mref.api_path != ref.api_path:
+                        signatures.extend(_signatures_from_ghost_ref(mref))
             if signatures:
                 return signatures
 

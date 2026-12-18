@@ -14,6 +14,7 @@ from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph
 from ml_switcheroo_compiler.backends.cupy.profiler import CupyProfiler
 from ml_switcheroo_compiler.backends.mlx.profiler import MLXProfiler
 from ml_switcheroo_compiler.backends.pytorch.profiler import PyTorchProfiler
+from tests.fixtures.profiler_stubs import ExportedProgramStub, LegacyJitTraceStub
 from tests.testing_utils import (
     BackendArg,
     EagerBoundCallable,
@@ -173,16 +174,33 @@ def _test_pytorch_profiler_runtime_part_4(_state: _TestPytorchProfilerRuntimeSta
     """Execute part 4 of test_pytorch_profiler_runtime.
 
     Args:
-        _state: Shared test state dictionary.
+        _state (_TestPytorchProfilerRuntimeState): Shared test state dictionary.
     """
     (g_ops, profiler, torch) = (_state["g_ops"], _state["profiler"], _state["torch"])
     with patch("torch.compile", side_effect=RuntimeError("compile fail")):
         compiled_empty = profiler._compile_module(g_ops, torch.device("cpu"), input_list=[])
         assert compiled_empty is not None
-        mock_traced = MagicMock()
-        with patch.object(torch.jit, "trace", return_value=mock_traced):
+        mock_exported = MagicMock()
+        with patch.object(torch.export, "export", return_value=ExportedProgramStub(mock_exported)):
+            res_exported = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_exported["latencies"]) == 1
+            assert mock_exported.called
+        with patch.object(torch.export, "export", return_value=None):
+            res_export_non_prog = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_export_non_prog["latencies"]) == 1
+        with patch.object(torch.export, "export", side_effect=RuntimeError("export fail")):
+            res_export_fail = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_export_fail["latencies"]) == 1
+        legacy_jit_ok = LegacyJitTraceStub(traced_fn=MagicMock())
+        with patch.object(torch, "export", None), patch.object(torch, "jit", legacy_jit_ok):
             res_traced = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
             assert len(res_traced["latencies"]) == 1
+            assert legacy_jit_ok.call_count == 1
+        legacy_jit_fail = LegacyJitTraceStub(should_fail=True)
+        with patch.object(torch, "export", None), patch.object(torch, "jit", legacy_jit_fail):
+            res_trace_fail = profiler.profile_graph(g_ops, {"x": [1.0, 2.0]}, num_iters=1, warmup_iters=1)
+            assert len(res_trace_fail["latencies"]) == 1
+            assert legacy_jit_fail.call_count == 1
 
 
 def test_pytorch_profiler_runtime() -> None:

@@ -402,6 +402,23 @@ def test_pytorch_compile_aot_fallbacks() -> None:
         assert res_in is not None
 
 
+def test_pytorch_compile_aot_without_jit_trace() -> None:
+    """Verify PyTorch 2.16+ AOT fallback when torch.compile fails and torch.jit lacks trace."""
+    inp = np.array([[0.0, 1.0], [2.0, 3.0]], dtype=np.float32)
+    graph = _create_sample_graph()
+    gen = PyTorchCodeGenerator(graph)
+
+    mock_torch_216 = MagicMock(spec=["compile", "jit", "as_tensor"])
+    mock_torch_216.compile.side_effect = RuntimeError("Inductor unsupported")
+    mock_torch_216.jit = MagicMock(spec=[])
+    mock_torch_216.as_tensor.side_effect = lambda x: x
+
+    with patch.dict("sys.modules", {"torch": mock_torch_216}):
+        mod_216: TypedVariadicCallable[BackendArg] = _as_aot_fn(gen._compile_aot_impl(graph, sample_inputs=[inp]))
+        res_216 = mod_216(inp)
+        np.testing.assert_allclose(np.asarray(res_216), np.exp(inp), rtol=1e-4)
+
+
 def test_mlx_compile_aot_impl() -> None:
     """Verify MLX AOT compilation via mx.compile with raw and Tensor arguments."""
     graph = _create_sample_graph()

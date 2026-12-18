@@ -2103,3 +2103,55 @@ def test_snapshot_grounding_complete_branches(monkeypatch: pytest.MonkeyPatch) -
     _test_snapshot_grounding_complete_branches_part_6(_state)
     _test_snapshot_grounding_complete_branches_part_7(_state)
     assert len(_state) > 0
+
+
+def test_endpoint_resolution_prefers_qualified_and_shallow_root() -> None:
+    """Verify qualified paths, shallower root definitions, and unqualified method overloads resolve cleanly."""
+    from ml_switcheroo_compiler.backends.snapshot_grounding import (
+        _register_ghost_ref,
+        _should_bind_endpoint_key,
+    )
+
+    assert _should_bind_endpoint_key("diagonal", "", "numpy.diagonal")
+    assert _should_bind_endpoint_key("diagonal", "numpy.linalg.diagonal", "")
+
+    endpoints: set[str] = set()
+    item_map: dict[str, dict[str, BackendArg]] = {}
+    root_diag: dict[str, BackendArg] = {"api_path": "numpy.diagonal", "name": "diagonal"}
+    sub_diag: dict[str, BackendArg] = {"api_path": "numpy.linalg.diagonal", "name": "diagonal"}
+    sub_trace: dict[str, BackendArg] = {"api_path": "numpy.linalg.trace", "name": "trace"}
+    root_trace: dict[str, BackendArg] = {"api_path": "numpy.trace", "name": "trace"}
+
+    _extract_item_endpoints(root_diag, endpoints, item_map)
+    _extract_item_endpoints(sub_diag, endpoints, item_map)
+    assert item_map["diagonal"]["api_path"] == "numpy.diagonal"
+    assert item_map["numpy.linalg.diagonal"]["api_path"] == "numpy.linalg.diagonal"
+
+    _extract_item_endpoints(sub_trace, endpoints, item_map)
+    _extract_item_endpoints(root_trace, endpoints, item_map)
+    assert item_map["trace"]["api_path"] == "numpy.trace"
+
+    ref_endpoints: set[str] = set()
+    ref_items: dict[str, dict[str, BackendArg]] = {}
+    ref_map: dict[str, ExtendedGhostRef] = {}
+    g_root_diag = ExtendedGhostRef(name="diagonal", api_path="numpy.diagonal", kind="function")
+    g_sub_diag = ExtendedGhostRef(name="diagonal", api_path="numpy.linalg.diagonal", kind="function")
+    g_sub_trace = ExtendedGhostRef(name="trace", api_path="numpy.linalg.trace", kind="function")
+    g_root_trace = ExtendedGhostRef(name="trace", api_path="numpy.trace", kind="function")
+
+    _register_ghost_ref("numpy.diagonal", g_root_diag, ref_endpoints, ref_items, ref_map)
+    _register_ghost_ref("numpy.linalg.diagonal", g_sub_diag, ref_endpoints, ref_items, ref_map)
+    assert ref_map["diagonal"].api_path == "numpy.diagonal"
+    assert ref_map["numpy.linalg.diagonal"].api_path == "numpy.linalg.diagonal"
+
+    _register_ghost_ref("numpy.linalg.trace", g_sub_trace, ref_endpoints, ref_items, ref_map)
+    _register_ghost_ref("numpy.trace", g_root_trace, ref_endpoints, ref_items, ref_map)
+    assert ref_map["trace"].api_path == "numpy.trace"
+
+    engine = SnapshotGroundingEngine()
+    assert engine.validate_parameter_contract("numpy", "np.diagonal", 1, ["offset", "axis1", "axis2"]) == []
+    assert engine.validate_parameter_contract("numpy", "np.trace", 1, ["offset", "axis1", "axis2"]) == []
+    assert engine.validate_parameter_contract("pytorch", "index_put_", 2, ["accumulate"]) == []
+    assert engine.validate_parameter_contract("pytorch", "index_put_", 3, ["accumulate"]) == []
+    assert len(engine.validate_parameter_contract("pytorch", "index_put_", 2, ["bogus_kwarg"])) == 1
+    assert len(engine.get_endpoint_signatures("pytorch", "new_zeros")) >= 1

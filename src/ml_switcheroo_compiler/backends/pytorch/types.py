@@ -4,14 +4,71 @@ from __future__ import annotations
 
 import importlib
 import types
+import typing
+from collections.abc import Sequence
 
-from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_float
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand, coerce_float
 from ml_switcheroo_compiler.backends.protocols import BackendModuleProtocol, adapt_backend_module
 
 try:
     torch: types.ModuleType | BackendModuleProtocol | None = importlib.import_module("torch")
 except ImportError:
     torch = None
+
+
+@typing.runtime_checkable
+class TorchExportedProgramProtocol(typing.Protocol):
+    """Structural protocol for a ``torch.export.ExportedProgram`` container."""
+
+    def module(self) -> BackendArg:
+        """Materialize an executable FX ``GraphModule`` callable from the exported program.
+
+        Returns:
+            BackendArg: Executable FX ``GraphModule`` callable.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class TorchExportNamespaceProtocol(typing.Protocol):
+    """Structural protocol for the ``torch.export`` namespace (PyTorch 2.1+)."""
+
+    def export(
+        self,
+        mod: BackendOperand,
+        args: tuple[BackendArg, ...],
+    ) -> TorchExportedProgramProtocol:
+        """Trace ``mod`` ahead-of-time with ``args`` into an ``ExportedProgram``.
+
+        Args:
+            mod (BackendOperand): ``torch.nn.Module`` instance to export.
+            args (tuple[BackendArg, ...]): Example positional tensor inputs.
+
+        Returns:
+            TorchExportedProgramProtocol: Exported program container.
+        """
+        ...
+
+
+@typing.runtime_checkable
+class TorchJitTraceNamespaceProtocol(typing.Protocol):
+    """Structural protocol for legacy ``torch.jit`` namespaces exposing ``trace`` (PyTorch <= 2.15)."""
+
+    def trace(
+        self,
+        func: BackendOperand,
+        example_inputs: Sequence[BackendArg],
+    ) -> BackendArg:
+        """Trace ``func`` with ``example_inputs`` via legacy TorchScript.
+
+        Args:
+            func (BackendOperand): Module or callable to trace.
+            example_inputs (Sequence[BackendArg]): Example positional tensor inputs.
+
+        Returns:
+            BackendArg: Traced callable module.
+        """
+        ...
 
 
 def zeros(cls: type | None, shape: tuple[int, ...]) -> BackendArg:

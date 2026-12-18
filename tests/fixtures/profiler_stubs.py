@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import pytest
 
+from ml_switcheroo_compiler.backends.eager_registry import BackendArg, BackendOperand, require_callable
 from tests.fixtures.backend_stubs import (
     _MockJaxArray,
     _MockNNLinear,
@@ -12,6 +15,66 @@ from tests.fixtures.backend_stubs import (
     _MockTorchDevice,
     _MockTorchTensor,
 )
+
+
+class ExportedProgramStub:
+    """Typed ``torch.export.ExportedProgram`` test double exposing ``module()``."""
+
+    def __init__(self, exported_fn: BackendArg) -> None:
+        """Initialize exported program wrapper around ``exported_fn``.
+
+        Args:
+            exported_fn (BackendArg): Executable callable returned by ``module()``.
+        """
+        self._exported_fn: BackendArg = exported_fn
+
+    def module(self) -> BackendArg:
+        """Return the wrapped executable graph callable.
+
+        Returns:
+            BackendArg: Wrapped executable callable.
+        """
+        return self._exported_fn
+
+
+class LegacyJitTraceStub:
+    """Typed legacy ``torch.jit`` test double implementing ``trace`` for fallback verification."""
+
+    def __init__(self, traced_fn: BackendArg = None, should_fail: bool = False) -> None:
+        """Initialize legacy TorchScript trace stub behavior.
+
+        Args:
+            traced_fn (BackendArg): Callable returned when ``should_fail`` is ``False``.
+            should_fail (bool): Whether ``trace`` should raise ``RuntimeError``.
+        """
+        self._traced_fn: BackendArg = traced_fn
+        self._should_fail: bool = should_fail
+        self.call_count: int = 0
+
+    def trace(
+        self,
+        func: BackendOperand,
+        example_inputs: Sequence[BackendArg],
+    ) -> BackendArg:
+        """Simulate legacy ``torch.jit.trace`` execution or failure.
+
+        Args:
+            func (BackendOperand): Module or callable being traced.
+            example_inputs (Sequence[BackendArg]): Example positional tensor inputs.
+
+        Returns:
+            BackendArg: Configured traced callable or ``func``.
+
+        Raises:
+            RuntimeError: If ``self._should_fail`` is ``True``.
+        """
+        self.call_count += 1
+        _ = example_inputs
+        if self._should_fail:
+            raise RuntimeError("trace fail")
+        if self._traced_fn is not None:
+            return self._traced_fn
+        return require_callable(func)
 
 
 def _install_torch_stub(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,13 +136,16 @@ def _install_torch_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_torch.backends.mps.is_available.return_value = False
     mock_torch.mps.is_available.return_value = False
     mock_torch.compile.side_effect = lambda m, *a, **kw: m
-    mock_torch.jit.trace.side_effect = lambda m, *a, **kw: m
+    mock_torch.export.export.side_effect = lambda m, *a, **kw: ExportedProgramStub(m)
+    mock_torch.jit = MagicMock(spec=[])
     mock_torch.distributed.is_available.return_value = False
     mock_torch.distributed.is_initialized.return_value = False
     for mod_name, mod_obj in (
         ("torch", mock_torch),
         ("torch.nn", mock_torch.nn),
         ("torch.nn.functional", mock_torch.nn.functional),
+        ("torch.export", mock_torch.export),
+        ("torch.jit", mock_torch.jit),
         ("torch.distributed", mock_torch.distributed),
         ("torch.fft", mock_torch.fft),
         ("torch.linalg", mock_torch.linalg),
