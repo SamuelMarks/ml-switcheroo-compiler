@@ -1,4 +1,0 @@
-min_scalar_type:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

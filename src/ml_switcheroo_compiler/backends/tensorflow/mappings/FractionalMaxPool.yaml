@@ -1,6 +1,0 @@
-operation: FractionalMaxPool
-backend: tensorflow
-target_api: tf.nn.fractional_max_pool
-ast_template: '{out} = tf.nn.fractional_max_pool({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

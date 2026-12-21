@@ -1,6 +1,0 @@
-operation: Sum
-backend: numpy
-target_api: ''
-ast_template: np.sum
-kwarg_map: {}
-dtype_overrides: {}

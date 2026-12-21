@@ -25,7 +25,7 @@ from ml_switcheroo_compiler.core.errors import CompilerDomainError, FrontendLift
 from ml_switcheroo_compiler.ir.core import ensure_attr_val, ensure_attrs
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "transpilation_rules.yaml")
-_CONFIG = load_transpiler_config(_CONFIG_PATH)
+_CONFIG = load_transpiler_config()
 
 
 class ASTToIRVisitor(cst.CSTVisitor):

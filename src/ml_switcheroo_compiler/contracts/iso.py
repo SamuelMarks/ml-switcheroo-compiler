@@ -1,4 +1,4 @@
-"""Fallible isomorphism (`CheckedIso`) witnesses, combinators, and algebraic round-trip laws."""
+"""Fallible isomorphism (`CheckedIso`) witnesses unified atop Tier-0 `PartialIso`."""
 
 from __future__ import annotations
 
@@ -13,10 +13,17 @@ from ml_switcheroo_ir import (
     Err,
     Invalid,
     NonEmpty,
-    Ok,
     Result,
     Valid,
     Validation,
+)
+from ml_switcheroo_types import (
+    PartialIso,
+    codec_to_partial_iso,
+    compose_partial_iso,
+    identity_partial_iso,
+    invert_partial_iso,
+    verify_partial_iso_laws,
 )
 
 from ml_switcheroo_compiler.core.errors import (
@@ -44,30 +51,39 @@ class CheckedIso(typing.Generic[A, B]):
     to_target: Callable[[A], Result[CompilerDomainError, B]]
     from_target: Callable[[B], Result[CompilerDomainError, A]]
 
+    def to_partial_iso(self) -> PartialIso[A, B, CompilerDomainError]:
+        """Project this `CheckedIso[A, B]` into a Tier-0 `PartialIso[A, B, CompilerDomainError]`.
+
+        Returns:
+            PartialIso[A, B, CompilerDomainError]: Equivalent Tier-0 partial isomorphism witness.
+        """
+        return PartialIso(forward=self.to_target, backward=self.from_target)
+
+    @staticmethod
+    def from_partial_iso(partial: PartialIso[A, B, CompilerDomainError]) -> CheckedIso[A, B]:
+        """Lift a Tier-0 `PartialIso[A, B, CompilerDomainError]` into a `CheckedIso[A, B]`.
+
+        Args:
+            partial (PartialIso[A, B, CompilerDomainError]): Tier-0 partial isomorphism witness.
+
+        Returns:
+            CheckedIso[A, B]: Wrapped compiler `CheckedIso`.
+        """
+        return CheckedIso(to_target=partial.forward, from_target=partial.backward)
+
 
 def identity_checked_iso() -> CheckedIso[A, A]:
-    """Construct the identity `CheckedIso[A, A]` witness.
+    """Construct the identity `CheckedIso[A, A]` witness via Tier-0 `identity_partial_iso`.
 
     Returns:
         CheckedIso[A, A]: Identity isomorphism returning `Ok(val)` in both directions.
     """
-
-    def _id(val: A) -> Result[CompilerDomainError, A]:
-        """Return `Ok(val)` unchanged.
-
-        Args:
-            val (A): Input domain value.
-
-        Returns:
-            Result[CompilerDomainError, A]: Wrapped `Ok(val)`.
-        """
-        return Ok(val)
-
-    return CheckedIso(to_target=_id, from_target=_id)
+    base: PartialIso[A, A, CompilerDomainError] = identity_partial_iso()
+    return CheckedIso.from_partial_iso(base)
 
 
 def invert_checked_iso(iso: CheckedIso[A, B]) -> CheckedIso[B, A]:
-    """Swap forward and inverse arrows of `iso` to form `CheckedIso[B, A]`.
+    """Swap forward and inverse arrows of `iso` via Tier-0 `invert_partial_iso`.
 
     Args:
         iso (CheckedIso[A, B]): Original isomorphism witness.
@@ -75,14 +91,14 @@ def invert_checked_iso(iso: CheckedIso[A, B]) -> CheckedIso[B, A]:
     Returns:
         CheckedIso[B, A]: Inverted isomorphism witness.
     """
-    return CheckedIso(to_target=iso.from_target, from_target=iso.to_target)
+    return CheckedIso.from_partial_iso(invert_partial_iso(iso.to_partial_iso()))
 
 
 def compose_checked_iso(
     first: CheckedIso[A, B],
     second: CheckedIso[B, C],
 ) -> CheckedIso[A, C]:
-    """Compose `CheckedIso[A, B]` and `CheckedIso[B, C]` into `CheckedIso[A, C]`.
+    """Compose `CheckedIso[A, B]` and `CheckedIso[B, C]` via Tier-0 `compose_partial_iso`.
 
     Args:
         first (CheckedIso[A, B]): Left isomorphism `A <-> B`.
@@ -91,74 +107,32 @@ def compose_checked_iso(
     Returns:
         CheckedIso[A, C]: Composed isomorphism `A <-> C`.
     """
+    return CheckedIso.from_partial_iso(compose_partial_iso(first.to_partial_iso(), second.to_partial_iso()))
 
-    def _fwd(val_a: A) -> Result[CompilerDomainError, C]:
-        """Map `A -> B -> C` monadically over `Result`.
 
-        Args:
-            val_a (A): Source value in `A`.
+def _lift_codec_error(err: CodecError) -> CompilerDomainError:
+    """Wrap a Tier-0/Tier-1 `CodecError` into an `ArchiveCodecFault` (`CompilerDomainError`).
 
-        Returns:
-            Result[CompilerDomainError, C]: Mapped value in `C` or first `CompilerDomainError`.
-        """
-        mid = first.to_target(val_a)
-        if isinstance(mid, Err):
-            return mid
-        return second.to_target(mid.value)
+    Args:
+        err (CodecError): Wire codec error from `Codec.decode`.
 
-    def _bwd(val_c: C) -> Result[CompilerDomainError, A]:
-        """Map `C -> B -> A` monadically over `Result`.
-
-        Args:
-            val_c (C): Target value in `C`.
-
-        Returns:
-            Result[CompilerDomainError, A]: Reconstructed value in `A` or first `CompilerDomainError`.
-        """
-        mid = second.from_target(val_c)
-        if isinstance(mid, Err):
-            return mid
-        return first.from_target(mid.value)
-
-    return CheckedIso(to_target=_fwd, from_target=_bwd)
+    Returns:
+        CompilerDomainError: Wrapped `ArchiveCodecFault` variant.
+    """
+    return ArchiveCodecFault(err)
 
 
 def codec_to_checked_iso(codec: Codec[WireT, A]) -> CheckedIso[A, WireT]:
-    """Lift a Tier-1 `Codec[WireT, A]` into a `CheckedIso[A, WireT]`.
+    """Lift a Tier-0/Tier-1 `Codec[WireT, A]` into a `CheckedIso[A, WireT]` via `codec_to_partial_iso`.
 
     Args:
-        codec (Codec[WireT, A]): Bidirectional Tier-1 codec with total `encode` and `CodecError` `decode`.
+        codec (Codec[WireT, A]): Bidirectional codec with total `encode` and `CodecError` `decode`.
 
     Returns:
         CheckedIso[A, WireT]: Isomorphism lifting `CodecError` into `ArchiveCodecFault`.
     """
-
-    def _encode_ok(val: A) -> Result[CompilerDomainError, WireT]:
-        """Encode `val` via `codec.encode` wrapped in `Ok`.
-
-        Args:
-            val (A): Domain value to encode.
-
-        Returns:
-            Result[CompilerDomainError, WireT]: Always `Ok(encoded)`.
-        """
-        return Ok(codec.encode(val))
-
-    def _decode_domain(wire: WireT) -> Result[CompilerDomainError, A]:
-        """Decode `wire` via `codec.decode`, lifting `CodecError` to `ArchiveCodecFault`.
-
-        Args:
-            wire (WireT): Encoded wire value.
-
-        Returns:
-            Result[CompilerDomainError, A]: Decoded domain value or `Err(ArchiveCodecFault)`.
-        """
-        decoded: Result[CodecError, A] = codec.decode(wire)
-        if isinstance(decoded, Err):
-            return Err(ArchiveCodecFault(decoded.error))
-        return Ok(decoded.value)
-
-    return CheckedIso(to_target=_encode_ok, from_target=_decode_domain)
+    wire_to_domain = codec_to_partial_iso(codec, _lift_codec_error)
+    return CheckedIso.from_partial_iso(invert_partial_iso(wire_to_domain))
 
 
 def _check_left_roundtrip(
@@ -242,9 +216,15 @@ def verify_checked_iso_laws(
 
 __all__ = [
     "CheckedIso",
+    "PartialIso",
     "codec_to_checked_iso",
+    "codec_to_partial_iso",
     "compose_checked_iso",
+    "compose_partial_iso",
     "identity_checked_iso",
+    "identity_partial_iso",
     "invert_checked_iso",
+    "invert_partial_iso",
     "verify_checked_iso_laws",
+    "verify_partial_iso_laws",
 ]

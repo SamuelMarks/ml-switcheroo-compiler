@@ -21,9 +21,8 @@ if typing.TYPE_CHECKING:
 
 def test_load_from_config() -> None:
     """Test function test_load_from_config."""
+    import json
     from unittest.mock import mock_open, patch
-
-    import yaml
 
     from ml_switcheroo_compiler.transforms.pass_manager import PassManager
 
@@ -32,7 +31,7 @@ def test_load_from_config() -> None:
         with patch(
             "builtins.open",
             mock_open(
-                read_data=yaml.dump(
+                read_data=json.dumps(
                     {
                         "execution_order": ["dead_code_elimination", "invalid_pass_name"],
                         "cost_model": {
@@ -264,9 +263,8 @@ def test_pass_pipeline_load_and_prerequisites() -> None:
 
 def test_pass_pipeline_missing_prerequisite_raises() -> None:
     """Test function test_pass_pipeline_missing_prerequisite_raises."""
+    import json
     import tempfile
-
-    import yaml
 
     invalid_pipeline = {
         "execution_order": ["pass_b", "pass_a"],
@@ -274,7 +272,7 @@ def test_pass_pipeline_missing_prerequisite_raises() -> None:
         "prerequisites": {"pass_b": ["pass_a"]},
     }
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump(invalid_pipeline, f)
+        json.dump(invalid_pipeline, f)
         temp_path = f.name
     pm = PassManager()
     with pytest.raises(CompilationError, match="Pass 'pass_b' requires prerequisite 'pass_a'"):
@@ -312,9 +310,8 @@ def test_pass_manager_cyclic_oscillation_detection_and_rollback() -> None:
 
 def test_pass_manager_coverage_branches() -> None:
     """Test remaining branch coverage in pass_manager.py."""
+    import json
     import tempfile
-
-    import yaml
 
     from ml_switcheroo_compiler.transforms.pass_manager import _restore_graph, _snapshot_graph
 
@@ -348,13 +345,13 @@ def test_pass_manager_coverage_branches() -> None:
     assert lg.inputs == ["in1"]
     assert lg.outputs == ["out1"]
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump({"execution_order": ["dead_code_elimination"]}, f)
+        json.dump({"execution_order": ["dead_code_elimination"]}, f)
         temp_plain = f.name
     pm_plain = PassManager()
     pm_plain.load_from_config(config_path=temp_plain)
     assert "dead_code_elimination" in pm_plain.pass_names
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump({"other_key": 123}, f)
+        json.dump({"other_key": 123}, f)
         temp_other = f.name
     pm_other = PassManager()
     pm_other.load_from_config(config_path=temp_other)

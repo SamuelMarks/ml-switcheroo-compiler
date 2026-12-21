@@ -26,7 +26,6 @@ from ml_switcheroo_compiler.backends.edge.wasm_simd.config_models import (
     WasmTemplatesConfig,
 )
 from ml_switcheroo_compiler.core.errors import describe_type_name
-from tests.testing_utils import get_module_file
 
 if typing.TYPE_CHECKING:
     pass
@@ -164,15 +163,24 @@ def test_onnx_and_stablehlo_config_models() -> None:
     assert "dot_general" in sh_schema.lowering_rules
 
 
-def test_edge_webrtc_collectives_config_explicit_path() -> None:
-    """Test load_webrtc_collectives with an explicit path argument."""
+def test_edge_webrtc_collectives_config_explicit_path(tmp_path: Path) -> None:
+    """Test load_webrtc_collectives with an explicit path argument.
+
+    Args:
+        tmp_path (Path): Pytest temporary path fixture.
+    """
+    import json
     import os
 
-    import ml_switcheroo_compiler.backends.edge.config_models as cm
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
     from ml_switcheroo_compiler.backends.edge.config_models import load_webrtc_collectives
 
-    real_path = os.path.join(os.path.dirname(get_module_file(cm)), "webrtc_collectives.yaml")
-    cfg = load_webrtc_collectives(path=real_path)
+    custom_path = tmp_path / "webrtc_collectives.yaml"
+    custom_path.write_text(
+        json.dumps(get_manifest_nested_dict("edge_schemas", "edge", "webrtc_collectives")),
+        encoding="utf-8",
+    )
+    cfg = load_webrtc_collectives(path=os.fspath(custom_path))
     assert describe_type_name(cfg) == "WebrtcCollectivesConfig"
 
 
@@ -262,9 +270,8 @@ def test_load_edge_control_flow_templates(tmp_path: Path) -> None:
     Args:
         tmp_path (Path): Pytest temporary path fixture.
     """
+    import json
     import os
-
-    import yaml
 
     from ml_switcheroo_compiler.backends.edge.config_models import (
         EdgeControlFlowTemplatesConfig,
@@ -281,7 +288,7 @@ def test_load_edge_control_flow_templates(tmp_path: Path) -> None:
     }
     file_path = os.path.join(str(tmp_path), "control_flow.yaml")
     with open(file_path, "w", encoding="utf-8") as f:
-        yaml.dump(data, f)
+        json.dump(data, f)
 
     loaded = load_edge_control_flow_templates(file_path)
     assert isinstance(loaded, EdgeControlFlowTemplatesConfig)

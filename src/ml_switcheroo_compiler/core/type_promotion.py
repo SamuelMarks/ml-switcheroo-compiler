@@ -7,9 +7,9 @@ import enum
 import os
 from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import BoundedLattice, Eq, Err, HashableWitness, Monoid, Ok, Pretty, Result, Semigroup
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, read_structured_file
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.dtype import DType, parse_dtype_result
 from ml_switcheroo_compiler.core.errors import DTypePromotionError
@@ -19,12 +19,15 @@ _PROMOTION_LATTICE = _PROMOTION_TABLE
 
 
 def _load_declarative_promotion_lattice() -> None:
-    """Load declarative type promotion rules from ``type_promotion_rules.yaml`` as single source of truth."""
-    yaml_path = os.path.join(os.path.dirname(__file__), "..", "ops", "type_promotion_rules.yaml")
-    if not os.path.exists(yaml_path):
+    """Load declarative type promotion rules from `type_promotion_rules` manifest or disk override."""
+    yaml_path = os.path.join(os.path.dirname(__file__), "type_promotion_rules.yaml")
+    if os.path.exists(yaml_path):
+        parsed = read_structured_file(yaml_path)
+        data = dict(parsed) if isinstance(parsed, Mapping) else {}
+    else:
+        data = get_manifest_dict("type_promotion_rules")
+    if not data:
         return
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
     lattice = data.get("lattice", {})
     if not isinstance(lattice, Mapping):
         return

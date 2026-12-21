@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import runpy
 import sys
@@ -10,7 +11,6 @@ import typing
 from unittest.mock import MagicMock, patch
 
 import pytest
-import yaml
 
 from ml_switcheroo_compiler.backends.snapshot_grounding import (
     SnapshotGroundingEngine,
@@ -109,12 +109,12 @@ def test_validate_backend_mappings_parameters_synthetic() -> None:
             }
         }
         with open(f_mixed, "w", encoding="utf-8") as f:
-            yaml.dump(mixed_data, f)
+            json.dump(mixed_data, f)
 
         # 4. Other backend for filter check
         f_other: str = os.path.join(other_dir, "other.yaml")
         with open(f_other, "w", encoding="utf-8") as f:
-            yaml.dump({"operations": {}}, f)
+            json.dump({"operations": {}}, f)
 
         all_files: list[str] = [f_non_dict, f_ops_not_dict, f_mixed, f_other]
         real_relpath = os.path.relpath
@@ -189,12 +189,12 @@ def test_validate_op_definitions_parameters_synthetic() -> None:
             },
         }
         with open(f_mixed, "w", encoding="utf-8") as f:
-            yaml.dump(mixed_data, f)
+            json.dump(mixed_data, f)
 
         # 4. Target in engine config targets but var_spec is not a dict
         f_not_dict_spec: str = os.path.join(tmp_dir, "NotDictSpec.yaml")
         with open(f_not_dict_spec, "w", encoding="utf-8") as f:
-            yaml.dump({"variants": {"pytorch": "invalid_spec_string"}}, f)
+            json.dump({"variants": {"pytorch": "invalid_spec_string"}}, f)
 
         all_files: list[str] = [f_non_dict, f_no_variants, f_mixed, f_not_dict_spec]
 

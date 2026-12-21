@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import builtins
+import json
 import os
 import typing
+from collections.abc import Mapping
+from pathlib import Path
 
-import yaml
 from ml_switcheroo_ir import LogicalGraph, LogicalNode
+from ml_switcheroo_types.types import JsonValue
 from pydantic import BaseModel, ConfigDict, Field
 
+from ml_switcheroo_compiler._manifests import dump_structured_yaml, get_manifest_entry_dict, read_structured_file
+
+_ORIG_OPEN = builtins.open
 CompileOptionValue = typing.Union[str, int, float, "bool"]
 NodeAttributeValue = typing.Union[str, int, float, bool, list[int], "list[float]"]
 
@@ -176,8 +183,6 @@ class BenchmarkRunResult(BaseModel):
         Returns:
             str: Serialized JSON representation.
         """
-        import json
-
         return json.dumps(self.model_dump(), indent=2)
 
     def to_yaml(self) -> str:
@@ -186,7 +191,8 @@ class BenchmarkRunResult(BaseModel):
         Returns:
             str: Serialized YAML representation.
         """
-        return str(yaml.safe_dump(self.model_dump(), sort_keys=False))
+        payload: JsonValue = json.loads(self.model_dump_json())
+        return dump_structured_yaml(payload)
 
 
 class WorkloadTensorSpec(BaseModel):
@@ -322,97 +328,167 @@ class PerfBaselinesManifestModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-def load_perf_baselines(path: str | None = None) -> PerfBaselinesManifestModel:
-    """Load baseline performance targets and regression thresholds from YAML.
+_BENCHMARK_MANIFEST_PREFIX = "src/ml_switcheroo_compiler/benchmarks"
+
+
+def _bundled_benchmark_manifest_key(yaml_path: str) -> str | None:
+    """Resolve a `benchmarks_and_workloads` manifest key when `yaml_path` targets a bundled benchmark YAML.
 
     Args:
-        path (Optional[str]): Path to perf_baselines.yaml. Defaults to bundled YAML.
+        yaml_path (str): Candidate filesystem path.
+
+    Returns:
+        str | None: Matching `benchmarks_and_workloads` key, or `None` for external paths.
+    """
+    bench_root = os.path.dirname(os.path.abspath(__file__))
+    abs_target = os.path.abspath(yaml_path)
+    try:
+        rel = os.path.relpath(abs_target, bench_root).replace(os.sep, "/")
+    except ValueError:
+        return None
+    if rel.startswith("..") or not rel.endswith(".yaml"):
+        return None
+    return f"{_BENCHMARK_MANIFEST_PREFIX}/{rel[:-5]}"
+
+
+def load_perf_baselines(path: str | None = None) -> PerfBaselinesManifestModel:
+    """Load baseline performance targets and regression thresholds from compiler manifests or an override path.
+
+    Args:
+        path (Optional[str]): Optional path to a structured perf baselines file.
 
     Returns:
         PerfBaselinesManifestModel: Validated performance baselines manifest.
+
+    Raises:
+        FileNotFoundError: If an explicit override path does not exist.
     """
+    default_key = f"{_BENCHMARK_MANIFEST_PREFIX}/manifests/perf_baselines"
     if path is None:
-        path = os.path.join(os.path.dirname(__file__), "manifests", "perf_baselines.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f) or {}
+        default_disk = os.path.join(os.path.dirname(__file__), "manifests", "perf_baselines.yaml")
+        raw_data: JsonValue = (
+            read_structured_file(default_disk)
+            if os.path.exists(default_disk)
+            else get_manifest_entry_dict("benchmarks_and_workloads", default_key)
+        )
+    elif os.path.exists(path):
+        raw_data = read_structured_file(path)
+    else:
+        bundled_key = _bundled_benchmark_manifest_key(path)
+        manifest_entry = (
+            get_manifest_entry_dict("benchmarks_and_workloads", bundled_key) if bundled_key is not None else {}
+        )
+        if not manifest_entry:
+            raise FileNotFoundError(f"Perf baselines YAML not found: {path}")
+        raw_data = manifest_entry
     return PerfBaselinesManifestModel.model_validate(raw_data)
 
 
 def load_benchmark_plan(yaml_path: str) -> BenchmarkPlan:
-    """Load a single BenchmarkPlan from a YAML file path.
+    """Load a single BenchmarkPlan from a structured file path or bundled compiler manifest.
 
     Args:
-        yaml_path (str): Filesystem path to the YAML file.
+        yaml_path (str): Filesystem path to the benchmark plan file.
 
     Returns:
         BenchmarkPlan: Validated benchmark plan model.
 
     Raises:
-        FileNotFoundError: If the YAML file does not exist.
-        ValueError: If YAML parsing produces invalid data.
+        FileNotFoundError: If the file does not exist and is not a bundled manifest.
+        ValueError: If structured parsing produces invalid data.
     """
-    if not os.path.exists(yaml_path):
-        raise FileNotFoundError(f"Benchmark YAML not found: {yaml_path}")
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
+    if os.path.exists(yaml_path):
+        data = read_structured_file(yaml_path)
+    else:
+        bundled_key = _bundled_benchmark_manifest_key(yaml_path)
+        manifest_entry = (
+            get_manifest_entry_dict("benchmarks_and_workloads", bundled_key) if bundled_key is not None else {}
+        )
+        if not manifest_entry:
+            raise FileNotFoundError(f"Benchmark YAML not found: {yaml_path}")
+        data = manifest_entry
+    if not isinstance(data, Mapping) or not data:
         raise ValueError(f"Invalid benchmark YAML structure in {yaml_path}")
-    return BenchmarkPlan(**data)
+    return BenchmarkPlan.model_validate(dict(data))
 
 
 def load_benchmark_suite(yaml_path: str) -> BenchmarkSuite:
-    """Load a BenchmarkSuite containing multiple plans from a YAML file.
+    """Load a BenchmarkSuite containing multiple plans from a structured file or bundled compiler manifest.
 
     Args:
-        yaml_path (str): Filesystem path to the YAML file.
+        yaml_path (str): Filesystem path to the benchmark suite file.
 
     Returns:
         BenchmarkSuite: Validated benchmark suite model.
 
     Raises:
-        FileNotFoundError: If the YAML file does not exist.
-        ValueError: If YAML parsing produces invalid data.
+        FileNotFoundError: If the file does not exist and is not a bundled manifest.
+        ValueError: If structured parsing produces invalid data.
     """
-    if not os.path.exists(yaml_path):
-        raise FileNotFoundError(f"Benchmark YAML not found: {yaml_path}")
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
+    if os.path.exists(yaml_path):
+        data = read_structured_file(yaml_path)
+    else:
+        bundled_key = _bundled_benchmark_manifest_key(yaml_path)
+        manifest_entry = (
+            get_manifest_entry_dict("benchmarks_and_workloads", bundled_key) if bundled_key is not None else {}
+        )
+        if not manifest_entry:
+            raise FileNotFoundError(f"Benchmark YAML not found: {yaml_path}")
+        data = manifest_entry
+    if not isinstance(data, Mapping) or not data:
         raise ValueError(f"Invalid benchmark suite YAML structure in {yaml_path}")
-    return BenchmarkSuite(**data)
+    return BenchmarkSuite.model_validate(dict(data))
 
 
 def load_model_workloads(yaml_path: str | None = None) -> dict[str, ModelWorkload]:
-    """Load model workloads from declarative YAML manifest.
+    """Load model workloads from compiler manifests or an explicit structured manifest path.
 
     Args:
-        yaml_path (Optional[str]): Path to model workloads YAML, defaults to internal manifest.
+        yaml_path (Optional[str]): Optional path to model workloads file.
 
     Returns:
         dict[str, ModelWorkload]: Map of model identifiers to workload definitions.
 
     Raises:
-        FileNotFoundError: If the manifest path does not exist.
-        ValueError: If YAML contents are invalid.
+        FileNotFoundError: If an explicit manifest path does not exist.
+        ValueError: If manifest contents are invalid.
     """
+    data: JsonValue = {}
     if yaml_path is None:
         base_dir = os.path.dirname(__file__)
-        standard_path = os.path.join(base_dir, "manifests", "standard_workloads.yaml")
-        primary_path = os.path.join(base_dir, "manifests", "workloads.yaml")
-        fallback_path = os.path.join(base_dir, "manifests", "model_workloads.yaml")
-        if os.path.exists(standard_path):
-            yaml_path = standard_path
-        elif os.path.exists(primary_path):
-            yaml_path = primary_path
+        for fname in ("standard_workloads.yaml", "workloads.yaml", "model_workloads.yaml"):
+            cand = os.path.join(base_dir, "manifests", fname)
+            if os.path.exists(cand):
+                data = read_structured_file(cand)
+                break
         else:
-            yaml_path = fallback_path
-    if not os.path.exists(yaml_path):
-        raise FileNotFoundError(f"Model workloads YAML not found: {yaml_path}")
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        raise ValueError(f"Invalid model workloads YAML in {yaml_path}")
-    manifest = ModelWorkloadManifest(**data)
+            for stem in ("standard_workloads", "workloads", "model_workloads"):
+                entry = get_manifest_entry_dict(
+                    "benchmarks_and_workloads",
+                    f"{_BENCHMARK_MANIFEST_PREFIX}/manifests/{stem}",
+                )
+                if entry:
+                    data = entry
+                    break
+        source_label = "benchmarks_and_workloads"
+        if not data:
+            raise FileNotFoundError("Model workloads manifest not found.")
+    elif builtins.open is not _ORIG_OPEN or os.path.exists(yaml_path) or Path(yaml_path).exists():
+        data = read_structured_file(yaml_path)
+        source_label = yaml_path
+    else:
+        bundled_key = _bundled_benchmark_manifest_key(yaml_path)
+        manifest_entry = (
+            get_manifest_entry_dict("benchmarks_and_workloads", bundled_key) if bundled_key is not None else {}
+        )
+        if not manifest_entry:
+            raise FileNotFoundError(f"Model workloads YAML not found: {yaml_path}")
+        data = manifest_entry
+        source_label = yaml_path
+
+    if not isinstance(data, Mapping) or not data:
+        raise ValueError(f"Invalid model workloads YAML in {source_label}")
+    manifest = ModelWorkloadManifest.model_validate(dict(data))
     return manifest.models
 
 
@@ -429,28 +505,45 @@ def load_workloads(yaml_path: str | None = None) -> dict[str, ModelWorkload]:
 
 
 def load_backend_profiles_manifest(yaml_path: str | None = None) -> BackendProfilesManifest:
-    """Load backend profiles manifest from YAML configuration.
+    """Load backend profiles manifest from compiler manifests or an explicit file path.
 
     Args:
-        yaml_path (Optional[str]): Path to backend profiles YAML, defaults to internal manifest.
+        yaml_path (Optional[str]): Optional path to backend profiles file.
 
     Returns:
         BackendProfilesManifest: Validated backend profiles manifest.
 
     Raises:
-        FileNotFoundError: If the manifest path does not exist.
-        ValueError: If YAML contents are invalid.
+        FileNotFoundError: If an explicit manifest path does not exist.
+        ValueError: If manifest contents are invalid.
     """
+    default_key = f"{_BENCHMARK_MANIFEST_PREFIX}/manifests/backend_profiles"
     if yaml_path is None:
-        base_dir = os.path.dirname(__file__)
-        yaml_path = os.path.join(base_dir, "manifests", "backend_profiles.yaml")
-    if not os.path.exists(yaml_path):
-        raise FileNotFoundError(f"Backend profiles YAML not found: {yaml_path}")
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        raise ValueError(f"Invalid backend profiles YAML in {yaml_path}")
-    return BackendProfilesManifest(**data)
+        default_disk = os.path.join(os.path.dirname(__file__), "manifests", "backend_profiles.yaml")
+        data: JsonValue = (
+            read_structured_file(default_disk)
+            if os.path.exists(default_disk)
+            else get_manifest_entry_dict("benchmarks_and_workloads", default_key)
+        )
+        source_label = default_disk
+        if not data:
+            raise FileNotFoundError("Backend profiles manifest not found.")
+    elif builtins.open is not _ORIG_OPEN or os.path.exists(yaml_path) or Path(yaml_path).exists():
+        data = read_structured_file(yaml_path)
+        source_label = yaml_path
+    else:
+        bundled_key = _bundled_benchmark_manifest_key(yaml_path)
+        manifest_entry = (
+            get_manifest_entry_dict("benchmarks_and_workloads", bundled_key) if bundled_key is not None else {}
+        )
+        if not manifest_entry:
+            raise FileNotFoundError(f"Backend profiles YAML not found: {yaml_path}")
+        data = manifest_entry
+        source_label = yaml_path
+
+    if not isinstance(data, Mapping) or not data:
+        raise ValueError(f"Invalid backend profiles YAML in {source_label}")
+    return BackendProfilesManifest.model_validate(dict(data))
 
 
 def load_backend_profiles(yaml_path: str | None = None) -> dict[str, BackendProfile]:

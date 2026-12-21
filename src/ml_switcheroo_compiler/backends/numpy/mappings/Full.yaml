@@ -1,6 +1,0 @@
-operation: Full
-backend: numpy
-target_api: ''
-ast_template: np.full
-kwarg_map: {}
-dtype_overrides: {}

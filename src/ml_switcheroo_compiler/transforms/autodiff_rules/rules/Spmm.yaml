@@ -1,5 +1,0 @@
-SpMM:
-  jvp: Add(SpMM($tangent[0], $input[1]), SpMM($input[0], $tangent[1]))
-  vjp:
-  - SpMM($cotangent, Transpose($input[1]))
-  - SpMM(Transpose($input[0]), $cotangent)

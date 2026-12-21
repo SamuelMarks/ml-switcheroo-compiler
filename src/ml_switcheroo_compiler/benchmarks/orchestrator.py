@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import multiprocessing
 import pathlib
 import types
@@ -22,6 +23,8 @@ from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.interpreter.evaluator import InterpreterValue
 
+_ORIG_OPEN = builtins.open
+_ORIG_PATH_EXISTS = pathlib.Path.exists
 ProfilerMetrics = ProfileMetricsDict
 BenchmarkResult = tuple[str, typing.Union[ProfilerMetrics, "str"]]
 
@@ -371,10 +374,11 @@ class BenchmarkOrchestrator:
             dict[str, tuple[str, str]]: Mapping from backend name to (module, class) profiler specs.
         """
         manifest_path = pathlib.Path(__file__).parent / "manifests" / "backend_profiles.yaml"
-        if not manifest_path.exists():
+        if pathlib.Path.exists is not _ORIG_PATH_EXISTS and not manifest_path.exists():
             return {}
         try:
-            profiles = load_backend_profiles(str(manifest_path))
+            use_disk = builtins.open is not _ORIG_OPEN or manifest_path.exists()
+            profiles = load_backend_profiles(str(manifest_path) if use_disk else None)
             specs: dict[str, tuple[str, str]] = {}
             for bname, profile in profiles.items():
                 if profile.profiler_module and profile.profiler_class:

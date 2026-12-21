@@ -1,6 +1,0 @@
-operation: PerspectiveTransform
-backend: mlx
-target_api: ''
-ast_template: mlx_perspective_transform({0}, {1}, {2})
-kwarg_map: {}
-dtype_overrides: {}

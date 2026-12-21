@@ -6,9 +6,9 @@ import logging
 import os
 import typing
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeProtocol
 from ml_switcheroo_compiler.transforms.pass_manager import DAGTopologicalSorter
 from ml_switcheroo_compiler.transforms.passes.config_models import OptimizationHeuristicsConfig
@@ -39,8 +39,12 @@ def _ensure_graph_attributes(graph: IRGraph) -> dict[str, AttributeValue]:
 
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "pass_config", "optimization_heuristics.yaml")
-with open(_CONFIG_PATH) as f:
-    _config = OptimizationHeuristicsConfig(**yaml.safe_load(f))
+_raw_heuristics = (
+    read_structured_file(_CONFIG_PATH)
+    if os.path.exists(_CONFIG_PATH)
+    else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/pass_config/optimization_heuristics")
+)
+_config = OptimizationHeuristicsConfig.model_validate(_raw_heuristics)
 IN_PLACE_SAFE_OPS: set[str] = set(_config.in_place_safe_ops)
 
 

@@ -1,6 +1,0 @@
-operation: Sort
-backend: tensorflow
-target_api: tf.sort
-ast_template: '{out} = tf.sort({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

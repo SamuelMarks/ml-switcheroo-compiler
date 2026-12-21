@@ -1,6 +1,0 @@
-operation: PerspectiveTransform
-backend: pytorch
-target_api: ''
-ast_template: torchvision.transforms.functional.perspective({0}, {1}, {2})
-kwarg_map: {}
-dtype_overrides: {}

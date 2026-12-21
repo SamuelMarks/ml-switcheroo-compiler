@@ -1,6 +1,0 @@
-operation: Mfcc
-backend: jax
-target_api: ''
-ast_template: jax_mfcc({0})
-kwarg_map: {}
-dtype_overrides: {}

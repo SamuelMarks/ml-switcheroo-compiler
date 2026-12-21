@@ -10,9 +10,9 @@ import typing
 import uuid
 from collections.abc import Sequence
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph, LogicalNode, Result
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_compiler.grad.config_models import (
     AutodiffRuleModel,
@@ -45,8 +45,9 @@ class SymbolicExpressionCompiler:
         """Initialize the symbolic compiler with an optional custom manifest path.
 
         Args:
-            manifest_path (str | None): Optional filesystem path to autodiff rules directory or YAML manifest.
+            manifest_path (str | None): Optional filesystem path to custom autodiff rules directory or manifest.
         """
+        self._override_manifest_path: str | None = manifest_path
         if manifest_path is None:
             manifest_path = os.path.abspath(
                 os.path.join(
@@ -59,6 +60,50 @@ class SymbolicExpressionCompiler:
         self.manifest_path: str = manifest_path
         self._manifest: AutodiffRulesManifestModel | None = None
 
+    @staticmethod
+    def _load_default_autodiff_manifest() -> AutodiffRulesManifestModel:
+        """Build the default autodiff rules manifest from `ml_ecosystem_snapshots.compiler_manifests`.
+
+        Returns:
+            AutodiffRulesManifestModel: Validated default autodiff rules manifest model.
+        """
+        domain_files = get_manifest_entry_dict("autodiff_rules", "domain_files")
+        combined_default: dict[str, dict[str, AttributeValue]] = {
+            "jvp_rules": {},
+            "vjp_rules": {},
+            "higher_order_rules": {},
+        }
+        for section in ("jvp_rules", "vjp_rules", "higher_order_rules"):
+            sec_val = domain_files.get(section)
+            if isinstance(sec_val, dict):
+                combined_default[section].update({str(k): v for k, v in sec_val.items()})
+        return AutodiffRulesManifestModel.model_validate(combined_default)
+
+    @staticmethod
+    def _load_override_autodiff_dir(dir_path: str) -> AutodiffRulesManifestModel:
+        """Load an override directory of structured autodiff rule section files.
+
+        Args:
+            dir_path (str): Directory containing section manifest files.
+
+        Returns:
+            AutodiffRulesManifestModel: Validated override autodiff rules manifest model.
+        """
+        combined_data: dict[str, dict[str, AttributeValue]] = {
+            "jvp_rules": {},
+            "vjp_rules": {},
+            "higher_order_rules": {},
+        }
+        for section in ("jvp_rules", "vjp_rules", "higher_order_rules"):
+            for ext in (".json", ".yaml"):
+                sec_file = os.path.join(dir_path, f"{section}{ext}")
+                if os.path.exists(sec_file):
+                    sec_data = read_structured_file(sec_file)
+                    if isinstance(sec_data, dict):
+                        combined_data[section].update({str(k): v for k, v in sec_data.items()})
+                    break
+        return AutodiffRulesManifestModel.model_validate(combined_data)
+
     def load_manifest(self) -> AutodiffRulesManifestModel:
         """Load and cache the declarative autodiff rules manifest.
 
@@ -66,35 +111,26 @@ class SymbolicExpressionCompiler:
             AutodiffRulesManifestModel: Validated autodiff rules manifest model.
 
         Raises:
-            FileNotFoundError: If the configured manifest path does not exist.
+            FileNotFoundError: If an explicitly configured override manifest path does not exist.
         """
         if self._manifest is not None:
+            return self._manifest
+
+        if self._override_manifest_path is None:
+            self._manifest = self._load_default_autodiff_manifest()
             return self._manifest
 
         if not os.path.exists(self.manifest_path):
             raise FileNotFoundError(f"Autodiff rules manifest not found at: {self.manifest_path}")
 
         if os.path.isdir(self.manifest_path):
-            combined_data: dict[str, dict[str, AttributeValue]] = {
-                "jvp_rules": {},
-                "vjp_rules": {},
-                "higher_order_rules": {},
-            }
-            for section in ("jvp_rules", "vjp_rules", "higher_order_rules"):
-                sec_file = os.path.join(self.manifest_path, f"{section}.yaml")
-                if os.path.exists(sec_file):
-                    with open(sec_file, encoding="utf-8") as f:
-                        sec_data = yaml.safe_load(f) or {}
-                    if isinstance(sec_data, dict):
-                        combined_data[section].update(sec_data)
-            self._manifest = AutodiffRulesManifestModel.model_validate(combined_data)
+            self._manifest = self._load_override_autodiff_dir(self.manifest_path)
             return self._manifest
 
-        with open(self.manifest_path, encoding="utf-8") as f:
-            raw_data: dict[str, str | int | float | bool | list[AttributeValue] | dict[str, AttributeValue] | None] = (
-                yaml.safe_load(f) or {}
-            )
-
+        parsed_file = read_structured_file(self.manifest_path)
+        raw_data: dict[str, AttributeValue] = (
+            {str(k): v for k, v in parsed_file.items()} if isinstance(parsed_file, dict) else {}
+        )
         self._manifest = AutodiffRulesManifestModel.model_validate(raw_data)
         return self._manifest
 

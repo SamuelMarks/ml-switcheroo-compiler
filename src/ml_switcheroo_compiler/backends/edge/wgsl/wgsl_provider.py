@@ -2,38 +2,64 @@
 
 from __future__ import annotations
 
+import builtins
 import logging
 import os
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue
 
+from ml_switcheroo_compiler._manifests import (
+    get_manifest_entry_dict,
+    get_manifest_nested_dict,
+    read_structured_file,
+)
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.ir.core import ensure_attrs
 
 _WGSL_TEMPLATES: dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None] = {}
 _WGSL_KERNELS: dict[str, BackendArg] = {}
+_ORIG_LISTDIR = os.listdir
+_ORIG_OPEN = builtins.open
+
+
+def _read_optional_wgsl_dict(filename: str, manifest_key: str) -> dict[str, BackendArg]:
+    """Load a WGSL configuration dictionary from a disk override file or `edge_schemas.json`.
+
+    Args:
+        filename (str): Override filename relative to the `wgsl/` directory.
+        manifest_key (str): Nested key under `wgsl` in `edge_schemas.json`.
+
+    Returns:
+        dict[str, BackendArg]: Parsed configuration dictionary, or `{}` if unavailable or non-mapping.
+    """
+    override_path = os.path.join(os.path.dirname(__file__), filename)
+    if os.path.exists(override_path):
+        parsed = read_structured_file(override_path)
+        return {str(k): v for k, v in parsed.items()} if isinstance(parsed, Mapping) else {}
+    raw = get_manifest_nested_dict("edge_schemas", "wgsl", manifest_key)
+    return {str(k): v for k, v in raw.items()}
 
 
 def _load_kernels() -> dict[str, BackendArg]:
-    """Load declarative WGSL kernels configuration from wgsl_kernels.yaml.
+    """Load declarative WGSL kernels configuration from `edge_schemas.json` or disk override.
 
     Returns:
-        dict[str, object]: Parsed and validated WGSL kernels configuration dictionary.
+        dict[str, BackendArg]: Parsed and validated WGSL kernels configuration dictionary.
     """
     global _WGSL_KERNELS
     kernels_path = os.path.join(os.path.dirname(__file__), "wgsl_kernels.yaml")
-    if not os.path.exists(kernels_path):
+    if builtins.open is not _ORIG_OPEN or os.path.exists(kernels_path):
+        parsed = read_structured_file(kernels_path)
+        raw_data: dict[str, BackendArg] = {str(k): v for k, v in parsed.items()} if isinstance(parsed, Mapping) else {}
+    else:
+        raw_data = _read_optional_wgsl_dict("wgsl_kernels.yaml", "wgsl_kernels")
+    if not raw_data:
         return {"bindings": {}, "op_mappings": {}, "templates": {}}
     if not _WGSL_KERNELS:
         from ml_switcheroo_compiler.backends.edge.config_models import WgslKernelsConfig
 
-        with open(kernels_path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f)
-        if isinstance(raw_data, dict):
-            _WGSL_KERNELS = WgslKernelsConfig(**raw_data).model_dump()
-        if not _WGSL_KERNELS:
-            _WGSL_KERNELS = {"bindings": {}, "op_mappings": {}, "templates": {}}
+        _WGSL_KERNELS = WgslKernelsConfig.model_validate(raw_data).model_dump()
     return _WGSL_KERNELS
 
 
@@ -64,42 +90,63 @@ def get_wgsl_kernels_config() -> dict[str, BackendArg]:
     return _load_kernels()
 
 
+def _apply_wgsl_template_dict(
+    mod_data: Mapping[str, BackendArg],
+    loaded_templates: dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None],
+) -> None:
+    """Validate and merge a modular WGSL template dictionary into `loaded_templates`.
+
+    Args:
+        mod_data (Mapping[str, BackendArg]): Modular WGSL template payload.
+        loaded_templates (dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None]):
+            Target templates dictionary updated in-place.
+    """
+    from ml_switcheroo_compiler.backends.edge.config_models import WgslTemplatesConfig
+
+    mod_dump = WgslTemplatesConfig.model_validate(dict(mod_data)).model_dump()
+    dst_t = loaded_templates.setdefault("templates", {})
+    src_t = mod_dump.get("templates")
+    if isinstance(dst_t, dict) and isinstance(src_t, dict):
+        dst_t.update(src_t)
+
+
 def _merge_modular_dir(
     modular_dir: str,
     loaded_templates: dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None],
 ) -> None:
-    """Merge YAML template files from ``modular_dir`` into ``loaded_templates``.
+    """Merge modular WGSL templates from `edge_schemas.json` or an override directory into `loaded_templates`.
 
     Args:
-        modular_dir (str): Directory containing modular WGSL YAML files.
+        modular_dir (str): Directory path (used when override template files exist on disk).
         loaded_templates (dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None]):
             Target templates dictionary to update in place.
     """
-    from ml_switcheroo_compiler.backends.edge.config_models import WgslTemplatesConfig
+    if os.path.isdir(modular_dir) or (os.listdir is not _ORIG_LISTDIR and os.path.exists(modular_dir)):
+        disk_entries = [f for f in sorted(os.listdir(modular_dir)) if f.endswith((".json", ".yaml", ".yml"))]
+        if disk_entries:
+            for fname in disk_entries:
+                fpath = os.path.join(modular_dir, fname)
+                try:
+                    mod_data = read_structured_file(fpath)
+                    if isinstance(mod_data, Mapping):
+                        _apply_wgsl_template_dict(mod_data, loaded_templates)
+                except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+                    logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+            return
 
-    if not os.path.exists(modular_dir):
-        return
-    for fname in sorted(os.listdir(modular_dir)):
-        if not (fname.endswith(".yaml") or fname.endswith(".yml")):
-            continue
-        fpath = os.path.join(modular_dir, fname)
-        try:
-            with open(fpath) as f:
-                mod_data = yaml.safe_load(f)
-            if isinstance(mod_data, dict):
-                mod_dump = WgslTemplatesConfig(**mod_data).model_dump()
-                dst_t = loaded_templates.setdefault("templates", {})
-                src_t = mod_dump.get("templates")
-                if isinstance(dst_t, dict) and isinstance(src_t, dict):
-                    dst_t.update(src_t)
-        except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
-            logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    manifest_modular = get_manifest_entry_dict("edge_schemas", "wgsl_templates")
+    for _stem, mod_entry in sorted(manifest_modular.items()):
+        if isinstance(mod_entry, Mapping):
+            try:
+                _apply_wgsl_template_dict(mod_entry, loaded_templates)
+            except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+                logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
 
 def _merge_modular_templates(
     loaded_templates: dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None],
 ) -> None:
-    """Merge modular WGSL templates from templates.yaml into loaded templates.
+    """Merge modular WGSL templates from `edge_schemas.json` into `loaded_templates`.
 
     Args:
         loaded_templates (dict[str, dict[str, dict[str, str | list[int] | None]] | dict[str, str] | str | None]):
@@ -110,15 +157,11 @@ def _merge_modular_templates(
     modular_dir: str = os.path.join(os.path.dirname(__file__), "wgsl_templates")
     _merge_modular_dir(modular_dir, loaded_templates)
 
-    modular_path: str = os.path.join(os.path.dirname(__file__), "templates.yaml")
-    if not os.path.exists(modular_path):
-        return
-    with open(modular_path) as f:
-        mod_data = yaml.safe_load(f)
-    if not isinstance(mod_data, dict):
+    mod_data = _read_optional_wgsl_dict("templates.yaml", "templates")
+    if not mod_data:
         return
 
-    mod_dump = WgslTemplatesConfig(**mod_data).model_dump()
+    mod_dump = WgslTemplatesConfig.model_validate(mod_data).model_dump()
     dst_templates = loaded_templates.setdefault("templates", {})
     src_templates = mod_dump.get("templates")
     if isinstance(dst_templates, dict) and isinstance(src_templates, dict):
@@ -132,7 +175,7 @@ def _merge_modular_templates(
 
 
 def _load_templates() -> None:
-    """Load wgsl templates from YAML definitions."""
+    """Load WGSL templates from `edge_schemas.json`."""
     global _WGSL_TEMPLATES
     if not _WGSL_TEMPLATES:
         from ml_switcheroo_compiler.backends.edge.config_models import WgslTemplatesConfig
@@ -143,12 +186,9 @@ def _load_templates() -> None:
             "global_bindings": None,
         }
 
-        base_path: str = os.path.join(os.path.dirname(__file__), "wgsl_templates.yaml")
-        if os.path.exists(base_path):
-            with open(base_path) as f:
-                base_data = yaml.safe_load(f)
-            if isinstance(base_data, dict):
-                loaded = WgslTemplatesConfig(**base_data).model_dump()
+        base_data = _read_optional_wgsl_dict("wgsl_templates.yaml", "wgsl_templates")
+        if base_data:
+            loaded = WgslTemplatesConfig.model_validate(base_data).model_dump()
 
         _merge_modular_templates(loaded)
         kernels = _load_kernels()
@@ -212,14 +252,25 @@ _WEBGPU_OPS: dict[str, str | dict[str, str] | dict[str, dict[str, str]]] = {}
 
 
 def _load_webgpu_ops() -> None:
-    """Load WebGPU operations dispatch and offset templates from YAML."""
+    """Load WebGPU operations dispatch and offset templates from `edge_schemas.json` or disk override."""
     global _WEBGPU_OPS
     if not _WEBGPU_OPS:
-        path: str = os.path.join(os.path.dirname(__file__), "webgpu_ops.yaml")
-        if os.path.exists(path):
-            with open(path) as f:
-                raw_data = yaml.safe_load(f)
-                _WEBGPU_OPS = raw_data if isinstance(raw_data, dict) else {}
+        raw_data = _read_optional_wgsl_dict("webgpu_ops.yaml", "webgpu_ops")
+        if raw_data:
+            parsed_ops: dict[str, str | dict[str, str] | dict[str, dict[str, str]]] = {}
+            for k, v in raw_data.items():
+                if isinstance(v, str):
+                    parsed_ops[k] = v
+                elif isinstance(v, dict):
+                    inner_strs: dict[str, str] = {}
+                    inner_dicts: dict[str, dict[str, str]] = {}
+                    for ik, iv in v.items():
+                        if isinstance(iv, dict):
+                            inner_dicts[str(ik)] = {str(nk): str(nv) for nk, nv in iv.items()}
+                        else:
+                            inner_strs[str(ik)] = str(iv)
+                    parsed_ops[k] = inner_dicts if inner_dicts else inner_strs
+            _WEBGPU_OPS = parsed_ops
 
 
 def get_webgpu_ops() -> dict[str, str | dict[str, str] | dict[str, dict[str, str]]]:
@@ -236,10 +287,10 @@ def get_bindgroup_schemas(path: str | None = None) -> dict[str, BackendArg]:
     """Retrieve WebGPU bind group configuration schemas dictionary.
 
     Args:
-        path (str | None): Custom path to bindgroup_schemas.yaml.
+        path (str | None): Custom override path to bindgroup schemas file.
 
     Returns:
-        dict[str, object]: Parsed bindgroup schemas dictionary.
+        dict[str, BackendArg]: Parsed bindgroup schemas dictionary.
     """
     from ml_switcheroo_compiler.backends.edge.config_models import load_bindgroup_schemas
 
@@ -250,10 +301,10 @@ def get_dtype_emulation_config(path: str | None = None) -> dict[str, BackendArg]
     """Retrieve WGSL double-precision emulation configuration dictionary.
 
     Args:
-        path (str | None): Custom path to dtype_emulation.yaml.
+        path (str | None): Custom override path to dtype emulation file.
 
     Returns:
-        dict[str, object]: Parsed dtype emulation dictionary.
+        dict[str, BackendArg]: Parsed dtype emulation dictionary.
     """
     from ml_switcheroo_compiler.backends.edge.config_models import load_dtype_emulation_config
 

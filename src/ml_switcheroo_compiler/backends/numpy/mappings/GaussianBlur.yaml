@@ -1,6 +1,0 @@
-operation: GaussianBlur
-backend: numpy
-target_api: ''
-ast_template: np_gaussian_blur({0}, {kernel_size}, {sigma}, '{padding}', '{data_format}')
-kwarg_map: {}
-dtype_overrides: {}

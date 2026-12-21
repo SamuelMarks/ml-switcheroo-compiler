@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import typing
-from unittest.mock import mock_open, patch
+from unittest.mock import patch
 
 import pytest
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
 from ml_switcheroo_compiler.transforms.autodiff_rules import autodiff_provider
@@ -142,7 +141,7 @@ def test_fallback_finite_difference_jvp() -> None:
 
 
 def test_get_autodiff_manifest_branches() -> None:
-    """Test _get_autodiff_manifest caching, missing file, and exception handling."""
+    """Test _get_autodiff_manifest caching, missing sections, and exception handling."""
     # 1. Cache hit
     from ml_switcheroo_compiler.core.shape import OpValue
 
@@ -151,77 +150,57 @@ def test_get_autodiff_manifest_branches() -> None:
     assert cached_res == "cached_manifest"
     autodiff_provider._MANIFEST_MODEL_CACHE = None
 
-    # 2. File not found
-    with patch("os.path.exists", return_value=False):
+    # 2. Missing sections in manifest
+    with patch("ml_switcheroo_compiler._manifests.get_manifest_entry_dict", return_value={}):
         assert _get_autodiff_manifest() is None
 
     # 3. Exception during loading
-    with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", side_effect=OSError("Read error")):
-            assert _get_autodiff_manifest() is None
+    with patch("ml_switcheroo_compiler._manifests.get_manifest_entry_dict", side_effect=OSError("Read error")):
+        assert _get_autodiff_manifest() is None
 
 
 def test_get_modular_rules_branches() -> None:
-    """Test _get_modular_rules caching, missing files, non-dict content, exception handling, and dict loading."""
+    """Test _get_modular_rules caching, missing sections, non-dict content, exception handling, and dict loading."""
     # 1. Cache hit
     autodiff_provider._MODULAR_RULES_CACHE = {"jvp_rules": {}, "vjp_rules": {}}
     assert _get_modular_rules() == {"jvp_rules": {}, "vjp_rules": {}}
     autodiff_provider._MODULAR_RULES_CACHE = None
 
-    # 2. File exists and raises exception
-    with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", side_effect=OSError("Read error")):
-            res = _get_modular_rules()
-            assert res == {"jvp_rules": {}, "vjp_rules": {}}
+    # 2. Manifest lookup raises exception
+    with patch("ml_switcheroo_compiler._manifests.get_manifest_entry_dict", side_effect=OSError("Read error")):
+        res = _get_modular_rules()
+        assert res == {"jvp_rules": {}, "vjp_rules": {}}
 
     autodiff_provider._MODULAR_RULES_CACHE = None
 
-    # 3. File exists for some and not for others (branch 276->269)
-    with patch("os.path.exists", side_effect=lambda p: "linalg_" in p):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"jvp_rules": {}}))):
-            res_str = _get_modular_rules()
-            assert res_str == {"jvp_rules": {}, "vjp_rules": {}}
+    # 3. Some domain entries present with non-dict or only jvp_rules
+    with patch(
+        "ml_switcheroo_compiler._manifests.get_manifest_entry_dict",
+        return_value={
+            "linalg_derivatives": {"jvp_rules": {"SampleOp": {"jvp": "$tangent[0]"}}, "vjp_rules": ["not_dict"]},
+            "nn_derivatives": ["not_a_dict"],
+            "reduction_derivatives": {"jvp_rules": ["not_dict"]},
+        },
+    ):
+        res_only_jvp = _get_modular_rules()
+        assert "SampleOp" in res_only_jvp["jvp_rules"]
+        assert res_only_jvp["vjp_rules"] == {}
 
     autodiff_provider._MODULAR_RULES_CACHE = None
 
-    # 3b. File exists with non-dict content (branch 280->269)
-    with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=yaml.dump(["not", "a", "dict"]))):
-            res_nondict = _get_modular_rules()
-            assert res_nondict == {"jvp_rules": {}, "vjp_rules": {}}
-
-    autodiff_provider._MODULAR_RULES_CACHE = None
-
-    # 4. File exists with dict but without vjp_rules (branch 280->269)
-    with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=yaml.dump(["not", "a", "dict"]))):
-            res_nondict = _get_modular_rules()
-            assert res_nondict == {"jvp_rules": {}, "vjp_rules": {}}
-
-    autodiff_provider._MODULAR_RULES_CACHE = None
-
-    # 4. File exists with dict but without vjp_rules (branch 280->269)
-    with patch("os.path.exists", return_value=True):
-        with patch(
-            "builtins.open", mock_open(read_data=yaml.dump({"jvp_rules": {"SampleOp": {"jvp": "$tangent[0]"}}}))
-        ):
-            res_only_jvp = _get_modular_rules()
-            assert "SampleOp" in res_only_jvp["jvp_rules"]
-
-    autodiff_provider._MODULAR_RULES_CACHE = None
-
-    # 5. File exists and returns valid jvp and vjp content
-    fake_yaml = yaml.dump(
-        {
-            "jvp_rules": {"SampleOp": {"jvp": "$tangent[0]"}},
-            "vjp_rules": {"SampleOp": {"vjp": ["$cotangent"]}},
-        }
-    )
-    with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=fake_yaml)):
-            res2 = _get_modular_rules()
-            assert "SampleOp" in res2["jvp_rules"]
-            assert "SampleOp" in res2["vjp_rules"]
+    # 4. Valid jvp and vjp content
+    with patch(
+        "ml_switcheroo_compiler._manifests.get_manifest_entry_dict",
+        return_value={
+            "math_derivatives": {
+                "jvp_rules": {"SampleOp": {"jvp": "$tangent[0]"}},
+                "vjp_rules": {"SampleOp": {"vjp": ["$cotangent"]}},
+            }
+        },
+    ):
+        res2 = _get_modular_rules()
+        assert "SampleOp" in res2["jvp_rules"]
+        assert "SampleOp" in res2["vjp_rules"]
 
 
 def test_load_autodiff_rule_hierarchy() -> None:
@@ -345,50 +324,34 @@ def test_load_autodiff_rule_hierarchy() -> None:
 
 
 def test_load_rule_from_yaml_files_all_branches() -> None:
-    """Test _load_rule_from_yaml_files all filesystem locations and partial branches."""
+    """Test _load_rule_from_yaml_files across `domain_files` and `rules` manifest lookups."""
+    # 1. Found in domain_files.{rule_type}_rules
+    with (
+        patch(
+            "ml_switcheroo_compiler._manifests.get_manifest_nested_dict",
+            return_value={"OpRuleFile": {"vjp": ["cot_rf"]}, "ScalarEntry": "not_a_dict"},
+        ),
+        patch("ml_switcheroo_compiler._manifests.get_manifest_entry_dict", return_value={}),
+    ):
+        assert _load_rule_from_yaml_files("OpRuleFile", "vjp") == {"vjp": ["cot_rf"]}
+        assert _load_rule_from_yaml_files("ScalarEntry", "vjp") is None
+        assert _load_rule_from_yaml_files("MissingInRuleFile", "vjp") is None
 
-    # 1. rule_file: {rule_type}_rules.yaml exists, but op not in data (branch 373->376)
-    def exists_rule_file(path: str) -> bool:
-        """Check if path matches rule file.
-
-        Args:
-            path: Test parameter `path`.
-
-        Returns:
-            bool: Computed output value from `exists_rule_file`.
-        """
-        return path.endswith("vjp_rules.yaml")
-
-    with patch("os.path.exists", side_effect=exists_rule_file):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"OpRuleFile": {"vjp": ["cot_rf"]}}))):
-            assert _load_rule_from_yaml_files("OpRuleFile", "vjp") == {"vjp": ["cot_rf"]}
-            assert _load_rule_from_yaml_files("MissingInRuleFile", "vjp") is None
-        # Non-dict data in rule_file (branch 366->371)
-        with patch("builtins.open", mock_open(read_data=yaml.dump("scalar_string_not_dict"))):
-            assert _load_rule_from_yaml_files("OpRuleFile", "vjp") is None
-
-    # 2. yaml_path: rules/{op_type}.yaml exists, but op not in data (branch 381->388)
-    def exists_rules_op(path: str) -> bool:
-        """Check if path matches rules directory file.
-
-        Args:
-            path: Test parameter `path`.
-
-        Returns:
-            bool: Computed output value from `exists_rules_op`.
-        """
-        return path.endswith("rules/OpRulesDir.yaml") or path.endswith("rules/MissingInRulesDir.yaml")
-
-    with patch("os.path.exists", side_effect=exists_rules_op):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"OpRulesDir": {"vjp": ["cot_rd"]}}))):
-            assert _load_rule_from_yaml_files("OpRulesDir", "vjp") == {"vjp": ["cot_rd"]}
-            assert _load_rule_from_yaml_files("MissingInRulesDir", "vjp") is None
-        # Non-dict data in rules directory file (branch 376->371)
-        with patch("builtins.open", mock_open(read_data=yaml.dump(["list", "not", "dict"]))):
-            assert _load_rule_from_yaml_files("OpRulesDir", "vjp") is None
-
-    # 3. Non-existent anywhere
-    with patch("os.path.exists", return_value=False):
+    # 2. Found in per-op `rules` section, or candidate entry present without inner dict match
+    with (
+        patch("ml_switcheroo_compiler._manifests.get_manifest_nested_dict", return_value={}),
+        patch(
+            "ml_switcheroo_compiler._manifests.get_manifest_entry_dict",
+            return_value={
+                "OpRulesDir": {"OpRulesDir": {"vjp": ["cot_rd"]}},
+                "MissingInner": {"OtherKey": {"vjp": ["x"]}},
+                "NonDictCand": ["not", "dict"],
+            },
+        ),
+    ):
+        assert _load_rule_from_yaml_files("OpRulesDir", "vjp") == {"vjp": ["cot_rd"]}
+        assert _load_rule_from_yaml_files("MissingInner", "vjp") is None
+        assert _load_rule_from_yaml_files("NonDictCand", "vjp") is None
         assert _load_rule_from_yaml_files("UnknownOp", "vjp") is None
 
 

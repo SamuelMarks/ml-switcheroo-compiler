@@ -12,9 +12,8 @@ import json
 import logging
 import os
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import (
     AcyclicSchemaShardingPhase,
     Err,
@@ -39,6 +38,7 @@ from ml_switcheroo_ir.validation import ValidationError
 from ml_switcheroo_ir.validation import compute_levenshtein as _ir_compute_levenshtein
 from pydantic import BaseModel, Field
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.errors import (
     BackendCapabilityFault,
     CapabilityKind,
@@ -169,29 +169,29 @@ class BackendSnapshotTargetsConfig(BaseModel):
 def load_backend_snapshot_targets(
     config_path: str | None = None,
 ) -> BackendSnapshotTargetsConfig:
-    """Load and validate the backend snapshot targets configuration file.
+    """Load and validate the backend snapshot targets configuration from compiler manifests or an override path.
 
     Args:
-        config_path (str | None): Optional custom file path to the YAML configuration.
+        config_path (str | None): Optional custom file path to a structured configuration override.
 
     Returns:
         BackendSnapshotTargetsConfig: Validated snapshot targets configuration model.
 
     Raises:
-        FileNotFoundError: If the configuration file cannot be found.
-        ValueError: If YAML parsing fails or validation fails.
+        FileNotFoundError: If an explicit override configuration file cannot be found.
+        ValueError: If structured parsing fails or validation fails.
     """
     if config_path is None:
-        base_dir: str = os.path.dirname(__file__)
-        config_path = os.path.join(base_dir, "backend_snapshot_targets.yaml")
+        manifest_data = get_manifest_entry_dict("transpiler_rules", "backend_snapshot_targets")
+        return BackendSnapshotTargetsConfig.model_validate(manifest_data)
 
     if not os.path.exists(config_path):
         raise FileNotFoundError(f"Snapshot targets configuration not found at {config_path}")
 
-    with open(config_path, encoding="utf-8") as f:
-        raw_data: dict[str, AttributeValue] = yaml.safe_load(f) or {}
-
-    return BackendSnapshotTargetsConfig.model_validate(raw_data)
+    parsed = read_structured_file(config_path)
+    if not isinstance(parsed, Mapping):
+        raise ValueError(f"Invalid snapshot targets configuration in {config_path}")
+    return BackendSnapshotTargetsConfig.model_validate(dict(parsed))
 
 
 def _should_bind_endpoint_key(

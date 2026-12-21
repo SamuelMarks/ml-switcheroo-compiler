@@ -197,7 +197,7 @@ class BaseGeneratorRuntimeMixin:
             return [
                 d
                 for d in devices
-                if (d.device_type if isinstance(d.device_type, str) else d.device_type.value) == dtype_lower
+                if d.device_type.value == dtype_lower
                 or (dtype_lower in ("cuda", "rocm", "metal") and d.device_type == DeviceType.GPU)
             ]
         return devices

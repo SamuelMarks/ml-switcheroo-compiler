@@ -1,4 +1,0 @@
-convert_sync_batchnorm:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

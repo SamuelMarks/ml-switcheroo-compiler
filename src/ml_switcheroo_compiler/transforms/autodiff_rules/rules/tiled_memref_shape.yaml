@@ -1,4 +1,0 @@
-tiled_memref_shape:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

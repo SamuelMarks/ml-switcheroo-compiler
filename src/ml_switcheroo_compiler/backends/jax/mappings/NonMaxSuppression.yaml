@@ -1,6 +1,0 @@
-operation: NonMaxSuppression
-backend: jax
-target_api: ''
-ast_template: jax_nms({0}, {1}, 0.5)
-kwarg_map: {}
-dtype_overrides: {}

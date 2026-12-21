@@ -7,8 +7,9 @@ import os
 import typing
 from collections.abc import Mapping
 
-import yaml
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, read_structured_file
 from ml_switcheroo_compiler.ops.config_models import OperationDefinitionModel
 
 CPP_SCALAR_EXPR: dict[str, str] = {
@@ -96,38 +97,70 @@ CPP_SCALAR_EXPR: dict[str, str] = {
 }
 
 
-_YAML_LOADER = yaml.SafeLoader
+def _load_backend_mappings_from_manifest() -> dict[str, dict[str, str]]:
+    """Extract `{backend: {op_name: target_api}}` mappings from `backend_mappings.json`.
+
+    Returns:
+        dict[str, dict[str, str]]: Backend target API lookup dictionary.
+    """
+    raw_bm = get_manifest_dict("backend_mappings")
+    mappings: dict[str, dict[str, str]] = {}
+    for backend, b_val in sorted(raw_bm.items()):
+        if backend == "_auxiliary" or not isinstance(b_val, Mapping):
+            continue
+        ops = b_val.get("operations")
+        if isinstance(ops, Mapping):
+            mappings[backend] = {
+                str(op_k): str(op_v["target_api"])
+                for op_k, op_v in ops.items()
+                if isinstance(op_v, Mapping) and isinstance(op_v.get("target_api"), str) and op_v.get("target_api")
+            }
+    return mappings
+
+
+def _read_mapping_override_file(file_path: str, target: dict[str, str]) -> None:
+    """Read a structured backend mapping file on disk into `target`.
+
+    Args:
+        file_path (str): Path to the `.json` or `.yaml` mapping file.
+        target (dict[str, str]): Mutable `op_name -> target_api` map to populate.
+    """
+    try:
+        parsed = read_structured_file(file_path)
+        if isinstance(parsed, dict):
+            for op_key, op_val in parsed.items():
+                if isinstance(op_val, dict) and "target_api" in op_val:
+                    target[str(op_key)] = str(op_val["target_api"])
+    except (OSError, ValueError):
+        logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
 
 def load_backend_mappings(backends_dir: str = "src/ml_switcheroo_compiler/backends") -> dict[str, dict[str, str]]:
-    """Load backend mappings from the compiler backends directory.
+    """Load backend mappings from `ml_ecosystem_snapshots.compiler_manifests` or an explicit directory override.
 
     Args:
-        backends_dir (str): Root backends directory path.
+        backends_dir (str): Root backends directory path (used when custom override files exist on disk).
 
     Returns:
         dict[str, dict[str, str]]: Mappings dictionary per backend and op.
     """
-    mappings: dict[str, dict[str, str]] = {}
     if not os.path.isdir(backends_dir):
-        return mappings
+        return {}
 
-    for b in sorted(os.listdir(backends_dir)):
-        map_dir = os.path.join(backends_dir, b, "mappings")
-        if os.path.isdir(map_dir):
-            mappings[b] = {}
-            for y in sorted(os.listdir(map_dir)):
-                if y.endswith(".yaml"):
-                    try:
-                        with open(os.path.join(map_dir, y), encoding="utf-8") as fp:
-                            d = yaml.load(fp, Loader=_YAML_LOADER)
-                        if isinstance(d, dict):
-                            for k, v in d.items():
-                                if isinstance(v, dict) and "target_api" in v:
-                                    mappings[b][str(k)] = str(v["target_api"])
-                    except (OSError, yaml.YAMLError):
-                        logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
-    return mappings
+    mappings: dict[str, dict[str, str]] = {}
+    found_disk_files = False
+    for backend_name in sorted(os.listdir(backends_dir)):
+        map_dir = os.path.join(backends_dir, backend_name, "mappings")
+        if not os.path.isdir(map_dir):
+            continue
+        mappings[backend_name] = {}
+        for filename in sorted(os.listdir(map_dir)):
+            if filename.endswith((".json", ".yaml")):
+                found_disk_files = True
+                _read_mapping_override_file(os.path.join(map_dir, filename), mappings[backend_name])
+    if found_disk_files:
+        return mappings
+    return _load_backend_mappings_from_manifest()
 
 
 _RegistryScalar = typing.Union["int", float, bool, str]
@@ -220,31 +253,57 @@ def _normalize_and_validate_op(
     return data
 
 
+_KNOWN_OP_DEF_FIELDS: frozenset[str] = frozenset(OperationDefinitionModel.model_fields.keys()) | {"aliases"}
+
+
+def _json_to_op_registry_val(val: JsonValue) -> OpRegistryValue:
+    """Convert a `JsonValue` tree into an `OpRegistryValue` tree.
+
+    Args:
+        val (JsonValue): Input JSON value.
+
+    Returns:
+        OpRegistryValue: Normalized `OpRegistryValue` preserving nested lists and dicts.
+    """
+    if isinstance(val, list):
+        return [_json_to_op_registry_val(item) for item in val]
+    if isinstance(val, dict):
+        return {str(k): _json_to_op_registry_val(v) for k, v in val.items()}
+    return val
+
+
 def _build_ops_registry() -> dict[str, dict[str, OpRegistryValue]]:
-    """Load and normalize the operation registry from declarative YAML files.
+    """Load and normalize the operation registry from `ml_ecosystem_snapshots.compiler_manifests`.
 
     Returns:
         dict[str, dict[str, OpRegistryValue]]: Normalized operation registry dictionary.
     """
-    defs_dir = os.path.join(os.path.dirname(__file__), "definitions")
     backends_dir = os.path.join(os.path.dirname(__file__), "..", "backends")
     backend_mappings = load_backend_mappings(backends_dir)
+    defs_raw = get_manifest_dict("ops_definitions")
     ops_data: dict[str, dict[str, OpRegistryValue]] = {}
 
-    for filename in sorted(f for f in os.listdir(defs_dir) if f.endswith(".yaml")):
-        with open(os.path.join(defs_dir, filename), encoding="utf-8") as f:
-            data = yaml.load(f, Loader=_YAML_LOADER)
-        if "operation" in data:
+    for _stem, raw_entry in sorted(defs_raw.items()):
+        if not isinstance(raw_entry, Mapping):
+            continue
+        data: dict[str, OpRegistryValue] = {str(k): _json_to_op_registry_val(v) for k, v in raw_entry.items()}
+        nested_ops = {k: v for k, v in data.items() if k not in _KNOWN_OP_DEF_FIELDS and isinstance(v, dict)}
+        if nested_ops:
+            for op_name_inner, op_info in nested_ops.items():
+                ops_data[op_name_inner] = _normalize_and_validate_op(
+                    op_name_inner,
+                    op_info,
+                    backend_mappings,
+                    validate=False,
+                )
+        elif "operation" in data:
             op_name = str(data["operation"])
             normalized_op = _normalize_and_validate_op(op_name, data, backend_mappings, validate=False)
             ops_data[op_name] = normalized_op
-            if "aliases" in data and isinstance(data["aliases"], list):
-                for alias in data["aliases"]:
+            aliases = data.get("aliases")
+            if isinstance(aliases, list):
+                for alias in aliases:
                     ops_data[str(alias)] = normalized_op
-        else:
-            for op_name_inner, op_info in data.items():
-                normalized_op = _normalize_and_validate_op(op_name_inner, op_info, backend_mappings, validate=False)
-                ops_data[op_name_inner] = normalized_op
     return ops_data
 
 

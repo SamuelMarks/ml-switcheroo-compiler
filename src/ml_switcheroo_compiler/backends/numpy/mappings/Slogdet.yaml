@@ -1,6 +1,0 @@
-operation: Slogdet
-backend: numpy
-target_api: ''
-ast_template: np.linalg.slogdet
-kwarg_map: {}
-dtype_overrides: {}

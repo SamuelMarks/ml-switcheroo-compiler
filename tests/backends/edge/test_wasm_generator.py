@@ -543,7 +543,7 @@ def test_wasm_generate_wat_missing_or_invalid_opcodes_yaml() -> None:
         wat_missing_file = gen.generate_wat()
         assert "(module" in wat_missing_file
 
-    # 2. yaml.safe_load returns non-dict or dict without opcodes dict (branch 1238->1241)
+    # 2. parse_structured_text returns non-dict or dict without opcodes dict (branch 1238->1241)
     with patch("os.path.exists", return_value=True):
         with patch("builtins.open", mock_open(read_data="opcodes: not_a_dict\n")):
             wat_invalid_yaml = gen.generate_wat()

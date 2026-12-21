@@ -1,6 +1,0 @@
-operation: Outer
-backend: mlx
-target_api: '''mx.outer({0}, {1})'''
-ast_template: '{out} = ''mx.outer({0}, {1})''({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

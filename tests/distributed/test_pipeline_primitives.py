@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.distributed.config_models import PipelineTopologiesConfig
 from ml_switcheroo_compiler.distributed.strategy import PipelineParallelismStrategy
 
@@ -96,20 +94,9 @@ def test_insert_send_recv_nodes() -> None:
 
 
 def test_pipeline_topologies_yaml_schema() -> None:
-    """Validate pipeline_topologies.yaml against PipelineTopologiesConfig schema."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "src",
-        "ml_switcheroo_compiler",
-        "distributed",
-        "pipeline_topologies.yaml",
-    )
-    with open(yaml_path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f)
-
-    config = PipelineTopologiesConfig(root=raw_data)
+    """Validate `pipeline_topologies` manifest entry against PipelineTopologiesConfig schema."""
+    raw_data = get_manifest_entry_dict("distributed_topologies", "pipeline_topologies")
+    config = PipelineTopologiesConfig.model_validate(raw_data)
     assert "default" in config.root
     assert "1f1b" in config.root
     assert "gpipe" in config.root

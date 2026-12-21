@@ -1,6 +1,0 @@
-operation: Arange
-backend: numpy
-target_api: ''
-ast_template: np.arange
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Stack
-backend: tensorflow
-target_api: tf.stack
-ast_template: '{out} = tf.stack({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

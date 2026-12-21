@@ -5,11 +5,13 @@ from __future__ import annotations
 import functools
 import os
 import typing
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_types.types import JsonValue
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.backends.eager_registry import coerce_int_list, coerce_shape
 from ml_switcheroo_compiler.backends.protocols import BackendNodeProtocol
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeMetadataProtocol
@@ -283,7 +285,54 @@ _ORIG_EXISTS = os.path.exists
 _ORIG_ISDIR = os.path.isdir
 _ORIG_LISTDIR = os.listdir
 _ORIG_OPEN = open
-_ORIG_SAFE_LOAD = yaml.safe_load
+
+_BUNDLED_HARDWARE_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("cuda", "cuda_templates.yaml", "cuda/cuda_templates", "cuda/cuda_orchestration/"),
+    ("rocm", "rocm_templates.yaml", "rocm/rocm_templates", "rocm/rocm_orchestration/"),
+    ("metal", "msl_templates.yaml", "metal/msl_templates", "metal/metal_orchestration/"),
+)
+
+
+def _infer_bundled_hardware_keys(yaml_path: str) -> tuple[str, str] | None:
+    """Resolve `(base_key, dir_prefix)` in `hardware_kernels.json` when `yaml_path` is a bundled backend path.
+
+    Args:
+        yaml_path (str): Candidate template path supplied to `load_hardware_templates`.
+
+    Returns:
+        tuple[str, str] | None: `(base_manifest_key, orchestration_dir_prefix)` or `None` for custom paths.
+    """
+    backends_root = os.path.dirname(os.path.abspath(__file__))
+    abs_path = os.path.abspath(yaml_path)
+    for subdir, filename, base_key, dir_prefix in _BUNDLED_HARDWARE_SPECS:
+        if abs_path == os.path.join(backends_root, subdir, filename):
+            return base_key, dir_prefix
+    return None
+
+
+def _populate_hardware_templates_from_manifest(
+    base_key: str,
+    dir_prefix: str,
+    cfg: HardwareTemplatesConfig,
+) -> bool:
+    """Populate `cfg` from `hardware_kernels.json` entries for `(base_key, dir_prefix)`.
+
+    Args:
+        base_key (str): Monolithic template manifest key (e.g. `'cuda/cuda_templates'`).
+        dir_prefix (str): Orchestration directory prefix (e.g. `'cuda/cuda_orchestration/'`).
+        cfg (HardwareTemplatesConfig): Target configuration to populate.
+
+    Returns:
+        bool: True if at least one template entry was loaded.
+    """
+    manifest = get_manifest_dict("hardware_kernels")
+    has_local = False
+    if base_key in manifest and _populate_templates_from_payload(manifest[base_key], cfg, is_dir=False):
+        has_local = True
+    for key in sorted(manifest):
+        if key.startswith(dir_prefix) and _populate_templates_from_payload(manifest[key], cfg, is_dir=True):
+            has_local = True
+    return has_local
 
 
 def _build_hardware_templates(
@@ -291,11 +340,11 @@ def _build_hardware_templates(
     yaml_path: str,
     backend: str | None = None,
 ) -> HardwareTemplatesConfig:
-    """Build hardware template configurations from `yaml_dir` and `yaml_path`.
+    """Build hardware template configurations from `yaml_dir`, `yaml_path`, or bundled compiler manifests.
 
     Args:
-        yaml_dir (str): Directory containing op-specific YAML files.
-        yaml_path (str): Fallback path to a monolithic YAML template file.
+        yaml_dir (str): Directory containing op-specific template files.
+        yaml_path (str): Fallback path to a monolithic template file.
         backend (str | None): Optional backend identifier to merge unified templates.
 
     Returns:
@@ -308,13 +357,17 @@ def _build_hardware_templates(
         if _load_yaml_file_into_config(yaml_path, cfg, is_dir=False):
             has_local = True
     elif dir_exists:
-        if os.path.exists(yaml_path):
-            if _load_yaml_file_into_config(yaml_path, cfg, is_dir=False):
-                has_local = True
+        if os.path.exists(yaml_path) and _load_yaml_file_into_config(yaml_path, cfg, is_dir=False):
+            has_local = True
         for filename in sorted(os.listdir(yaml_dir)):
-            if filename.endswith(".yaml"):
-                if _load_yaml_file_into_config(os.path.join(yaml_dir, filename), cfg, is_dir=True):
-                    has_local = True
+            if filename.endswith((".yaml", ".json")) and _load_yaml_file_into_config(
+                os.path.join(yaml_dir, filename), cfg, is_dir=True
+            ):
+                has_local = True
+    if not has_local:
+        bundled = _infer_bundled_hardware_keys(yaml_path)
+        if bundled is not None:
+            has_local = _populate_hardware_templates_from_manifest(bundled[0], bundled[1], cfg)
     if backend is not None and has_local:
         _merge_unified_kernel_templates(cfg, backend)
     return cfg
@@ -329,8 +382,8 @@ def _load_hardware_templates_cached(
     """Load and cache hardware template configurations for `(yaml_dir, yaml_path, backend)`.
 
     Args:
-        yaml_dir (str): Directory containing op-specific YAML files.
-        yaml_path (str): Fallback path to a monolithic YAML template file.
+        yaml_dir (str): Directory containing op-specific template files.
+        yaml_path (str): Fallback path to a monolithic template file.
         backend (str | None): Optional backend identifier to merge unified templates.
 
     Returns:
@@ -340,11 +393,11 @@ def _load_hardware_templates_cached(
 
 
 def load_hardware_templates(yaml_dir: str, yaml_path: str, backend: str | None = None) -> HardwareTemplatesConfig:
-    """Load hardware template configurations from a directory or single YAML file.
+    """Load hardware template configurations from compiler manifests or a directory/file override.
 
     Args:
-        yaml_dir (str): Directory containing op-specific YAML files.
-        yaml_path (str): Fallback path to a monolithic YAML template file.
+        yaml_dir (str): Directory containing op-specific template files.
+        yaml_path (str): Fallback path to a monolithic template file.
         backend (Optional[str]): Optional backend identifier to merge unified templates.
 
     Returns:
@@ -357,7 +410,6 @@ def load_hardware_templates(yaml_dir: str, yaml_path: str, backend: str | None =
         and os.path.isdir is _ORIG_ISDIR
         and os.listdir is _ORIG_LISTDIR
         and builtins.open is _ORIG_OPEN
-        and yaml.safe_load is _ORIG_SAFE_LOAD
     )
     if not unpatched:
         return _build_hardware_templates(yaml_dir, yaml_path, backend)
@@ -441,39 +493,51 @@ def _merge_unified_kernel_templates(cfg: HardwareTemplatesConfig, backend: str) 
             )
 
 
-def _load_yaml_file_into_config(file_path: str, cfg: HardwareTemplatesConfig, is_dir: bool = True) -> bool:
-    """Load a YAML file and populate template entries into a HardwareTemplatesConfig.
+def _populate_templates_from_payload(data: JsonValue, cfg: HardwareTemplatesConfig, is_dir: bool = True) -> bool:
+    """Populate template entries from a parsed structured dictionary into `cfg`.
 
     Args:
-        file_path (str): Path to the YAML file.
+        data (JsonValue): Parsed template dictionary.
         cfg (HardwareTemplatesConfig): Target configuration to populate.
-        is_dir (bool): True if loaded from an individual op YAML in a directory.
+        is_dir (bool): True if loaded from an individual op template entry.
+
+    Returns:
+        bool: True if a valid template mapping was extracted.
+    """
+    if not isinstance(data, Mapping):
+        return False
+    if is_dir:
+        source = data.get("templates", data)
+        if not isinstance(source, Mapping):
+            return False
+    else:
+        raw_templates = data.get("templates")
+        if not isinstance(raw_templates, Mapping):
+            return False
+        source = raw_templates
+    for k, v in source.items():
+        key_str = str(k)
+        if isinstance(v, Mapping) and "body" in v:
+            cfg.templates[key_str] = HardwareTemplateConfig.model_validate(dict(v))
+        elif isinstance(v, str):
+            cfg.templates[key_str] = HardwareTemplateConfig(body=v)
+        elif _is_template_entry(v):
+            cfg.templates[key_str] = v
+    return True
+
+
+def _load_yaml_file_into_config(file_path: str, cfg: HardwareTemplatesConfig, is_dir: bool = True) -> bool:
+    """Load a structured template file and populate template entries into a `HardwareTemplatesConfig`.
+
+    Args:
+        file_path (str): Path to the structured file.
+        cfg (HardwareTemplatesConfig): Target configuration to populate.
+        is_dir (bool): True if loaded from an individual op file in a directory.
 
     Returns:
         bool: True if a valid template mapping was parsed from `file_path`.
     """
-    with open(file_path) as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        return False
-    if is_dir:
-        source = data.get("templates", data)
-        if not isinstance(source, dict):
-            return False
-    else:
-        if "templates" not in data or not isinstance(data["templates"], dict):
-            return False
-        source = data["templates"]
-    for k, v in source.items():
-        if isinstance(v, dict) and "body" in v:
-            cfg.templates[k] = HardwareTemplateConfig(**v)
-        elif isinstance(v, str):
-            cfg.templates[k] = HardwareTemplateConfig(body=v)
-        elif isinstance(v, HardwareTemplateConfig):
-            cfg.templates[k] = v
-        else:
-            cfg.templates[k] = v
-    return True
+    return _populate_templates_from_payload(read_structured_file(file_path), cfg, is_dir=is_dir)
 
 
 def compute_liveness(graph: IRGraph) -> dict[str, str]:
@@ -1068,19 +1132,45 @@ class HardwareExecutionSchema(BaseModel):
     )
 
 
-def load_hardware_execution_schema(path: str | None = None) -> HardwareExecutionSchema:
-    """Load hardware execution specification schemas from YAML configuration.
+def _load_hardware_manifest_or_override(
+    path: str | None,
+    default_filename: str,
+    manifest_key: str,
+) -> JsonValue:
+    """Load a global hardware rulebook from `transpiler_rules.json` or an explicit override path.
 
     Args:
-        path (Optional[str]): Path to hardware_execution_schemas.yaml file. Defaults to bundled YAML.
+        path (str | None): Optional custom override path.
+        default_filename (str): Default bundled filename under `backends/`.
+        manifest_key (str): Key in `transpiler_rules.json`.
+
+    Returns:
+        JsonValue: Parsed structured rulebook payload.
+    """
+    if path is None:
+        return get_manifest_entry_dict("transpiler_rules", manifest_key)
+    if not os.path.exists(path) and os.path.abspath(path) == os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        default_filename,
+    ):
+        return get_manifest_entry_dict("transpiler_rules", manifest_key)
+    return read_structured_file(path)
+
+
+def load_hardware_execution_schema(path: str | None = None) -> HardwareExecutionSchema:
+    """Load hardware execution specification schemas from compiler manifests or an override path.
+
+    Args:
+        path (Optional[str]): Optional path to a structured hardware execution schema file.
 
     Returns:
         HardwareExecutionSchema: Validated hardware dispatch schema configuration.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "hardware_execution_schemas.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f)
+    raw_data = _load_hardware_manifest_or_override(
+        path,
+        "hardware_execution_schemas.yaml",
+        "hardware_execution_schemas",
+    )
     return HardwareExecutionSchema.model_validate(raw_data)
 
 
@@ -1153,18 +1243,15 @@ class KernelTemplatesManifestModel(BaseModel):
 
 @functools.lru_cache(maxsize=16)
 def load_kernel_templates_manifest(path: str | None = None) -> KernelTemplatesManifestModel:
-    """Load unified kernel templates manifest from YAML configuration.
+    """Load unified kernel templates manifest from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Path to kernel_templates.yaml file. Defaults to bundled YAML.
+        path (Optional[str]): Optional path to a structured kernel templates file.
 
     Returns:
         KernelTemplatesManifestModel: Validated kernel templates manifest.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "kernel_templates.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f) or {}
+    raw_data = _load_hardware_manifest_or_override(path, "kernel_templates.yaml", "kernel_templates")
     return KernelTemplatesManifestModel.model_validate(raw_data)
 
 
@@ -1227,18 +1314,15 @@ class LaunchHeuristicsManifestModel(BaseModel):
 
 
 def load_launch_heuristics(path: str | None = None) -> LaunchHeuristicsManifestModel:
-    """Load launch geometry heuristics rulebook from YAML configuration.
+    """Load launch geometry heuristics rulebook from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Path to launch_heuristics.yaml file. Defaults to bundled YAML.
+        path (Optional[str]): Optional path to a structured launch heuristics file.
 
     Returns:
         LaunchHeuristicsManifestModel: Validated launch heuristics manifest.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "launch_heuristics.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f) or {}
+    raw_data = _load_hardware_manifest_or_override(path, "launch_heuristics.yaml", "launch_heuristics")
     return LaunchHeuristicsManifestModel.model_validate(raw_data)
 
 
@@ -1304,18 +1388,15 @@ class MemoryLayoutsManifestModel(BaseModel):
 
 
 def load_memory_layouts(path: str | None = None) -> MemoryLayoutsManifestModel:
-    """Load memory layout transformation rulebook from YAML configuration.
+    """Load memory layout transformation rulebook from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Path to memory_layouts.yaml file. Defaults to bundled YAML.
+        path (Optional[str]): Optional path to a structured memory layouts file.
 
     Returns:
         MemoryLayoutsManifestModel: Validated memory layouts manifest.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "memory_layouts.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f) or {}
+    raw_data = _load_hardware_manifest_or_override(path, "memory_layouts.yaml", "memory_layouts")
     return MemoryLayoutsManifestModel.model_validate(raw_data)
 
 
@@ -1406,18 +1487,19 @@ class HardwareDeviceProfilesManifestModel(BaseModel):
 
 
 def load_hardware_device_profiles(path: str | None = None) -> HardwareDeviceProfilesManifestModel:
-    """Load hardware target execution profiles and limits from YAML configuration.
+    """Load hardware target execution profiles and limits from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Custom path to hardware_device_profiles.yaml.
+        path (Optional[str]): Optional custom path to a structured hardware device profiles file.
 
     Returns:
         HardwareDeviceProfilesManifestModel: Validated hardware device profiles manifest.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "hardware_device_profiles.yaml")
-    with open(path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f) or {}
+    raw_data = _load_hardware_manifest_or_override(
+        path,
+        "hardware_device_profiles.yaml",
+        "hardware_device_profiles",
+    )
     return HardwareDeviceProfilesManifestModel.model_validate(raw_data)
 
 

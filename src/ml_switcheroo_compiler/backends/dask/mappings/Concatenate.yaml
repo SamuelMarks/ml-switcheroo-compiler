@@ -1,6 +1,0 @@
-operation: Concatenate
-backend: dask
-target_api: da.concatenate
-ast_template: '{out} = da.concatenate({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

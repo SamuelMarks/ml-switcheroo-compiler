@@ -1,6 +1,0 @@
-operation: Geomspace
-backend: numpy
-target_api: ''
-ast_template: np.geomspace
-kwarg_map: {}
-dtype_overrides: {}

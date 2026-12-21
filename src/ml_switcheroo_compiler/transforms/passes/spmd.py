@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pydantic
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, PartitionSpec
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.core._shape_types import IRAttrValue
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.distributed.sharding_lattice import (
@@ -306,28 +306,49 @@ def _inject_all_to_all(node: IRNode, idx: int, inp_id: str, node_sharding: Shard
 _SPMD_RULES: dict[str, AttributeValue] | None = None
 
 
+def _load_spmd_rules_from_manifest() -> dict[str, AttributeValue]:
+    """Load merged SPMD communication and propagation rules from `passes_and_fusion.json`.
+
+    Returns:
+        dict[str, AttributeValue]: Merged SPMD rules dictionary.
+    """
+    rules: dict[str, AttributeValue] = {}
+    manifest = get_manifest_dict("passes_and_fusion")
+    prefix = "transforms/passes/spmd_mappings/"
+    for key in sorted(manifest):
+        if key.startswith(prefix):
+            entry = manifest[key]
+            if isinstance(entry, Mapping):
+                rules.update(to_bounded_json_dict(entry))
+    return rules
+
+
 def _get_spmd_rules() -> dict[str, AttributeValue]:
-    """Load and cache SPMD communication and propagation rules from YAML.
+    """Load and cache SPMD communication and propagation rules from compiler manifests or disk overrides.
 
     Returns:
         dict[str, AttributeValue]: Loaded SPMD rules dictionary.
     """
     global _SPMD_RULES
-    if _SPMD_RULES is None:
-        _SPMD_RULES = {}
-        yaml_dir = Path(__file__).parent / "spmd_mappings"
-        if yaml_dir.exists():
-            for filename in os.listdir(yaml_dir):
-                if filename.endswith(".yaml"):
-                    with open(yaml_dir / filename) as f:
-                        op_data = yaml.safe_load(f)
-                    if isinstance(op_data, dict):
-                        _SPMD_RULES.update(op_data)
+    if _SPMD_RULES is not None:
+        return _SPMD_RULES
+    rules: dict[str, AttributeValue] = {}
+    yaml_dir = Path(__file__).parent / "spmd_mappings"
+    if yaml_dir.exists():
+        for filename in sorted(os.listdir(yaml_dir)):
+            if filename.endswith((".yaml", ".json")):
+                op_data = read_structured_file(yaml_dir / filename)
+                if isinstance(op_data, Mapping):
+                    rules.update(to_bounded_json_dict(op_data))
+    if not rules:
+        yaml_path = Path(__file__).parent / "spmd_mappings.yaml"
+        if yaml_path.exists():
+            parsed = read_structured_file(yaml_path)
+            if isinstance(parsed, Mapping):
+                rules.update(to_bounded_json_dict(parsed))
         else:
-            yaml_path = Path(__file__).parent / "spmd_mappings.yaml"
-            if yaml_path.exists():
-                with open(yaml_path) as f:
-                    _SPMD_RULES = yaml.safe_load(f) or {}
+            rules = _load_spmd_rules_from_manifest()
+    _SPMD_RULES = rules
     return _SPMD_RULES
 
 

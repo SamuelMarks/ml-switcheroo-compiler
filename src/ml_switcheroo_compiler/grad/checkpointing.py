@@ -9,11 +9,16 @@ from __future__ import annotations
 import os
 import uuid
 
-import yaml
 from ml_switcheroo_ir import AttributeValue as IRAttributeValue
 from ml_switcheroo_ir import LogicalGraph, LogicalNode, Result
+from ml_switcheroo_types.types import JsonValue
 from pydantic import BaseModel, ConfigDict, Field
 
+from ml_switcheroo_compiler._manifests import (
+    get_manifest_entry_dict,
+    read_structured_file,
+    to_bounded_json,
+)
 from ml_switcheroo_compiler.core.config import config
 from ml_switcheroo_compiler.core.device import Device
 from ml_switcheroo_compiler.core.dtype import DType
@@ -23,12 +28,11 @@ from ml_switcheroo_compiler.core.tensor import Tensor, TensorConfig
 from ml_switcheroo_compiler.core.tensor_mixins import TracedDataProtocol
 from ml_switcheroo_compiler.grad.utils import DifferentiableFn, PrimalTree, as_primal_tree
 from ml_switcheroo_compiler.ir.callback_registry import register_custom_rule_handle
-from ml_switcheroo_compiler.ir.core import IRAttrValue
 from ml_switcheroo_compiler.ops import control_flow_utils
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
 from ml_switcheroo_compiler.tracing.tracer import ProxyTensor
 
-AttributeValue = IRAttrValue
+AttributeValue = IRAttributeValue
 
 
 class RematerializationPolicyModel(BaseModel):
@@ -58,7 +62,7 @@ _CACHED_REMAT_RULES: RematerializationRulesConfig | None = None
 
 
 def load_rematerialization_rules(path: str | None = None) -> RematerializationRulesConfig:
-    """Load and validate declarative rematerialization rules from YAML.
+    """Load and validate declarative rematerialization rules from compiler manifests or an override path.
 
     Args:
         path (str | None): Optional custom file path.
@@ -70,16 +74,16 @@ def load_rematerialization_rules(path: str | None = None) -> RematerializationRu
     if _CACHED_REMAT_RULES is not None and path is None:
         return _CACHED_REMAT_RULES
 
-    target_path = path or os.path.join(os.path.dirname(__file__), "rematerialization_rules.yaml")
-    if not os.path.exists(target_path):
-        target_path = os.path.join(
-            os.path.dirname(__file__), "..", "transforms", "passes", "rematerialization_rules.yaml"
-        )
-
-    raw_data: dict[str, AttributeValue] = {}
-    if os.path.exists(target_path):
-        with open(target_path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f) or {}
+    if path is None:
+        manifest_entry = get_manifest_entry_dict("passes_and_fusion", "grad/rematerialization_rules")
+        if not manifest_entry:
+            manifest_entry = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/rematerialization_rules")
+        raw_data: dict[str, JsonValue] = {str(k): v for k, v in manifest_entry.items()}
+    elif os.path.exists(path):
+        parsed = read_structured_file(path)
+        raw_data = {str(k): v for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+    else:
+        raw_data = {}
 
     cfg = RematerializationRulesConfig.model_validate(raw_data)
     if path is None:
@@ -264,10 +268,10 @@ _CACHED_COST_MODEL: dict[str, AttributeValue] | None = None
 
 
 def load_cost_models(path: str | None = None) -> dict[str, AttributeValue]:
-    """Load operator compute costs and memory footprints from cost_models.yaml.
+    """Load operator compute costs and memory footprints from compiler manifests or an override path.
 
     Args:
-        path (str | None): Custom path to cost_models.yaml.
+        path (str | None): Custom override path to a cost models file.
 
     Returns:
         dict[str, AttributeValue]: Parsed cost models dictionary.
@@ -276,11 +280,14 @@ def load_cost_models(path: str | None = None) -> dict[str, AttributeValue]:
     if _CACHED_COST_MODEL is not None and path is None:
         return _CACHED_COST_MODEL
 
-    target_path = path or os.path.join(os.path.dirname(__file__), "..", "transforms", "passes", "cost_models.yaml")
-    raw_data: dict[str, AttributeValue] = {}
-    if os.path.exists(target_path):
-        with open(target_path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f) or {}
+    if path is None:
+        manifest_entry = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/cost_models")
+        raw_data: dict[str, AttributeValue] = {str(k): to_bounded_json(v) for k, v in manifest_entry.items()}
+    elif os.path.exists(path):
+        parsed = read_structured_file(path)
+        raw_data = {str(k): to_bounded_json(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+    else:
+        raw_data = {}
     if path is None:
         _CACHED_COST_MODEL = raw_data
     return raw_data

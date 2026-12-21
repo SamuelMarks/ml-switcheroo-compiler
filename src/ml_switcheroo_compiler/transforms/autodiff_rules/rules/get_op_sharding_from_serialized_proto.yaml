@@ -1,4 +1,0 @@
-get_op_sharding_from_serialized_proto:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

@@ -1,4 +1,0 @@
-ExpandDims:
-  jvp: ExpandDims($tangent[0])
-  vjp:
-  - Squeeze($cotangent)

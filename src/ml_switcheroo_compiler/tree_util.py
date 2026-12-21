@@ -8,7 +8,8 @@ import functools
 import typing
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
-from ml_switcheroo_ir.typeclasses import (
+from ml_switcheroo_types.pytree import AuxData, AuxKey, PyTreeRegistry
+from ml_switcheroo_types.typeclasses import (
     BOOL_ALL_MONOID,
     BOOL_ANY_MONOID,
     Eq,
@@ -35,8 +36,7 @@ _M = typing.TypeVar("_M")
 _E = typing.TypeVar("_E")
 _NodeT = typing.TypeVar("_NodeT", bound=OpValue)
 
-_AuxKey = typing.Union["str", int]
-AuxData = typing.Union["str", int, tuple[_AuxKey, ...], None]
+COMPILER_PYTREE_REGISTRY: PyTreeRegistry[OpValue] = PyTreeRegistry()
 
 
 class TreeDef:
@@ -286,6 +286,24 @@ def _ensure_builtin_pytree_instances() -> None:
     register_pytree_node(SparseTensorCOO, _flatten_coo, _unflatten_coo)
     register_pytree_node(SparseTensorCSR, _flatten_csr, _unflatten_csr)
     register_pytree_node(RaggedTensor, _flatten_ragged, _unflatten_ragged)
+    COMPILER_PYTREE_REGISTRY.register_node(
+        SparseTensorCOO,
+        _flatten_coo,
+        lambda aux, ch: _unflatten_coo(aux, [c for c in ch if c is not None]),
+        lambda sp: sp,
+    )
+    COMPILER_PYTREE_REGISTRY.register_node(
+        SparseTensorCSR,
+        _flatten_csr,
+        lambda aux, ch: _unflatten_csr(aux, [c for c in ch if c is not None]),
+        lambda sp: sp,
+    )
+    COMPILER_PYTREE_REGISTRY.register_node(
+        RaggedTensor,
+        _flatten_ragged,
+        lambda aux, ch: _unflatten_ragged(aux, [c for c in ch if c is not None]),
+        lambda rt: rt,
+    )
 
 
 PyTree = typing.Union["OpValue", TreeDef]
@@ -730,10 +748,13 @@ def tree_transpose(
 
 __all__ = [
     "AuxData",
+    "AuxKey",
     "BOOL_ALL_MONOID",
     "BOOL_ANY_MONOID",
+    "COMPILER_PYTREE_REGISTRY",
     "PyTree",
     "PyTreeNodeTypeclass",
+    "PyTreeRegistry",
     "TREE_DEF_EQ",
     "TREE_DEF_HASH",
     "TREE_DEF_PRETTY",

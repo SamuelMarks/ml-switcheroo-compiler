@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalGraph
+
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 
 
 def _lower_in_top_k(node: IRNode, graph: IRGraph, new_nodes: dict[str, IRNode]) -> IRNode:
@@ -155,24 +157,24 @@ def _load_poly_rules() -> dict[str, dict[str, AttributeValue]]:
     Returns:
         dict[str, dict[str, AttributeValue]]: loaded rules.
     """
-    yaml_path = os.path.join(os.path.dirname(__file__), "poly_lower_rules.yaml")
-    if not os.path.exists(yaml_path):
-        return {}
-    with open(yaml_path) as f:
-        from ml_switcheroo_compiler.core.errors import require_instance
+    from ml_switcheroo_compiler.core.errors import require_instance
 
-        loaded = yaml.safe_load(f)
-        raw_rules = require_instance(
-            loaded.get("rules", {}) if isinstance(loaded, dict) else {},
-            dict,
-            "transforms.poly_lower",
-            "rules",
-        )
-        return {
-            str(op_k): {str(rk): rv for rk, rv in op_v.items()}
-            for op_k, op_v in raw_rules.items()
-            if isinstance(op_v, dict)
-        }
+    yaml_path = os.path.join(os.path.dirname(__file__), "poly_lower_rules.yaml")
+    loaded = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/poly_lower_rules")
+    )
+    rules_candidate = loaded.get("rules") if isinstance(loaded, Mapping) else None
+    raw_rules = require_instance(
+        dict(rules_candidate) if isinstance(rules_candidate, Mapping) else {},
+        dict,
+        "transforms.poly_lower",
+        "rules",
+    )
+    return {
+        str(op_k): dict(to_bounded_json_dict(op_v)) for op_k, op_v in raw_rules.items() if isinstance(op_v, Mapping)
+    }
 
 
 def polyfill_lowering_pass(graph: IRGraph) -> bool:

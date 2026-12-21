@@ -250,10 +250,14 @@ def test_control_flow_opt_exhaustive_branches() -> None:
 
 def test_parallel_scan_exhaustive_branches() -> None:
     """Verify remaining branch edge cases in parallel_scan."""
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
-    # 1. _load_scan_rules when safe_load returns non-dict
-    with patch("yaml.safe_load", return_value=["not", "a", "dict"]):
+    # 1. _load_scan_rules when parse_structured_text returns non-dict
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=["not", "a", "dict"]),
+    ):
         assert _load_scan_rules() == {}
 
     # 2. detect_associative_reduction with non-associative op

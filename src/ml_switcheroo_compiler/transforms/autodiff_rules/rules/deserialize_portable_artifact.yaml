@@ -1,4 +1,0 @@
-deserialize_portable_artifact:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

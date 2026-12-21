@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.backends.llvm_cpp.generator import CppGenerator
 from ml_switcheroo_compiler.core.errors import UnimplementedMathError
-from tests.testing_utils import get_module_file
 
 
 def test_strict_mode_unimplemented_op() -> None:
@@ -40,20 +40,10 @@ def test_scalar_fallback_no_zeros() -> None:
 
 
 def test_cpp_templates_expanded() -> None:
-    """Verify that templates for specialized activations and others exist."""
-    import os
-
-    import yaml
-
-    import ml_switcheroo_compiler
-
-    tmpl_path = os.path.join(
-        os.path.dirname(get_module_file(ml_switcheroo_compiler)), "backends/llvm_cpp/cpp_templates.yaml"
-    )
-    with open(tmpl_path) as f:
-        data = yaml.safe_load(f)
-
+    """Verify that templates for specialized activations and others exist in `llvm_cpp/cpp_templates`."""
+    data = get_manifest_entry_dict("hardware_kernels", "llvm_cpp/cpp_templates")
     ops = data.get("operations", {})
+    assert isinstance(ops, dict)
     # Check for activations
     assert "gelu" in ops
     assert "swish" in ops

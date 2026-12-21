@@ -98,10 +98,9 @@ def test_loop_tiling_extra_coverage() -> None:
     n2.shape_metadata = (2, 2)
     graph.nodes["n2"] = n2
 
-    # Provide a mock yaml configuration so op_config is valid
+    # Provide a mock structured configuration so op_config is valid
+    import json
     from unittest.mock import mock_open, patch
-
-    import yaml
 
     mock_yaml = {
         "profiles": {
@@ -120,7 +119,7 @@ def test_loop_tiling_extra_coverage() -> None:
         }
     }
 
-    with patch("os.path.exists", return_value=True), patch("builtins.open", mock_open(read_data=yaml.dump(mock_yaml))):
+    with patch("os.path.exists", return_value=True), patch("builtins.open", mock_open(read_data=json.dumps(mock_yaml))):
         loop_tiling_pass(graph)
 
     assert graph.nodes["n1"].attributes.get("tiling") is None
@@ -130,7 +129,10 @@ def test_loop_tiling_extra_coverage() -> None:
     mock_yaml2: dict[str, dict[str, dict[str, dict[str, dict[str, int]]]]] = {
         "profiles": {"default_wasm": {"tiling": {"matmul": {}}}}
     }
-    with patch("os.path.exists", return_value=True), patch("builtins.open", mock_open(read_data=yaml.dump(mock_yaml2))):
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", mock_open(read_data=json.dumps(mock_yaml2))),
+    ):
         loop_tiling_pass(graph)
 
 

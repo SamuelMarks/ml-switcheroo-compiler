@@ -1,4 +1,0 @@
-send:
-  body: '// Send primitive: No-op in WASM, handled by JS orchestrator
-
-    '

@@ -1,6 +1,0 @@
-operation: Pad
-backend: dask
-target_api: da.pad
-ast_template: '{out} = da.pad({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

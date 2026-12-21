@@ -1,6 +1,0 @@
-operation: Acos
-backend: numpy
-target_api: ''
-ast_template: np.arccos
-kwarg_map: {}
-dtype_overrides: {}

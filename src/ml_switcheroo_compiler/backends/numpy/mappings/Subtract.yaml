@@ -1,6 +1,0 @@
-operation: Subtract
-backend: numpy
-target_api: ''
-ast_template: np.subtract
-kwarg_map: {}
-dtype_overrides: {}

@@ -9,9 +9,7 @@ import typing
 
 import numpy as np
 import pytest
-import yaml
 
-yaml.safe_load("dummy: 1")
 sys.modules.setdefault("dpnp", np)
 
 for _opt_pkg in ("scipy.linalg", "jax", "dask", "jinja2", "torch", "numba", "sparse"):

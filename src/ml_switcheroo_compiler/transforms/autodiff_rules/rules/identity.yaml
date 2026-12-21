@@ -1,8 +1,0 @@
-Identity:
-  jvp: $tangent[0]
-  vjp:
-  - $cotangent
-identity:
-  jvp: $tangent[0]
-  vjp:
-  - $cotangent

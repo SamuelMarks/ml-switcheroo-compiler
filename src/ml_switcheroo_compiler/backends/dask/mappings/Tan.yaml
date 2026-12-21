@@ -1,6 +1,0 @@
-operation: Tan
-backend: dask
-target_api: da.tan
-ast_template: '{out} = da.tan({in0})'
-kwarg_map: {}
-dtype_overrides: {}

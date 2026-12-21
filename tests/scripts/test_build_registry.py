@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import runpy
 import sys
 import typing
 from pathlib import Path
 from unittest.mock import mock_open, patch
-
-import yaml
 
 import scripts.build_registry as br
 from ml_switcheroo_compiler.ir.core import ensure_attrs
@@ -33,22 +32,22 @@ def test_build_registry_multi_op(tmp_path: Path) -> None:
         "DummyOp2": {"signature": "(y) -> y"},
     }
     with open(def_dir / "a_multi.yaml", "w", encoding="utf-8") as f:
-        yaml.dump(data_multi, f)
+        json.dump(data_multi, f)
 
     # 2. Single-op file with "operation" key and aliases
     data_single = {"operation": "DummyOp3", "signature": "(z) -> z", "aliases": ["DummyAlias1"]}
     with open(def_dir / "b_single.yaml", "w", encoding="utf-8") as f:
-        yaml.dump(data_single, f)
+        json.dump(data_single, f)
 
     # 2b. Single-op file without aliases key
     data_no_aliases = {"operation": "DummyOpNoAliases", "signature": "(n) -> n"}
     with open(def_dir / "b_no_aliases.yaml", "w", encoding="utf-8") as f:
-        yaml.dump(data_no_aliases, f)
+        json.dump(data_no_aliases, f)
 
     # 3. File with non-dict inner data to test branch `if isinstance(op_info, dict):`
     data_invalid = {"DummyOp4": "not a dict"}
     with open(def_dir / "c_invalid.yaml", "w", encoding="utf-8") as f:
-        yaml.dump(data_invalid, f)
+        json.dump(data_invalid, f)
 
     # 3b. File with root non-dict data
     with open(def_dir / "c_list.yaml", "w", encoding="utf-8") as f:
@@ -183,7 +182,7 @@ def _test_load_backend_mappings_and_normalization_part_2(_state: _TestLoadBacken
     def_dir = tmp_path / "definitions"
     def_dir.mkdir()
     with open(def_dir / "Add.yaml", "w", encoding="utf-8") as f:
-        yaml.dump(op_add, f)
+        json.dump(op_add, f)
 
     out_file = tmp_path / "custom_gen.py"
     _state.update({"def_dir": def_dir})
@@ -223,6 +222,20 @@ def _test_load_backend_mappings_and_normalization_part_3(_state: _TestLoadBacken
         backends_dir=str(backends_dir),
     )
     assert out_file_no_yaml.exists()
+
+    # Test manifest fallback when definitions_dir does not exist on disk
+    out_from_manifest = tmp_path / "from_manifest.py"
+    with patch(
+        "scripts.build_registry.get_manifest_dict",
+        return_value={"Add": {"operation": "Add", "variants": {"numpy": {}}}},
+    ):
+        br.build(
+            definitions_dir=str(tmp_path / "missing_defs_dir"),
+            out_file=str(out_from_manifest),
+            out_yaml=None,
+            backends_dir=str(backends_dir),
+        )
+    assert out_from_manifest.exists()
 
 
 def test_load_backend_mappings_and_normalization(tmp_path: Path) -> None:

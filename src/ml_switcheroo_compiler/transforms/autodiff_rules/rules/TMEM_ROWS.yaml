@@ -1,4 +1,0 @@
-TMEM_ROWS:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

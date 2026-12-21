@@ -1,6 +1,0 @@
-operation: Trunc
-backend: cupy
-target_api: cp.trunc
-ast_template: '{out} = cp.trunc({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

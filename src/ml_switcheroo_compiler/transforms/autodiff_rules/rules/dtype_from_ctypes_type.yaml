@@ -1,4 +1,0 @@
-dtype_from_ctypes_type:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

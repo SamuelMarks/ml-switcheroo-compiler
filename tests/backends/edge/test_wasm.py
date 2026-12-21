@@ -194,23 +194,9 @@ def global_wasm_mock() -> Iterator[BackendArg]:
                 dict[str, str]: Computed output value from `mock_template_resolver`.
             """
             if template_name in ("Conv3D", "conv3d"):
-                from pathlib import Path
+                from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 
-                import yaml
-
-                path = (
-                    Path(__file__).parent.parent.parent.parent
-                    / "src"
-                    / "ml_switcheroo_compiler"
-                    / "backends"
-                    / "edge"
-                    / "wasm_simd"
-                    / "wasm_templates"
-                    / "Conv3D.yaml"
-                )
-                with open(path, encoding="utf-8") as f:
-                    loaded: BackendArg = yaml.safe_load(f)
-                assert isinstance(loaded, dict)
+                loaded = get_manifest_entry_dict("wasm_templates", "Conv3D")
                 conv3d_entry = loaded.get("Conv3D")
                 assert isinstance(conv3d_entry, dict)
                 return {str(k): str(v) for k, v in conv3d_entry.items()}

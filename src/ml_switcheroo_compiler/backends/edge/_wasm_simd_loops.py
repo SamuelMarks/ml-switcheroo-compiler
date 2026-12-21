@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
-
-import yaml
 from ml_switcheroo_ir import IRNode
 
+from ml_switcheroo_compiler.backends.edge._wasm_base import load_wasm_intrinsics_raw
 from ml_switcheroo_compiler.backends.edge._wasm_nn_pooling import _WasmNNPooling
 from ml_switcheroo_compiler.core.errors import UnimplementedMathError
 
@@ -35,10 +33,9 @@ class _WasmSimdLoops(_WasmNNPooling):
         simd_macro: str = ""
         scalar_expr: str = ""
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "wasm_simd", "intrinsics.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                data = WasmIntrinsicsConfig(**yaml.safe_load(f)).model_dump()
+        raw_intrinsics = load_wasm_intrinsics_raw()
+        if raw_intrinsics:
+            data = WasmIntrinsicsConfig.model_validate(raw_intrinsics).model_dump()
             intrinsics_dict = data.get("intrinsics", {})
             intr = intrinsics_dict.get(op_type) or next(
                 (v for k, v in intrinsics_dict.items() if k.lower() == op_type.lower()), None
@@ -106,10 +103,9 @@ class _WasmSimdLoops(_WasmNNPooling):
         simd_macro = ""
         scalar_expr = ""
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "wasm_simd", "intrinsics.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                data = WasmIntrinsicsConfig(**yaml.safe_load(f)).model_dump()
+        raw_intrinsics = load_wasm_intrinsics_raw()
+        if raw_intrinsics:
+            data = WasmIntrinsicsConfig.model_validate(raw_intrinsics).model_dump()
             intrinsics_dict = data.get("intrinsics", {})
             intr = intrinsics_dict.get(op_type) or next(
                 (v for k, v in intrinsics_dict.items() if k.lower() == op_type.lower()), None

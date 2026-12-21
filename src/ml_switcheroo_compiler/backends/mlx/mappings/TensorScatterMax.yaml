@@ -1,6 +1,0 @@
-operation: TensorScatterMax
-backend: mlx
-target_api: "(lambda c, i, u: c.at[tuple(i[..., d] for d in range(i.shape[-1]))].maximum(u))(mx.asarray({0}), {1}, {2})"
-ast_template: "{out} = (lambda c, i, u: c.at[tuple(i[..., d] for d in range(i.shape[-1]))].maximum(u))(mx.asarray({0}), {1}, {2})"
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,4 +1,0 @@
-to_primal_terms_pair:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import os
 import struct
+from collections.abc import Mapping
 
-import yaml
+from ml_switcheroo_types.typeclasses.outcome import Ok
 
+from ml_switcheroo_compiler._manifests import load_compiler_manifest
 from ml_switcheroo_compiler.backends.edge.config_models import MlirSpecConfig
 
 
 class MLIRBytecodeEncoder:
-    """Lightweight pure-Python MLIR Bytecode encoder driven by YAML schema."""
+    """Lightweight pure-Python MLIR Bytecode encoder driven by `edge_schemas.json`."""
 
     def __init__(self) -> None:
         """Initialize encoder."""
@@ -23,10 +24,11 @@ class MLIRBytecodeEncoder:
         self.ssa_values: dict[str, int] = {}
         self.ops: list[dict[str, str | list[str] | list[int]]] = []
 
-        path: str = os.path.join(os.path.dirname(__file__), "mlir_spec.yaml")
-        with open(path) as f:
-            data: dict[str, str | int | list[str] | dict[str, int]] = yaml.safe_load(f)
-            self.spec: MlirSpecConfig = MlirSpecConfig.model_validate(data)
+        manifest_res = load_compiler_manifest("edge_schemas")
+        edge_sec = manifest_res.value.get("edge") if isinstance(manifest_res, Ok) else None
+        mlir_raw = edge_sec.get("mlir_spec") if isinstance(edge_sec, Mapping) else None
+        data = dict(mlir_raw) if isinstance(mlir_raw, Mapping) else {}
+        self.spec: MlirSpecConfig = MlirSpecConfig.model_validate(data)
 
         # Pre-seed dialects from spec
         for d in self.spec.default_dialects:

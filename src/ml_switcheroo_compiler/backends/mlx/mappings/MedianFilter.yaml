@@ -1,6 +1,0 @@
-operation: MedianFilter
-backend: mlx
-target_api: ''
-ast_template: mlx_median_filter({0})
-kwarg_map: {}
-dtype_overrides: {}

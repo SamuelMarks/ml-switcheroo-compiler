@@ -1,6 +1,0 @@
-operation: LogicalNot
-backend: keras
-target_api: keras_ops.logical_not
-ast_template: '{out} = keras_ops.logical_not({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

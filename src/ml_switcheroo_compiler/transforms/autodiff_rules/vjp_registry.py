@@ -6,10 +6,10 @@ import os
 import typing
 from collections.abc import Callable, Sequence
 
-import yaml
 from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 from pydantic import BaseModel, Field
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_op_name
 from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import (
@@ -63,7 +63,7 @@ def load_primitive_vjp_rules(path: str | None = None) -> dict[str, VJPRuleModel]
     """Load and validate declarative primitive VJP rules via Pydantic model.
 
     Args:
-        path (str | None): Path to primitive VJPs YAML file.
+        path (str | None): Optional custom override path to a primitive VJPs file.
 
     Returns:
         dict[str, VJPRuleModel]: Parsed and validated VJP rule specifications.
@@ -72,18 +72,23 @@ def load_primitive_vjp_rules(path: str | None = None) -> dict[str, VJPRuleModel]
     if _DECLARATIVE_VJP_CACHE is not None and path is None:
         return _DECLARATIVE_VJP_CACHE
 
-    target_path = path or os.path.join(os.path.dirname(__file__), "primitive_vjps.yaml")
-    if not os.path.exists(target_path):
-        target_path = os.path.join(os.path.dirname(__file__), "vjp_rules.yaml")
-
     loaded_rules: dict[str, VJPRuleModel] = {}
-    if os.path.exists(target_path):
-        with open(target_path, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        if isinstance(data, dict):
-            for k, v in data.items():
-                if isinstance(v, dict) and "vjp" in v:
-                    loaded_rules[k] = VJPRuleModel(**v)
+    if path is None:
+        data = get_manifest_nested_dict("autodiff_rules", "domain_files", "primitive_vjps")
+        if not data:
+            data = get_manifest_nested_dict("autodiff_rules", "domain_files", "vjp_rules")
+    elif os.path.exists(path):
+        parsed = read_structured_file(path)
+        data = dict(parsed) if isinstance(parsed, dict) else {}
+    else:
+        data = {}
+
+    for k, v in data.items():
+        if isinstance(v, dict) and "vjp" in v:
+            vjp_raw = v.get("vjp")
+            desc_val = v.get("description")
+            if isinstance(vjp_raw, list) and (desc_val is None or isinstance(desc_val, str)):
+                loaded_rules[k] = VJPRuleModel(vjp=[str(item) for item in vjp_raw], description=desc_val)
 
     if path is None:
         _DECLARATIVE_VJP_CACHE = loaded_rules

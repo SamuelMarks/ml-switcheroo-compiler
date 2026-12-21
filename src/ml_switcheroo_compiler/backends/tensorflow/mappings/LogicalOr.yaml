@@ -1,6 +1,0 @@
-operation: LogicalOr
-backend: tensorflow
-target_api: tf.logical_or
-ast_template: '{out} = tf.logical_or({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

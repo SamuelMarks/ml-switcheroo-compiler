@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import typing
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode, NodeDict
 
 from ml_switcheroo_compiler.transforms.pass_manager import PassManager, _restore_graph, _snapshot_graph
@@ -47,7 +47,7 @@ def test_pass_manager_coverage_branches() -> None:
 
     # 2. load_from_config with plain execution_order
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump({"execution_order": ["dead_code_elimination"]}, f)
+        json.dump({"execution_order": ["dead_code_elimination"]}, f)
         temp_path1 = f.name
 
     pm = PassManager()
@@ -56,7 +56,7 @@ def test_pass_manager_coverage_branches() -> None:
 
     # 3. load_from_config with invalid structure
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump("just a string", f)
+        json.dump("just a string", f)
         temp_path2 = f.name
 
     pm2 = PassManager()

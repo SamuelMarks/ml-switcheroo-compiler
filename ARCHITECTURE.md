@@ -1,4 +1,4 @@
-**Current Repository Context:** You are viewing the unified architecture documentation from within the `ml-switcheroo-compiler` repository (`v0.0.5`).
+**Current Repository Context:** You are viewing the unified architecture documentation from within the `ml-switcheroo-compiler` repository (`v0.0.7`).
 
 # Abstract ML Machine Ecosystem Architecture
 
@@ -8,7 +8,7 @@
 
 The Abstract ML Compiler ecosystem is designed to solve the $N \times M$ translation problem in Machine Learning. Instead of writing bespoke translators for every framework (JAX, PyTorch, Keras, TensorFlow, MLX) to every target (WASM, WebGPU, CUDA, ROCm, Metal, LLVM/C++, ONNX, StableHLO), we trace or parse $N$ frontends into a strictly defined Intermediate Representation (IR), which is then consumed by $M$ backends.
 
-This achieves a source-to-source and source-to-browser compilation pipeline utilizing strictly controlled, lightweight core dependencies (`ml-switcheroo-ir` `v0.0.10`, `libcst`, `pydantic`, `pyyaml`, and `h5py`, with zero runtime framework or global `numpy` lock-in; all array and hardware runtimes are optional and strictly isolated inside their respective backend packages).
+This achieves a source-to-source and source-to-browser compilation pipeline utilizing strictly controlled, lightweight core dependencies (`ml-switcheroo-types` `v0.0.2`, `ml-ecosystem-snapshots` `v0.0.11`, `ml-switcheroo-ir` `v0.0.12`, `libcst`, `pydantic`, and `h5py`, with zero runtime YAML/JSON data files, zero `pyyaml`, and zero runtime framework or global `numpy` lock-in; all array and hardware runtimes are optional and strictly isolated inside their respective backend packages).
 
 ## Ecosystem Repository Taxonomy
 
@@ -77,8 +77,9 @@ graph TD
 ```
 
 ### 1. `ml-switcheroo-ir` & `ml-ecosystem-snapshots` (Tier 1)
-- **`ml-switcheroo-ir` (`v0.0.10`)**: The universal, canonical dialect. Defines `LogicalNode`, `LogicalGraph`, `TensorShape`, `TensorSpec`, `PartitionSpec`, `ZeroTangent`, `NoTangent`, `resolve_canonical_op_domain`, and `topological_sort`, alongside cumulative phantom-typed `ProvenGraph[PhaseT]` proofs (`AcyclicSortedPhase`, `SchemaValidPhase`, `ShardingValidPhase`, `GroundedPhase`, `AcyclicAndSchemaPhase`, `AcyclicSchemaShardingPhase`, `FullyVerifiedPhase`, `prove_acyclic_sorted`, `upgrade_to_schema_valid`, `prove_fully_verified`), algebraic typeclasses and total containers (`Result`/`Ok`/`Err`, `Validation`/`Valid`/`Invalid`, `NonEmpty`, `Eq`, `Ord`, `HashableWitness`, `Pretty`, `Semigroup`, `Monoid`, `Semiring`, `Ring`, `BoundedLattice`, `Endo`, `EndoRewrite`, `Codec`, `CodecError`), closed normal-form attribute projection (`AttrTerm`, `AttrMap`, `AttrSeq`, `AttrModel`), refined domain primitives (`NodeId`, `OpName`, `IrDomainError`), Tier-1 symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymNode`, `SymInt`, `SymVar`, `SymConst`, `Polynomial`, `DIMENSION_SEMIRING`, `SymbolicConstraintTracker`), and ONNX/MLIR/WGSL schema catalogs without heavyweight external dependencies.
-- **`ml-ecosystem-snapshots` (`v0.0.9`)**: Static API extraction and versioned schema catalogs grounding backend mappings, stub generation, and parameter verification against real upstream frameworks.
+- **`ml-switcheroo-types` (`v0.0.2`)**: Shared Tier-0 algebraic types, `DType`/`Device` primitives, PyTree typeclasses, partial isomorphisms, sharding lattices, and ODL schemas.
+- **`ml-switcheroo-ir` (`v0.0.12`)**: The universal, canonical dialect. Defines `LogicalNode`, `LogicalGraph`, `TensorShape`, `TensorSpec`, `PartitionSpec`, `ZeroTangent`, `NoTangent`, `resolve_canonical_op_domain`, and `topological_sort`, alongside cumulative phantom-typed `ProvenGraph[PhaseT]` proofs (`AcyclicSortedPhase`, `SchemaValidPhase`, `ShardingValidPhase`, `GroundedPhase`, `AcyclicAndSchemaPhase`, `AcyclicSchemaShardingPhase`, `FullyVerifiedPhase`, `prove_acyclic_sorted`, `upgrade_to_schema_valid`, `prove_fully_verified`), algebraic typeclasses and total containers (`Result`/`Ok`/`Err`, `Validation`/`Valid`/`Invalid`, `NonEmpty`, `Eq`, `Ord`, `HashableWitness`, `Pretty`, `Semigroup`, `Monoid`, `Semiring`, `Ring`, `BoundedLattice`, `Endo`, `EndoRewrite`, `Codec`, `CodecError`), closed normal-form attribute projection (`AttrTerm`, `AttrMap`, `AttrSeq`, `AttrModel`), refined domain primitives (`NodeId`, `OpName`, `IrDomainError`), Tier-1 symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymNode`, `SymInt`, `SymVar`, `SymConst`, `Polynomial`, `DIMENSION_SEMIRING`, `SymbolicConstraintTracker`), and ONNX/MLIR/WGSL schema catalogs without heavyweight external dependencies.
+- **`ml-ecosystem-snapshots` (`v0.0.11`)**: Static API extraction, consolidated `compiler_manifests` JSON catalogs, and versioned schema catalogs grounding backend mappings, stub generation, and parameter verification against real upstream frameworks.
 
 ### 2. `ml-switcheroo-compiler` (Tier 2)
 The computational heart of the ecosystem (PEP 561 typed via `src/ml_switcheroo_compiler/py.typed`). See [Compiler Architecture Deep Dive](#compiler-architecture-deep-dive) below.

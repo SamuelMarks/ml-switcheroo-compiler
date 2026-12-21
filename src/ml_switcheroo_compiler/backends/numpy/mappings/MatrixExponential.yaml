@@ -1,6 +1,0 @@
-operation: MatrixExponential
-backend: numpy
-target_api: ''
-ast_template: getattr(backend_module.linalg, 'expm', None)
-kwarg_map: {}
-dtype_overrides: {}

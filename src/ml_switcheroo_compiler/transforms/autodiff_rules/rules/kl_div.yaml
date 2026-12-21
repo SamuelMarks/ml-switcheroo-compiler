@@ -1,4 +1,0 @@
-kl_div:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

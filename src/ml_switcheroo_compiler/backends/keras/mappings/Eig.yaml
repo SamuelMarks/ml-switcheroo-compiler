@@ -1,6 +1,0 @@
-operation: Eig
-backend: keras
-target_api: keras_ops.eig
-ast_template: '{out} = keras_ops.eig({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

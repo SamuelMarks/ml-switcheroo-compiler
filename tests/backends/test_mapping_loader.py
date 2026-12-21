@@ -59,7 +59,7 @@ def test_load_backend_mappings_cache_and_paths() -> None:
     mock_yaml_data = {"operations": {"add": {"target_api": "math.add"}}}
     with patch("os.path.exists", side_effect=fake_exists):
         with patch("builtins.open", MagicMock()):
-            with patch("yaml.safe_load", return_value=mock_yaml_data):
+            with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_yaml_data):
                 schema1 = load_backend_mappings("fake_backend")
                 assert schema1.backend_name == "fake_backend"
                 assert "add" in schema1.operations

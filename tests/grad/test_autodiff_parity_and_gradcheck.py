@@ -474,12 +474,16 @@ def test_jvp_and_vjp_registry_duplicate_registration_and_coverage() -> None:
 
 def test_rematerialization_error_and_high_cost_coverage() -> None:
     """Test rematerialization config loading error handling and high-cost exclusion."""
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
     with patch("builtins.open", side_effect=OSError("Disk error")):
         assert _load_rematerialization_rules() == {}
 
-    with patch("yaml.safe_load", return_value="not_a_dict"):
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value="not_a_dict"),
+    ):
         assert _load_rematerialization_rules() == {}
 
     high_cost: LogicalNode = LogicalNode(id="hc1", op_type="MatMul", inputs=[], attributes={"rematerialize": False})

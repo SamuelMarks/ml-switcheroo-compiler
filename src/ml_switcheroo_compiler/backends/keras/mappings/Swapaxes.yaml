@@ -1,6 +1,0 @@
-operation: Swapaxes
-backend: keras
-target_api: keras_ops.swapaxes
-ast_template: '{out} = keras_ops.swapaxes({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,4 +1,0 @@
-layer_norm_backward:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

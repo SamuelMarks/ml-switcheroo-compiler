@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
-
-import yaml
 from ml_switcheroo_ir import AttributeValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, to_bounded_json_dict
 from ml_switcheroo_compiler.grad.config_models import (
     AutodiffRuleModel,
     AutodiffRulesManifestModel,
@@ -57,25 +55,12 @@ def test_higher_order_autodiff_model() -> None:
 
 
 def test_autodiff_rules_manifest_validation() -> None:
-    """Validate modular transforms/autodiff_rules/*.yaml against AutodiffRulesManifestModel."""
-    rules_dir = os.path.abspath(
-        os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "src",
-            "ml_switcheroo_compiler",
-            "transforms",
-            "autodiff_rules",
-        )
-    )
-    assert os.path.isdir(rules_dir)
-
+    """Validate consolidated `autodiff_rules` sections against AutodiffRulesManifestModel."""
     raw_manifest: dict[str, dict[str, AttributeValue]] = {}
     for section in ("jvp_rules", "vjp_rules", "higher_order_rules"):
-        sec_path = os.path.join(rules_dir, f"{section}.yaml")
-        assert os.path.exists(sec_path)
-        with open(sec_path, encoding="utf-8") as f:
-            raw_manifest[section] = yaml.safe_load(f)
+        sec_data = get_manifest_nested_dict("autodiff_rules", "domain_files", section)
+        assert len(sec_data) > 0
+        raw_manifest[section] = dict(to_bounded_json_dict(sec_data))
 
     manifest = AutodiffRulesManifestModel.model_validate(raw_manifest)
     assert len(manifest.jvp_rules) > 0

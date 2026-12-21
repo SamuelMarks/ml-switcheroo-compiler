@@ -202,17 +202,17 @@ def test_pass_config_missing() -> None:
 
 def test_operator_fusion_all_remaining_branches() -> None:
     """Test 227->229, 260->273, 266->262, and 380->382 in operator_fusion.py."""
+    import json
     import tempfile
     from unittest.mock import mock_open, patch
 
-    import yaml
     from ml_switcheroo_ir import IRNode
 
     import ml_switcheroo_compiler.transforms.passes.operator_fusion as of
 
     # 1. 227->229: yaml exists but contains a non-dict (e.g. a list)
     with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=yaml.dump(["list_item"]))):
+        with patch("builtins.open", mock_open(read_data=json.dumps(["list_item"]))):
             cfg_non_dict = of._load_pass_config()
             assert not cfg_non_dict.execution_order
 
@@ -223,8 +223,8 @@ def test_operator_fusion_all_remaining_branches() -> None:
     # 3. 266->262: yaml file in patterns_dir contains a non-dict
     with tempfile.TemporaryDirectory() as tmpdir:
         non_dict_yaml = f"{tmpdir}/invalid.yaml"
-        with open(non_dict_yaml, "w") as f:
-            yaml.dump(["item1", "item2"], f)
+        with open(non_dict_yaml, "w", encoding="utf-8") as f:
+            json.dump(["item1", "item2"], f)
         rules = of._discover_fusion_patterns(tmpdir)
         assert rules == []
 

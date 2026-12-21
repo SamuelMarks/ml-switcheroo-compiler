@@ -1,25 +1,17 @@
-"""Unit tests for WebRTC topology YAML validation."""
+"""Unit tests for WebRTC topology manifest validation."""
 
 from __future__ import annotations
 
-import os
-
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.backends.edge.config_models import WebrtcTopologyConfig
 
 
 def test_webrtc_topology() -> None:
-    """Validate webrtc_topology.yaml against WebrtcTopologyConfig schema."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/webrtc_topology.yaml"
-    )
-    assert os.path.exists(yaml_path)
+    """Validate `webrtc_topology` manifest entry against WebrtcTopologyConfig schema."""
+    raw = get_manifest_entry_dict("distributed_topologies", "webrtc_topology")
+    assert len(raw) > 0
 
-    with open(yaml_path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
-
-    validated = WebrtcTopologyConfig(**raw)
+    validated = WebrtcTopologyConfig.model_validate(raw)
     assert len(validated.webrtc_config.ice_servers) >= 1
     assert "init_peer_connection" in validated.templates
     assert "allreduce_emit" in validated.templates

@@ -13,7 +13,6 @@ import subprocess as subprocess
 import tempfile as tempfile
 from collections.abc import Sequence
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode, LogicalGraph, LogicalNode, is_non_bool_int
 
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
@@ -233,10 +232,9 @@ class CppGenerator(_CppGenDispatch):
         Returns:
             str: The generated C++ source code.
         """
-        tmpl_path: str = os.path.join(os.path.dirname(__file__), "cpp_templates.yaml")
-        with open(tmpl_path) as f:
-            data: dict[str, str] = yaml.safe_load(f)
-        prelude: str = data.get("prelude", "")
+        from ml_switcheroo_compiler.backends.llvm_cpp.cpp_provider import get_cpp_prelude
+
+        prelude: str = get_cpp_prelude()
         self.lines = prelude.strip().split("\n")
 
         self.lines.append(

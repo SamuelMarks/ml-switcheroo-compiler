@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -97,10 +96,9 @@ class WebGLCodeGenerator(BaseGenerator):
         self.var_map: dict[str, str] = {}
         self.body_lines: list[str] = []
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "webgl_templates.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.config = WebglTemplatesConfig(**yaml.safe_load(f))
+        raw_webgl = get_manifest_nested_dict("edge_schemas", "edge", "webgl_templates")
+        if raw_webgl:
+            self.config = WebglTemplatesConfig.model_validate(raw_webgl)
         else:
             self.config = WebglTemplatesConfig(templates={}, js_orchestration={})
 

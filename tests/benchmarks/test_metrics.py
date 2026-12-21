@@ -8,11 +8,11 @@ import json
 import typing
 
 import pytest
-import yaml
 from ml_switcheroo_ir import IRGraph
 
 import ml_switcheroo_compiler.benchmarks.config_models as cfg_models_mod
 import ml_switcheroo_compiler.benchmarks.metrics as metrics_mod
+from ml_switcheroo_compiler._manifests import parse_structured_text
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.benchmarks.config_models import BenchmarkRunResult
 from ml_switcheroo_compiler.benchmarks.metrics import compute_statistical_metrics, export_benchmark_results
@@ -80,7 +80,8 @@ def test_benchmark_run_result_serialization() -> None:
     assert parsed_json["gflops"] == 50.0
 
     yaml_str = result.to_yaml()
-    parsed_yaml = yaml.safe_load(yaml_str)
+    parsed_yaml = parse_structured_text(yaml_str)
+    assert isinstance(parsed_yaml, dict)
     assert parsed_yaml["model"] == "mlp"
     assert parsed_yaml["mean_latency_ms"] == 2.5
 
@@ -122,8 +123,10 @@ def test_export_benchmark_results_formats() -> None:
 
     # YAML export
     yaml_out = export_benchmark_results(results, format="yaml")
-    parsed_yaml = yaml.safe_load(yaml_out)
+    parsed_yaml = parse_structured_text(yaml_out)
+    assert isinstance(parsed_yaml, list)
     assert len(parsed_yaml) == 2
+    assert isinstance(parsed_yaml[0], dict)
     assert parsed_yaml[0]["backend"] == "pytorch"
 
     # CSV export
@@ -391,8 +394,10 @@ def test_metrics_export_formats() -> None:
 
     # YAML export
     yaml_out = metrics_mod.export_benchmark_results(items, format="yaml")
-    parsed_yaml = yaml.safe_load(yaml_out)
+    parsed_yaml = parse_structured_text(yaml_out)
+    assert isinstance(parsed_yaml, list)
     assert len(parsed_yaml) == 1
+    assert isinstance(parsed_yaml[0], dict)
     assert parsed_yaml[0]["backend"] == "numpy"
 
     # CSV export

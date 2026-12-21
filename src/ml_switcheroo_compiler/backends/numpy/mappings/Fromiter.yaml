@@ -1,6 +1,0 @@
-operation: Fromiter
-backend: numpy
-target_api: ''
-ast_template: np.fromiter
-kwarg_map: {}
-dtype_overrides: {}

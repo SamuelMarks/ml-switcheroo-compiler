@@ -1,6 +1,0 @@
-operation: Mean
-backend: numpy
-target_api: ''
-ast_template: np.mean
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,4 +1,0 @@
-conv_general_dilated:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

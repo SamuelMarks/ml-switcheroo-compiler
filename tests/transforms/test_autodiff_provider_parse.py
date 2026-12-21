@@ -113,7 +113,10 @@ def test_get_vjp_from_data() -> None:
     ):
         with patch("os.path.exists", return_value=True):
             with patch("builtins.open", MagicMock()):
-                with patch("yaml.safe_load", return_value={"MyOp": {"vjp": ["mock", "mock2"]}}):
+                with patch(
+                    "ml_switcheroo_compiler._manifests.parse_structured_text",
+                    return_value={"MyOp": {"vjp": ["mock", "mock2"]}},
+                ):
                     vjp_fn = get_vjp_from_data("MyOp")
                     assert callable(vjp_fn)
 
@@ -132,7 +135,9 @@ def test_get_vjp_from_data() -> None:
         with patch("os.path.exists", side_effect=[True, False, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
                 mock_open.return_value = contextlib.nullcontext("mock_file")
-                with patch("yaml.safe_load", return_value={"MyOp": {"vjp": ["mock"]}}):
+                with patch(
+                    "ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"MyOp": {"vjp": ["mock"]}}
+                ):
                     vjp_fn = get_vjp_from_data("MyOp")
                     assert callable(vjp_fn)
 
@@ -140,7 +145,9 @@ def test_get_vjp_from_data() -> None:
         with patch("os.path.exists", side_effect=[False, True, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
                 mock_open.return_value = contextlib.nullcontext("mock_file")
-                with patch("yaml.safe_load", return_value={"MyOp": {"vjp": ["mock"]}}):
+                with patch(
+                    "ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"MyOp": {"vjp": ["mock"]}}
+                ):
                     vjp_fn = get_vjp_from_data("MyOp")
                     assert callable(vjp_fn)
 
@@ -176,7 +183,9 @@ def test_get_jvp_from_data() -> None:
         with patch("os.path.exists", side_effect=[True, False, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
                 mock_open.return_value = contextlib.nullcontext("mock_file")
-                with patch("yaml.safe_load", return_value={"MyOp": {"jvp": ["mock"]}}):
+                with patch(
+                    "ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"MyOp": {"jvp": ["mock"]}}
+                ):
                     jvp_fn = get_jvp_from_data("MyOp")
                     assert callable(jvp_fn)
 
@@ -184,7 +193,9 @@ def test_get_jvp_from_data() -> None:
         with patch("os.path.exists", side_effect=[False, True, False]):
             with patch("builtins.open", MagicMock()) as mock_open:
                 mock_open.return_value = contextlib.nullcontext("mock_file")
-                with patch("yaml.safe_load", return_value={"MyOp": {"jvp": ["mock"]}}):
+                with patch(
+                    "ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"MyOp": {"jvp": ["mock"]}}
+                ):
                     jvp_fn = get_jvp_from_data("MyOp")
                     assert callable(jvp_fn)
 

@@ -1,4 +1,0 @@
-Exp:
-  jvp: Mul($tangent[0], Exp($input[0]))
-  vjp:
-  - Mul($cotangent, Exp($input[0]))

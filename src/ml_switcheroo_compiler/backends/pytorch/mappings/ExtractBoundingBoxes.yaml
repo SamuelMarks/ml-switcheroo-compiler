@@ -1,6 +1,0 @@
-operation: ExtractBoundingBoxes
-backend: pytorch
-target_api: ''
-ast_template: torchvision.ops.roi_align({0}, {1}, 1.0)
-kwarg_map: {}
-dtype_overrides: {}

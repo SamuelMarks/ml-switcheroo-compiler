@@ -136,7 +136,7 @@ def _fix(
     """
     mod = backend_module
     func = adapt_backend_module(backend_module).get_symbol(
-        "fix", adapt_backend_module(backend_module).get_symbol("trunc", None)
+        "trunc", adapt_backend_module(backend_module).get_symbol("fix", None)
     )
     if func:
         return func(*args, **kwargs)

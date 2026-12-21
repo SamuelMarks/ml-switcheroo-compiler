@@ -1,6 +1,0 @@
-operation: BesselI1
-backend: pytorch
-target_api: torch.special.i1
-ast_template: '{out} = torch.special.i1({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

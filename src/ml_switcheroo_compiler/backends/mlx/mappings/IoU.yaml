@@ -1,6 +1,0 @@
-operation: IoU
-backend: mlx
-target_api: ''
-ast_template: mlx_box_iou({0}, {1})
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: ExtractBoundingBoxes
-backend: jax
-target_api: ''
-ast_template: jax_roi_align({0}, {1}, 1.0)
-kwarg_map: {}
-dtype_overrides: {}

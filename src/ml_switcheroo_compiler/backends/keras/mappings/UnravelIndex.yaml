@@ -1,6 +1,0 @@
-operation: UnravelIndex
-backend: keras
-target_api: keras_ops.unravel_index
-ast_template: '{out} = keras_ops.unravel_index({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

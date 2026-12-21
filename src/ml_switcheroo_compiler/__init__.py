@@ -157,7 +157,7 @@ from ml_switcheroo_compiler.tree_util import (
     tree_unflatten_result,
 )
 
-__version__: Final[str] = "0.0.6"
+__version__: Final[str] = "0.0.7"
 
 __all__ = [
     "AOTCompilerDictionary",

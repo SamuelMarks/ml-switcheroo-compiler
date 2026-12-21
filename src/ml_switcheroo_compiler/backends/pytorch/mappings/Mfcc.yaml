@@ -1,6 +1,0 @@
-operation: Mfcc
-backend: pytorch
-target_api: ''
-ast_template: torchaudio.transforms.MFCC()({0})
-kwarg_map: {}
-dtype_overrides: {}

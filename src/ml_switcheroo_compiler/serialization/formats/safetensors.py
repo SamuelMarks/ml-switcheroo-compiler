@@ -146,14 +146,16 @@ class SafetensorsWeightFormat(WeightLoader, WeightSaver):
 
             import os
 
-            import yaml
-
+            from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
             from ml_switcheroo_compiler.serialization.formats.config_models import SerializationSchemaConfig
 
             path = os.path.join(os.path.dirname(__file__), "serialization_schema.yaml")
-            with open(path) as f:
-                data = yaml.safe_load(f)
-                schema = SerializationSchemaConfig(**data)
+            data = (
+                read_structured_file(path)
+                if os.path.exists(path)
+                else get_manifest_entry_dict("runtime_schemas", "serialization/formats/serialization_schema")
+            )
+            schema = SerializationSchemaConfig.model_validate(data)
             dtype_map = schema.safetensors.dtype_map
 
             dtype_str = str(raw_v.dtype)

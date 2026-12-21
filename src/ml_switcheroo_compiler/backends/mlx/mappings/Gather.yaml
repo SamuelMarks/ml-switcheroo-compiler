@@ -1,6 +1,0 @@
-operation: Gather
-backend: mlx
-target_api: '''mx.take({0}, {1}, {dim})'''
-ast_template: '{out} = ''mx.take({0}, {1}, {dim})''({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

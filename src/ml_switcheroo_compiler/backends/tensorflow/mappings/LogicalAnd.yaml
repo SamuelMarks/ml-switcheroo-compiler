@@ -1,6 +1,0 @@
-operation: LogicalAnd
-backend: tensorflow
-target_api: tf.logical_and
-ast_template: '{out} = tf.logical_and({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

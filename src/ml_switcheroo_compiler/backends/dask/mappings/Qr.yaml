@@ -1,6 +1,0 @@
-operation: Qr
-backend: dask
-target_api: da.linalg.qr
-ast_template: '{out} = da.linalg.qr({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

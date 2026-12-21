@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import typing
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.ir.core import as_node_list, as_opt_graph, clone_logical_node
 
 
@@ -26,18 +26,18 @@ class _NodesValuesProtocol(typing.Protocol):
 
 
 def _load_scan_rules() -> dict[str, AttributeValue]:
-    """Load declarative parallel scan configuration from YAML.
+    """Load declarative parallel scan configuration from compiler manifests or disk override.
 
     Returns:
         dict[str, AttributeValue]: The loaded parallel scan rules.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "parallel_scan_rules.yaml")
     if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            data = yaml.safe_load(f)
-        if isinstance(data, dict):
-            return data
-    return {}
+        data = read_structured_file(yaml_path)
+        return dict(to_bounded_json_dict(data)) if isinstance(data, Mapping) else {}
+    return dict(
+        to_bounded_json_dict(get_manifest_entry_dict("passes_and_fusion", "transforms/passes/parallel_scan_rules"))
+    )
 
 
 def detect_associative_reduction(

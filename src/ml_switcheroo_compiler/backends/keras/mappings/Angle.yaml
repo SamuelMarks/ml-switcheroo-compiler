@@ -1,6 +1,0 @@
-operation: Angle
-backend: keras
-target_api: keras_ops.angle
-ast_template: '{out} = keras_ops.angle({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

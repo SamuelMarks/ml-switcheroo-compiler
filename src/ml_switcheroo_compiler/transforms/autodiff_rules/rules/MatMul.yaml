@@ -1,5 +1,0 @@
-Matmul:
-  jvp: Add(MatMul($tangent[0], $input[1]), MatMul($input[0], $tangent[1]))
-  vjp:
-  - MatMul($cotangent, Transpose($input[1]))
-  - MatMul(Transpose($input[0]), $cotangent)

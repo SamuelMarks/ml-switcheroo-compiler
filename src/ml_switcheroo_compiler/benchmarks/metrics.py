@@ -8,8 +8,9 @@ import json
 import math
 import typing
 
-import yaml
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import dump_structured_yaml
 from ml_switcheroo_compiler.benchmarks.config_models import BenchmarkRunResult
 
 
@@ -137,8 +138,8 @@ def export_benchmark_results(
         return json.dumps(data, indent=2)
 
     if normalized_format == "yaml":
-        data = [r.model_dump() for r in results]
-        return str(yaml.safe_dump(data, sort_keys=False))
+        json_list: list[JsonValue] = [json.loads(r.model_dump_json()) for r in results]
+        return dump_structured_yaml(json_list)
 
     if normalized_format == "csv":
         output = io.StringIO()

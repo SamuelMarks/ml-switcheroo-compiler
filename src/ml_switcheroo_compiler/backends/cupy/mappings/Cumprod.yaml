@@ -1,6 +1,0 @@
-operation: Cumprod
-backend: cupy
-target_api: cp.cumprod
-ast_template: '{out} = cp.cumprod({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

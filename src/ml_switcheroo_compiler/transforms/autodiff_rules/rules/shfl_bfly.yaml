@@ -1,4 +1,0 @@
-shfl_bfly:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

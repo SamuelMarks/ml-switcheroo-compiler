@@ -1,6 +1,0 @@
-operation: Bincount
-backend: numpy
-target_api: ''
-ast_template: np.bincount
-kwarg_map: {}
-dtype_overrides: {}

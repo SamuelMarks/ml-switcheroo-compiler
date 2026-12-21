@@ -1,6 +1,0 @@
-operation: IoU
-backend: pytorch
-target_api: ''
-ast_template: torchvision.ops.box_iou({0}, {1})
-kwarg_map: {}
-dtype_overrides: {}

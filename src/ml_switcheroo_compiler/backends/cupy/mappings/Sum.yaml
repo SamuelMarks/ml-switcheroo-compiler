@@ -1,6 +1,0 @@
-operation: Sum
-backend: cupy
-target_api: cp.sum
-ast_template: '{out} = cp.sum({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

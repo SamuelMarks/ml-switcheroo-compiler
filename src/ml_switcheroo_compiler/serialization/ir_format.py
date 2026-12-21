@@ -7,13 +7,13 @@ import typing
 from collections.abc import Mapping, Sequence
 
 import pydantic
-import yaml
 from ml_switcheroo_ir import (
     AcyclicSortedPhase,
     AttributeValue,
     Codec,
     CodecError,
     Err,
+    InitializerValue,
     IRGraph,
     IRNode,
     Ok,
@@ -23,7 +23,13 @@ from ml_switcheroo_ir import (
     prove_acyclic_sorted,
 )
 from ml_switcheroo_ir.typeclasses import compose_codec, refine_codec
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import (
+    dump_structured_yaml,
+    parse_structured_text,
+    parse_structured_text_result,
+)
 from ml_switcheroo_compiler.ir import SymInt, SymNode
 from ml_switcheroo_compiler.serialization.codecs import UTF8_BYTES_STR_CODEC
 
@@ -132,11 +138,11 @@ def _serialize_shape_metadata(
     return [_normalize_shape_dim(shape_meta)]
 
 
-def _clean_node_attributes(raw_attrs: AttributeValue) -> dict[str, str | int | float | bool]:
+def _clean_node_attributes(raw_attrs: JsonValue | AttributeValue) -> dict[str, str | int | float | bool]:
     """Normalize node attributes to primitive JSON-compatible values.
 
     Args:
-        raw_attrs: Raw attributes dictionary from a node or serialized payload.
+        raw_attrs (JsonValue | AttributeValue): Raw attributes dictionary from a node or serialized payload.
 
     Returns:
         dict[str, str | int | float | bool]: Cleaned attributes dictionary.
@@ -220,12 +226,15 @@ def _build_serialization_dict(graph: IRGraph) -> dict[str, AttributeValue]:
     return model.model_dump(exclude_none=True)
 
 
-def _parse_single_serialized_node(node_id: str, raw_node: Mapping[str, AttributeValue]) -> IRNode:
+def _parse_single_serialized_node(
+    node_id: str,
+    raw_node: Mapping[str, JsonValue] | Mapping[str, AttributeValue],
+) -> IRNode:
     """Reconstruct a single IRNode from its serialized dictionary representation.
 
     Args:
-        node_id: Identifier of the node.
-        raw_node: Raw serialized dictionary for the node.
+        node_id (str): Identifier of the node.
+        raw_node (Mapping[str, JsonValue] | Mapping[str, AttributeValue]): Raw serialized dictionary for the node.
 
     Returns:
         IRNode: Reconstructed IRNode instance.
@@ -236,7 +245,9 @@ def _parse_single_serialized_node(node_id: str, raw_node: Mapping[str, Attribute
 
     raw_shape = raw_node.get("shape_metadata", raw_node.get("shape", []))
     shape_tuple: tuple[int | str, ...] = (
-        tuple(_normalize_shape_dim(dim) for dim in raw_shape) if isinstance(raw_shape, list) else ()
+        tuple(_normalize_shape_dim(str(dim) if isinstance(dim, (list, dict)) else dim) for dim in raw_shape)
+        if isinstance(raw_shape, list)
+        else ()
     )
     attributes = _clean_node_attributes(raw_node.get("attributes", {}))
 
@@ -256,11 +267,29 @@ def _parse_single_serialized_node(node_id: str, raw_node: Mapping[str, Attribute
     return node
 
 
-def _parse_serialization_dict(data: Mapping[str, AttributeValue]) -> IRGraph:
+def _to_initializer_value(val: JsonValue | AttributeValue) -> InitializerValue:
+    """Convert a parsed JSON or `AttributeValue` entry into a valid `InitializerValue`.
+
+    Args:
+        val (JsonValue | AttributeValue): Raw initializer payload value.
+
+    Returns:
+        InitializerValue: Normalized `InitializerValue` without `None` leaves.
+    """
+    if isinstance(val, list):
+        return [_to_initializer_value(item) for item in val]
+    if isinstance(val, dict):
+        return {str(k): _to_initializer_value(v) for k, v in val.items()}
+    if isinstance(val, (bool, int, float, str, bytes)):
+        return val
+    return "" if val is None else str(val)
+
+
+def _parse_serialization_dict(data: Mapping[str, JsonValue] | Mapping[str, AttributeValue]) -> IRGraph:
     """Parses a structured dictionary back into an IRGraph instance.
 
     Args:
-        data (Mapping[str, AttributeValue]): Parsed graph data mapping.
+        data (Mapping[str, JsonValue] | Mapping[str, AttributeValue]): Parsed graph data mapping.
 
     Returns:
         IRGraph: Reconstructed intermediate representation graph.
@@ -287,7 +316,7 @@ def _parse_serialization_dict(data: Mapping[str, AttributeValue]) -> IRGraph:
     raw_inits = data.get("initializers", {})
     if isinstance(raw_inits, dict):
         for k, v in raw_inits.items():
-            graph.initializers[str(k)] = v
+            graph.initializers[str(k)] = _to_initializer_value(v)
     return graph
 
 
@@ -326,8 +355,8 @@ def graph_to_yaml(graph: IRGraph) -> str:
     Returns:
         str: YAML string representation of the graph.
     """
-    data = _build_serialization_dict(graph)
-    return str(yaml.safe_dump(dict(data), sort_keys=False))
+    payload: JsonValue = json.loads(graph_to_json(graph))
+    return dump_structured_yaml(payload)
 
 
 def yaml_to_graph(yaml_str: str) -> IRGraph:
@@ -339,7 +368,8 @@ def yaml_to_graph(yaml_str: str) -> IRGraph:
     Returns:
         IRGraph: The deserialized IRGraph.
     """
-    data: dict[str, AttributeValue] = yaml.safe_load(yaml_str) or {}
+    parsed = parse_structured_text(yaml_str)
+    data: dict[str, JsonValue] = dict(parsed) if isinstance(parsed, Mapping) else {}
     return _parse_serialization_dict(data)
 
 
@@ -409,10 +439,17 @@ def yaml_to_graph_result(yaml_str: str) -> Result[CodecError, IRGraph]:
     Returns:
         Result[CodecError, IRGraph]: ``Ok(IRGraph)`` on success or ``Err(CodecError)`` on invalid YAML/schema.
     """
-    try:
-        loaded = yaml.safe_load(yaml_str)
-    except yaml.YAMLError as exc:
-        return Err(CodecError(path=(), expected="YAML mapping", actual_description="invalid YAML", message=str(exc)))
+    parsed_res = parse_structured_text_result(yaml_str)
+    if isinstance(parsed_res, Err):
+        return Err(
+            CodecError(
+                path=(),
+                expected="YAML mapping",
+                actual_description="invalid YAML",
+                message=str(parsed_res.error),
+            )
+        )
+    loaded = parsed_res.value
     payload = {} if loaded is None else loaded
     if not isinstance(payload, dict):
         return Err(

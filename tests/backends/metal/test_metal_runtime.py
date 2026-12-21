@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import typing
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode, NodeDict
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.backends.hardware_config_models import (
     HardwareTemplateConfig,
     HardwareTemplatesConfig,
@@ -25,24 +24,11 @@ if typing.TYPE_CHECKING:
 
 
 def test_msl_templates_consolidation() -> None:
-    """Test that msl_templates.yaml covers all core math, reduction, and vision operations."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "..",
-        "src",
-        "ml_switcheroo_compiler",
-        "backends",
-        "metal",
-        "msl_templates.yaml",
-    )
-    assert os.path.exists(yaml_path)
+    """Test that `metal/msl_templates` manifest entry covers all core math, reduction, and vision operations."""
+    data = get_manifest_entry_dict("hardware_kernels", "metal/msl_templates")
+    assert len(data) > 0
 
-    with open(yaml_path) as f:
-        data = yaml.safe_load(f)
-
-    cfg = HardwareTemplatesConfig(**data)
+    cfg = HardwareTemplatesConfig.model_validate(data)
     templates = cfg.templates
 
     # Unary ops

@@ -1,4 +1,0 @@
-unop_reduced_rule:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

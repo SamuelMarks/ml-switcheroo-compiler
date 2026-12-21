@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
+import json
 import typing
 from pathlib import Path
 
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.distributed.config_models import (
     ClusterMeshConfig,
@@ -49,13 +48,8 @@ def test_pipeline_config_model() -> None:
 
 
 def test_pipeline_topologies_yaml_file_validation() -> None:
-    """Validate that pipeline_topologies.yaml conforms strictly to PipelineTopologiesConfig schema."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/pipeline_topologies.yaml"
-    )
-    with open(yaml_path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f)
-
+    """Validate that `pipeline_topologies` manifest entry conforms strictly to PipelineTopologiesConfig schema."""
+    raw_data = get_manifest_entry_dict("distributed_topologies", "pipeline_topologies")
     validated = PipelineTopologiesConfig.model_validate(raw_data)
     assert "default" in validated.root
     assert "1f1b" in validated.root
@@ -66,11 +60,8 @@ def test_pipeline_topologies_yaml_file_validation() -> None:
 
 
 def test_device_mesh_yaml_file_validation() -> None:
-    """Validate that device_mesh.yaml conforms strictly to DeviceMeshYamlConfig schema."""
-    yaml_path = os.path.join(os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/device_mesh.yaml")
-    with open(yaml_path, encoding="utf-8") as f:
-        raw_data = yaml.safe_load(f)
-
+    """Validate that `device_mesh` manifest entry conforms strictly to DeviceMeshYamlConfig schema."""
+    raw_data = get_manifest_entry_dict("distributed_topologies", "device_mesh")
     validated = DeviceMeshYamlConfig.model_validate(raw_data)
     assert validated.version == "1.0"
     assert "default" in validated.cluster_meshes
@@ -132,45 +123,56 @@ def test_load_consolidated_topology_file() -> None:
 
 
 def test_load_consolidated_topology_fallback(tmp_path: Path) -> None:
-    """Test load_consolidated_topology fallback when distributed_topology.yaml is missing.
+    """Test load_consolidated_topology fallback when `distributed_topology` entry or override files are used.
 
     Args:
         tmp_path: Test parameter `tmp_path`.
     """
     from unittest.mock import patch
 
+    from ml_switcheroo_types.types import JsonValue
+
     from ml_switcheroo_compiler.distributed.config_models import load_consolidated_topology
 
-    # Simulate missing distributed_topology.yaml so it consolidates from sibling files
-    real_exists = os.path.exists
+    real_get_entry = get_manifest_entry_dict
 
-    def mock_exists(path: str) -> bool:
-        """Test function mock_exists.
+    def mock_get_no_consolidated(manifest_name: str, entry_key: str) -> dict[str, JsonValue]:
+        """Return empty dict for `distributed_topology` so sibling entries consolidate.
 
         Args:
-            path: Test parameter `path`.
+            manifest_name (str): Manifest name.
+            entry_key (str): Entry key.
 
         Returns:
-            bool: Computed output value from `mock_exists`.
+            dict[str, JsonValue]: Entry dictionary or empty dict.
         """
-        if path.endswith("distributed_topology.yaml"):
-            return False
-        return real_exists(path)
+        if entry_key == "distributed_topology":
+            return {}
+        return real_get_entry(manifest_name, entry_key)
 
-    with patch("os.path.exists", side_effect=mock_exists):
+    with patch(
+        "ml_switcheroo_compiler.distributed.config_models.get_manifest_entry_dict",
+        side_effect=mock_get_no_consolidated,
+    ):
         cfg = load_consolidated_topology()
         assert cfg.version == "1.0"
         assert "default" in cfg.device_mesh_grids
         assert "default" in cfg.pipeline_topologies
         assert cfg.webrtc_topology is not None
 
-    # Simulate all files missing
-    with patch("os.path.exists", return_value=False):
+    # Simulate all manifest entries missing
+    with patch("ml_switcheroo_compiler.distributed.config_models.get_manifest_entry_dict", return_value={}):
         cfg_empty = load_consolidated_topology()
         assert cfg_empty.version == "1.0"
         assert cfg_empty.device_mesh_grids == {}
         assert cfg_empty.pipeline_topologies == {}
         assert cfg_empty.webrtc_topology is None
+
+    # Explicit override file on disk
+    custom_file = tmp_path / "custom_consolidated.yaml"
+    custom_file.write_text(json.dumps({"version": "2.0"}), encoding="utf-8")
+    cfg_custom = load_consolidated_topology(yaml_path=str(custom_file))
+    assert cfg_custom.version == "2.0"
 
 
 def test_load_distributed_topologies(tmp_path: Path) -> None:
@@ -186,16 +188,22 @@ def test_load_distributed_topologies(tmp_path: Path) -> None:
     assert describe_type_name(cfg) == "DistributedTopologiesConfig"
     assert "mesh_dp_tp" in cfg.cluster_meshes
 
-    # Custom path
-    yaml_path = os.path.join(
-        os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/distributed_topologies.yaml"
+    # Custom path written to tmp_path
+    custom_path = tmp_path / "distributed_topologies.yaml"
+    custom_path.write_text(
+        json.dumps(get_manifest_entry_dict("distributed_topologies", "distributed_topologies")),
+        encoding="utf-8",
     )
-    cfg_custom = load_distributed_topologies(path=yaml_path)
+    cfg_custom = load_distributed_topologies(path=str(custom_path))
     assert describe_type_name(cfg_custom) == "DistributedTopologiesConfig"
 
 
-def test_load_cluster_topology() -> None:
-    """Test load_cluster_topology loader with default and custom paths."""
+def test_load_cluster_topology(tmp_path: Path) -> None:
+    """Test load_cluster_topology loader with default and custom paths.
+
+    Args:
+        tmp_path (Path): Pytest temporary directory.
+    """
     from ml_switcheroo_compiler.distributed.config_models import load_cluster_topology
 
     # Default path (path is None)
@@ -203,8 +211,12 @@ def test_load_cluster_topology() -> None:
     assert cfg_default.version == "1.0"
     assert "default" in cfg_default.cluster_meshes
 
-    # Custom path
-    yaml_path = os.path.join(os.path.dirname(__file__), "../../src/ml_switcheroo_compiler/distributed/device_mesh.yaml")
-    cfg_custom = load_cluster_topology(path=yaml_path)
+    # Custom path written to tmp_path
+    custom_path = tmp_path / "device_mesh.yaml"
+    custom_path.write_text(
+        json.dumps(get_manifest_entry_dict("distributed_topologies", "device_mesh")),
+        encoding="utf-8",
+    )
+    cfg_custom = load_cluster_topology(path=str(custom_path))
     assert cfg_custom.version == "1.0"
     assert "default" in cfg_custom.cluster_meshes

@@ -1,6 +1,0 @@
-operation: QR
-backend: tensorflow
-target_api: tf.linalg.qr
-ast_template: '{out} = tf.linalg.qr({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

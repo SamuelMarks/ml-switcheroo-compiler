@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import typing
+from pathlib import Path
 
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, get_manifest_nested_dict
 from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.transforms.passes.config_models import (
     ConvergenceCriteria,
@@ -18,7 +19,6 @@ from ml_switcheroo_compiler.transforms.passes.config_models import (
     PipelineStageModel,
     load_shape_learning_protocol,
 )
-from tests.testing_utils import get_module_file
 
 if typing.TYPE_CHECKING:
     pass
@@ -109,13 +109,8 @@ def test_pass_pipeline_config_model() -> None:
 
 
 def test_load_bundled_pass_pipeline_yaml() -> None:
-    """Verify that the bundled pass_pipeline.yaml validates cleanly against PassPipelineConfig."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "../../../src/ml_switcheroo_compiler/transforms/passes/pass_pipeline.yaml",
-    )
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    """Verify that the bundled `transforms/passes/pass_pipeline` manifest entry validates cleanly."""
+    data = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/pass_pipeline")
     pipeline_cfg = PassPipelineConfig.model_validate(data)
     assert len(pipeline_cfg.stages) >= 3
     assert len(pipeline_cfg.execution_order) >= 10
@@ -123,24 +118,36 @@ def test_load_bundled_pass_pipeline_yaml() -> None:
     assert "constant_folding" in pipeline_cfg.pass_configs
 
 
-def test_load_shape_learning_protocol() -> None:
-    """Test load_shape_learning_protocol loader function."""
+def test_load_shape_learning_protocol(tmp_path: Path) -> None:
+    """Test load_shape_learning_protocol loader function.
+
+    Args:
+        tmp_path (Path): Pytest temporary path fixture.
+    """
     cfg = load_shape_learning_protocol()
     assert describe_type_name(cfg) == "ShapeLearningProtocolConfig"
 
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "../../../src/ml_switcheroo_compiler/transforms/passes/shape_learning_protocol.yaml",
+    custom_path = tmp_path / "shape_learning_protocol.yaml"
+    custom_path.write_text(
+        json.dumps(get_manifest_entry_dict("passes_and_fusion", "transforms/passes/shape_learning_protocol")),
+        encoding="utf-8",
     )
-    cfg_custom = load_shape_learning_protocol(path=yaml_path)
+    cfg_custom = load_shape_learning_protocol(path=os.fspath(custom_path))
     assert describe_type_name(cfg_custom) == "ShapeLearningProtocolConfig"
 
 
-def test_device_mesh_partitioning_config_custom_path() -> None:
-    """Test load_mesh_partitioning with explicit path argument."""
-    import ml_switcheroo_compiler.transforms.passes.config_models as cm
+def test_device_mesh_partitioning_config_custom_path(tmp_path: Path) -> None:
+    """Test load_mesh_partitioning with explicit path argument.
+
+    Args:
+        tmp_path (Path): Pytest temporary path fixture.
+    """
     from ml_switcheroo_compiler.transforms.passes.config_models import load_mesh_partitioning
 
-    real_path = os.path.join(os.path.dirname(get_module_file(cm)), "spmd_mappings", "mesh_partitioning.yaml")
-    cfg = load_mesh_partitioning(path=real_path)
+    raw_mesh = get_manifest_nested_dict("passes_and_fusion", "spmd_mappings", "mesh_partitioning")
+    if not raw_mesh:
+        raw_mesh = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/spmd_mappings/mesh_partitioning")
+    custom_path = tmp_path / "mesh_partitioning.yaml"
+    custom_path.write_text(json.dumps(raw_mesh), encoding="utf-8")
+    cfg = load_mesh_partitioning(path=os.fspath(custom_path))
     assert describe_type_name(cfg) == "DeviceMeshPartitioningConfig"

@@ -1,4 +1,0 @@
-Log:
-  jvp: Div($tangent[0], $input[0])
-  vjp:
-  - Div($cotangent, $input[0])

@@ -1,6 +1,0 @@
-operation: MatMul
-backend: mlx
-target_api: mlx.core.matmul
-ast_template: '{out} = mlx.core.matmul({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

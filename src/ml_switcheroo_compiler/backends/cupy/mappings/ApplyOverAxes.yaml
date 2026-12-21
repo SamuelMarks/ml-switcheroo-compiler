@@ -1,6 +1,0 @@
-operation: ApplyOverAxes
-backend: cupy
-target_api: cp.apply_over_axes
-ast_template: '{out} = cp.apply_over_axes({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

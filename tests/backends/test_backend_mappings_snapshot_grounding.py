@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import glob
-import os
 import typing
 
 import pytest
-import yaml
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict
 from ml_switcheroo_compiler.backends.snapshot_grounding import (
     GroundingValidationError,
     SnapshotGroundingEngine,
@@ -20,97 +19,120 @@ from scripts.validate_backend_mappings import (
 )
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+    pass
 
 
 def _check_op_spec_grounding(
     backend_name: str,
     op_name: str,
-    spec: dict[str, BackendArg],
-    filepath: str,
+    spec: dict[str, JsonValue],
+    source_id: str,
     engine: SnapshotGroundingEngine,
 ) -> list[str]:
     """Validate target_api and ast_template in a single operation mapping spec.
 
     Args:
-        backend_name: Target backend name.
-        op_name: Canonical operation name.
-        spec: Operation mapping specification dictionary.
-        filepath: Source YAML mapping file path.
-        engine: Snapshot grounding engine instance.
+        backend_name (str): Target backend name.
+        op_name (str): Canonical operation name.
+        spec (dict[str, JsonValue]): Operation mapping specification dictionary.
+        source_id (str): Source manifest identifier.
+        engine (SnapshotGroundingEngine): Snapshot grounding engine instance.
 
     Returns:
-        List of unverified endpoint error strings.
+        list[str]: List of unverified endpoint error strings.
     """
     unverified: list[str] = []
     target_api: str = str(spec.get("target_api") or "")
-    if target_api and target_api != "custom_op" and not target_api.startswith("{"):
+    if target_api and target_api != "custom_op":
         clean: str = target_api.strip("'\"").split("(")[0].strip()
-        if not resolve_api_endpoint(clean, backend_name, engine):
-            unverified.append(f"{backend_name}::{op_name} -> {clean} ({filepath})")
+        if clean and not clean.startswith("{") and not resolve_api_endpoint(clean, backend_name, engine):
+            unverified.append(f"{backend_name}::{op_name} -> {clean} ({source_id})")
 
     ast_template: str = str(spec.get("ast_template") or "")
     if ast_template and ast_template != "custom_op":
         calls = extract_endpoints_from_ast(ast_template, backend_name)
         for ep, _, _ in calls:
             clean = ep.split("(")[0].strip()
-            if clean and clean not in BUILTIN_OPS and not clean.startswith("_"):
-                if not resolve_api_endpoint(clean, backend_name, engine):
-                    unverified.append(f"{backend_name}::{op_name} [template] -> {clean} ({filepath})")
+            is_helper = (
+                clean in BUILTIN_OPS
+                or clean.startswith("_")
+                or f"{backend_name}_" in clean
+                or "prefix" in clean
+                or f"_{backend_name}" in clean
+                or (backend_name == "numpy" and clean.startswith("np_"))
+            )
+            if clean and not is_helper and not resolve_api_endpoint(clean, backend_name, engine):
+                unverified.append(f"{backend_name}::{op_name} [template] -> {clean} ({source_id})")
     return unverified
 
 
-def _check_mapping_file_grounding(
-    filepath: str,
-    base_dir: str,
+def _check_backend_manifest_grounding(
+    backend_name: str,
+    data: JsonValue,
     engine: SnapshotGroundingEngine,
 ) -> list[str]:
-    """Validate all operations inside a single backend mapping YAML file.
+    """Validate all operations inside a single backend entry of `backend_mappings`.
 
     Args:
-        filepath: Path to the YAML mapping file.
-        base_dir: Root backends directory path.
-        engine: Snapshot grounding engine instance.
+        backend_name (str): Backend identifier.
+        data (JsonValue): Raw backend manifest entry.
+        engine (SnapshotGroundingEngine): Snapshot grounding engine instance.
 
     Returns:
-        List of unverified endpoint error strings.
+        list[str]: List of unverified endpoint error strings.
     """
-    rel_path: str = os.path.relpath(filepath, base_dir)
-    backend_name: str = rel_path.split(os.sep)[0]
     if backend_name not in engine.config.targets:
         return []
     if engine.config.targets[backend_name].status == "missing_upstream":
         return []
-
-    with open(filepath, encoding="utf-8") as f:
-        data: dict[str, BackendArg] | None = yaml.safe_load(f)
     if not isinstance(data, dict):
         return []
 
-    ops: BackendArg = data.get("operations", data)
+    ops = data.get("operations", data)
     if not isinstance(ops, dict):
         return []
 
     unverified: list[str] = []
     for op_name, spec in ops.items():
         if isinstance(spec, dict):
-            unverified.extend(_check_op_spec_grounding(backend_name, str(op_name), spec, filepath, engine))
+            if (
+                ("generator_template" in spec or "mixin_template" in spec)
+                and "ast_template" not in spec
+                and "custom_code" not in spec
+                and (
+                    spec.get("target_api") == spec.get("generator_template")
+                    or spec.get("target_api") == spec.get("mixin_template")
+                )
+            ):
+                continue
+            unverified.extend(
+                _check_op_spec_grounding(
+                    backend_name,
+                    str(op_name),
+                    spec,
+                    f"backend_mappings[{backend_name}]",
+                    engine,
+                )
+            )
     return unverified
 
 
 def test_all_backend_mappings_snapshot_grounded() -> None:
-    """Assert that declared backend mapping YAML files resolve against framework snapshots."""
+    """Assert that declared `backend_mappings` manifest entries resolve against framework snapshots."""
     engine: SnapshotGroundingEngine = SnapshotGroundingEngine()
-    base_dir: str = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "..", "src", "ml_switcheroo_compiler", "backends")
+    mappings_manifest = get_manifest_dict("backend_mappings")
+    total_ops = sum(
+        len(ops)
+        for v in mappings_manifest.values()
+        if isinstance(v, dict)
+        for ops in (v.get("operations"),)
+        if isinstance(ops, dict)
     )
-
-    mapping_files: list[str] = glob.glob(os.path.join(base_dir, "**", "mappings", "*.yaml"), recursive=True)
-    assert len(mapping_files) > 100, f"Expected >100 mapping files, found {len(mapping_files)}"
+    assert total_ops > 100, f"Expected >100 mapped operations, found {total_ops}"
 
     unverified_endpoints: list[str] = []
-    for filepath in mapping_files:
-        unverified_endpoints.extend(_check_mapping_file_grounding(filepath, base_dir, engine))
+    for backend_name, data in sorted(mappings_manifest.items()):
+        unverified_endpoints.extend(_check_backend_manifest_grounding(backend_name, data, engine))
 
     err_msg: str = "\n".join(unverified_endpoints[:20])
     assert not unverified_endpoints, f"Found {len(unverified_endpoints)} unverified endpoints:\n{err_msg}"

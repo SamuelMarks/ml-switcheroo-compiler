@@ -89,7 +89,6 @@ def test_matrix_ops_eager(mock_get_backend: MagicMock) -> None:
     mock_backend = MagicMock()
     mock_backend.execute_op.return_value = np.zeros((2, 2))
     mock_backend.array.return_value = np.zeros((2, 2))
-    mock_backend.array.return_value.shape = (2, 2)
     mock_get_backend.return_value = mock_backend
     a = DummyTensor((2, 2))
     b = DummyTensor((2, 2))

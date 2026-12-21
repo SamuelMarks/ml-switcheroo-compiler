@@ -1,6 +1,0 @@
-operation: BandedTriangularSolve
-backend: tensorflow
-target_api: tf.linalg.banded_triangular_solve
-ast_template: '{out} = tf.linalg.banded_triangular_solve({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

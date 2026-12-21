@@ -1,4 +1,0 @@
-Sigmoid:
-  jvp: Mul($tangent[0], Mul($output, Sub(Constant(1.0), $output)))
-  vjp:
-  - Mul($cotangent, Mul($output, Sub(Constant(1.0), $output)))

@@ -16,13 +16,13 @@ from ml_switcheroo_compiler.backends.transpiler_config_models import (
 )
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "transpilation_rules.yaml")
-_CONFIG = load_transpiler_config(_CONFIG_PATH)
+_CONFIG = load_transpiler_config()
 
 _CST_RULES_PATH = os.path.join(os.path.dirname(__file__), "cst_rewrite_rules.yaml")
-_CST_RULES = load_cst_rewrite_rules(_CST_RULES_PATH)
+_CST_RULES = load_cst_rewrite_rules()
 
 _ARG_RULES_PATH = os.path.join(os.path.dirname(__file__), "argument_rewrites.yaml")
-_ARG_RULES = load_argument_rewrites(_ARG_RULES_PATH)
+_ARG_RULES = load_argument_rewrites()
 
 KNOWN_SOURCE_FRAMEWORKS = {
     "torch",

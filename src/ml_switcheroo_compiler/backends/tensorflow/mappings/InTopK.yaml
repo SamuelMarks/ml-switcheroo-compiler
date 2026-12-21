@@ -1,6 +1,0 @@
-operation: InTopK
-backend: tensorflow
-target_api: tf.math.in_top_k
-ast_template: '{out} = tf.math.in_top_k({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

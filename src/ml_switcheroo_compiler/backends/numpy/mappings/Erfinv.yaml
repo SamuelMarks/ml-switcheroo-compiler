@@ -1,6 +1,0 @@
-operation: Erfinv
-backend: numpy
-target_api: ''
-ast_template: getattr(backend_module, 'erfinv', None)
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Acos
-backend: tensorflow
-target_api: tf.acos
-ast_template: '{out} = tf.acos({in0})'
-kwarg_map: {}
-dtype_overrides: {}

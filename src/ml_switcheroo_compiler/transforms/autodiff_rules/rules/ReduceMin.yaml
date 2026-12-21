@@ -1,5 +1,0 @@
-ReduceMin:
-  jvp: ReduceSum(Mul($tangent[0], Equal($input[0], BroadcastLike($output, $input[0]))))
-  vjp:
-  - Mul(BroadcastLike($cotangent, $input[0]), Equal($input[0], BroadcastLike($output,
-    $input[0])))

@@ -6,11 +6,12 @@ import glob
 import logging
 import os
 import typing
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_types.types import JsonValue
 
-import ml_switcheroo_compiler.transforms.passes.operator_fusion as _of_mod
+from ml_switcheroo_compiler._manifests import get_manifest_dict, get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.ir.core import clone_logical_node
 from ml_switcheroo_compiler.transforms.passes._operator_fusion_patterns import (
@@ -30,17 +31,16 @@ from ml_switcheroo_compiler.transforms.passes.config_models import (
 
 
 def _load_pass_config() -> PassConfig:
-    """Load pass configuration from YAML file.
+    """Load pass configuration from disk override or fallback defaults.
 
     Returns:
         PassConfig: The loaded pass config object.
     """
     yaml_path: str = os.path.join(os.path.dirname(__file__), "pass_config.yaml")
     if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            res = _of_mod.yaml.safe_load(f)
-        if isinstance(res, dict):
-            return PassConfig(**res)
+        res = read_structured_file(yaml_path)
+        if isinstance(res, Mapping):
+            return PassConfig.model_validate(dict(res))
     return PassConfig(
         execution_order=[],
         cost_model=CostModelConfig(
@@ -60,70 +60,114 @@ def _load_pass_config() -> PassConfig:
     )
 
 
-def _load_yaml_fusion_dir(patterns_dir: str) -> list[FusionRule]:
-    """Load declarative YAML fusion rules from a directory.
+def _append_fusion_rules_from_payload(data: JsonValue, rules: list[FusionRule]) -> None:
+    """Extract `YamlFusionRule` instances from a parsed fusion pattern dictionary.
 
     Args:
-        patterns_dir (str): Directory containing fusion pattern YAML files.
+        data (JsonValue): Parsed fusion rule mapping.
+        rules (list[FusionRule]): Destination list of fusion rules.
+    """
+    if not isinstance(data, Mapping):
+        return
+    for rule_name, rule_data in data.items():
+        if isinstance(rule_data, Mapping) and "pattern" in rule_data and "replacement" in rule_data:
+            rules.append(YamlFusionRule(str(rule_name), FusionPatternConfig.model_validate(dict(rule_data))))
+
+
+def _load_yaml_fusion_dir(patterns_dir: str) -> list[FusionRule]:
+    """Load declarative fusion rules from a directory or `passes_and_fusion.json`.
+
+    Args:
+        patterns_dir (str): Directory containing fusion pattern files.
 
     Returns:
         list[FusionRule]: List of parsed YamlFusionRule instances.
     """
     rules: list[FusionRule] = []
-    if not os.path.isdir(patterns_dir):
+    disk_files = sorted(
+        glob.glob(os.path.join(patterns_dir, "*.yaml")) + glob.glob(os.path.join(patterns_dir, "*.json"))
+    )
+    if disk_files:
+        for yf in disk_files:
+            try:
+                _append_fusion_rules_from_payload(read_structured_file(yf), rules)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                logging.getLogger(__name__).debug("Skipping invalid fusion pattern file %s: %s", yf, exc)
+                continue
         return rules
 
-    for yf in sorted(glob.glob(os.path.join(patterns_dir, "*.yaml"))):
-        try:
-            with open(yf) as f:
-                data = _of_mod.yaml.safe_load(f)
-            if isinstance(data, dict):
-                for rule_name, rule_data in data.items():
-                    if isinstance(rule_data, dict) and "pattern" in rule_data and "replacement" in rule_data:
-                        rules.append(YamlFusionRule(rule_name, FusionPatternConfig(**rule_data)))
-        except (OSError, yaml.YAMLError, ValueError, TypeError, KeyError) as exc:
-            logging.getLogger(__name__).debug("Skipping invalid fusion pattern file %s: %s", yf, exc)
+    default_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "fusion_patterns"))
+    if os.path.abspath(patterns_dir) == default_dir:
+        manifest = get_manifest_dict("passes_and_fusion")
+        prefix = "transforms/passes/fusion_patterns/"
+        for key in sorted(manifest):
+            if key.startswith(prefix):
+                try:
+                    _append_fusion_rules_from_payload(manifest[key], rules)
+                except (ValueError, TypeError, KeyError) as exc:
+                    logging.getLogger(__name__).debug("Skipping invalid fusion pattern %s: %s", key, exc)
+    return rules
+
+
+def _parse_global_fusion_payload(g_data: JsonValue) -> list[FusionRule]:
+    """Extract `DeclarativeTargetFusionRule` instances from a global `fusion_patterns` payload.
+
+    Args:
+        g_data (JsonValue): Parsed global `fusion_patterns` dictionary.
+
+    Returns:
+        list[FusionRule]: Parsed global fusion rules.
+    """
+    rules: list[FusionRule] = []
+    if not isinstance(g_data, Mapping):
+        return rules
+    patterns = g_data.get("patterns")
+    if not isinstance(patterns, list):
+        return rules
+    for pat in patterns:
+        if not isinstance(pat, Mapping):
             continue
+        targets = pat.get("target", [])
+        if isinstance(targets, list) and targets:
+            curr_pat = NodePattern(
+                op_type=str(targets[-1]),
+                capture="root",
+                commutative=bool(pat.get("commutative", False)),
+                wildcard=bool(pat.get("wildcard", False)),
+                broadcast_dims=bool(pat.get("broadcast_dims", False)),
+            )
+            rules.append(
+                DeclarativeTargetFusionRule(
+                    str(pat.get("name", "pattern")),
+                    curr_pat,
+                    str(pat.get("fused_op", "FusedOp")),
+                )
+            )
     return rules
 
 
 def _load_global_fusion_patterns(global_yaml: str) -> list[FusionRule]:
-    """Load global declarative target fusion rules from fusion_patterns.yaml.
+    """Load global declarative target fusion rules from `passes_and_fusion.json` or an override file.
 
     Args:
-        global_yaml (str): Path to the global fusion_patterns.yaml file.
+        global_yaml (str): Path to the global fusion patterns file.
 
     Returns:
         list[FusionRule]: List of parsed DeclarativeTargetFusionRule instances.
     """
-    rules: list[FusionRule] = []
-    if not os.path.exists(global_yaml):
-        return rules
-
     try:
-        with open(global_yaml) as f:
-            g_data = _of_mod.yaml.safe_load(f)
-        if isinstance(g_data, dict) and isinstance(g_data.get("patterns"), list):
-            for pat in g_data["patterns"]:
-                targets = pat.get("target", [])
-                if targets:
-                    curr_pat = NodePattern(
-                        op_type=targets[-1],
-                        capture="root",
-                        commutative=bool(pat.get("commutative", False)),
-                        wildcard=bool(pat.get("wildcard", False)),
-                        broadcast_dims=bool(pat.get("broadcast_dims", False)),
-                    )
-                    rules.append(
-                        DeclarativeTargetFusionRule(
-                            str(pat.get("name", "pattern")),
-                            curr_pat,
-                            str(pat.get("fused_op", "FusedOp")),
-                        )
-                    )
+        if os.path.exists(global_yaml):
+            return _parse_global_fusion_payload(read_structured_file(global_yaml))
+        default_global = os.path.abspath(
+            os.path.join(os.path.dirname(os.path.dirname(__file__)), "fusion_patterns.yaml")
+        )
+        if os.path.abspath(global_yaml) == default_global:
+            return _parse_global_fusion_payload(
+                get_manifest_entry_dict("passes_and_fusion", "transforms/fusion_patterns")
+            )
     except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
         logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
-    return rules
+    return []
 
 
 def _discover_fusion_patterns(patterns_dir: str | None = None) -> list[FusionRule]:

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import os
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import LogicalGraph
 
 from ml_switcheroo_compiler import ops
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.core.shape import OpValue, ShapeDim
 from ml_switcheroo_compiler.tracing.state import global_tracing_state
@@ -40,14 +40,21 @@ _FORMATTERS: dict[str, dict[str, str]] = {}
 
 
 def _load_formatters() -> None:
-    """Load formatters dictionary from YAML."""
+    """Load formatters dictionary from compiler manifests or disk override."""
     global _FORMATTERS
     if not _FORMATTERS:
         yaml_path = os.path.join(os.path.dirname(__file__), "formatters.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path, encoding="utf-8") as f:
-                loaded = yaml.safe_load(f)
-                _FORMATTERS = loaded if isinstance(loaded, dict) else {}
+        loaded = (
+            read_structured_file(yaml_path)
+            if os.path.exists(yaml_path)
+            else get_manifest_entry_dict("runtime_schemas", "diagnostics/formatters")
+        )
+        if isinstance(loaded, Mapping):
+            _FORMATTERS = {
+                str(section): {str(k): str(v) for k, v in val.items()}
+                for section, val in loaded.items()
+                if isinstance(val, Mapping)
+            }
 
 
 def debug_shapes(

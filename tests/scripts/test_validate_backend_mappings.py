@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import typing
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from ml_switcheroo_compiler.backends.snapshot_grounding import SnapshotGroundingEngine
 from scripts.validate_backend_mappings import (
@@ -182,26 +182,26 @@ def test_validate_mappings_with_temp_files() -> None:
 
         filepath: str = os.path.join(mappings_dir, "test_ops.yaml")
         with open(filepath, "w", encoding="utf-8") as f:
-            yaml.dump(mock_yaml, f)
+            json.dump(mock_yaml, f)
 
         py_yaml: dict[str, BackendArg] = {
             "bad_arg_op": {"ast_template": "torch.matmul(a, b, c, d, e, f, g)"},
         }
         py_filepath: str = os.path.join(pytorch_mappings, "py_ops.yaml")
         with open(py_filepath, "w", encoding="utf-8") as f:
-            yaml.dump(py_yaml, f)
+            json.dump(py_yaml, f)
 
         skip_file: str = os.path.join(mappings_dir, "skip.yaml")
         with open(skip_file, "w", encoding="utf-8") as f:
-            yaml.dump({"backend_name": "numpy"}, f)
+            json.dump({"backend_name": "numpy"}, f)
 
         ops_file: str = os.path.join(mappings_dir, "ops_wrapper.yaml")
         with open(ops_file, "w", encoding="utf-8") as f:
-            yaml.dump({"operations": {"sub_op": {"target_api": "numpy.subtract"}}}, f)
+            json.dump({"operations": {"sub_op": {"target_api": "numpy.subtract"}}}, f)
 
         non_dict_file: str = os.path.join(mappings_dir, "list.yaml")
         with open(non_dict_file, "w", encoding="utf-8") as f:
-            yaml.dump(["item1", "item2"], f)
+            json.dump(["item1", "item2"], f)
 
         orig_relpath = os.path.relpath
 
@@ -220,7 +220,7 @@ def test_validate_mappings_with_temp_files() -> None:
         unknown_be_file: str = os.path.join(d, "unknown_backend", "mappings", "skip_be.yaml")
         os.makedirs(os.path.dirname(unknown_be_file))
         with open(unknown_be_file, "w", encoding="utf-8") as f:
-            yaml.dump({"op": {"target_api": "x"}}, f)
+            json.dump({"op": {"target_api": "x"}}, f)
 
         with (
             patch(
@@ -262,10 +262,20 @@ def test_load_yaml_config_fallback_and_unmapped_binop() -> None:
     res_nonexistent = _load_yaml_config("nonexistent_config_file_123.yaml")
     assert res_nonexistent == {}
 
-    # 2. File exists but safe_load returns non-dict (branch 25->27)
-    with patch("yaml.safe_load", return_value=["not", "a", "dict"]):
+    # 2. File exists on disk and returns non-dict or dict
+    with (
+        patch("scripts.validate_backend_mappings.os.path.exists", return_value=True),
+        patch("scripts.validate_backend_mappings.read_structured_file", return_value=["not", "a", "dict"]),
+    ):
         res_nondict = _load_yaml_config("grounding_rules.yaml")
         assert res_nondict == {}
+
+    with (
+        patch("scripts.validate_backend_mappings.os.path.exists", return_value=True),
+        patch("scripts.validate_backend_mappings.read_structured_file", return_value={"root_map": {"np": "numpy"}}),
+    ):
+        res_dict = _load_yaml_config("grounding_rules.yaml")
+        assert res_dict == {"root_map": {"np": "numpy"}}
 
     # 3. BinOp with operator not in op_map, e.g. MatMult `@` (branch 188->142)
     endpoints = extract_endpoints_from_ast("a @ b")

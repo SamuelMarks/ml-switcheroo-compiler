@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import typing
-from collections.abc import ItemsView
+from collections.abc import ItemsView, Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue
+from ml_switcheroo_types.types import JsonValue
 from pydantic import BaseModel, Field, RootModel
+
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 
 YamlScalar = typing.Union[typing.Union[str, int, float, "bool"], "None"]
 YamlLeaf = typing.Union[YamlScalar, list[YamlScalar], dict[str, YamlScalar], "list[dict[str, YamlScalar]]"]
@@ -193,27 +195,48 @@ class LayoutMapYamlConfig(BaseModel):
     specs: dict[str, ShardingSpecConfig] = {}
 
 
+def _load_distributed_entry_or_file(base_dir: str, filename: str, manifest_key: str) -> JsonValue:
+    """Load a distributed topology dictionary from disk override or `distributed_topologies.json`.
+
+    Args:
+        base_dir (str): Directory containing sibling topology files.
+        filename (str): Disk filename to check first.
+        manifest_key (str): Key in `distributed_topologies.json`.
+
+    Returns:
+        JsonValue: Parsed structured dictionary.
+    """
+    cand = os.path.join(base_dir, filename)
+    if os.path.exists(cand):
+        return read_structured_file(cand)
+    return get_manifest_entry_dict("distributed_topologies", manifest_key)
+
+
 def load_consolidated_topology(yaml_path: str | None = None) -> DistributedTopologyConfig:
     """Load and validate consolidated distributed topology schema.
 
-    If yaml_path is omitted, loads distributed_topology.yaml if present, or
-    consolidates device_mesh.yaml, pipeline_topologies.yaml, and webrtc_topology.yaml.
+    If `yaml_path` is omitted, loads `distributed_topology` from compiler manifests (or disk override),
+    or consolidates `device_mesh`, `pipeline_topologies`, and `webrtc_topology`.
 
     Args:
-        yaml_path (Optional[str]): Explicit path to a consolidated distributed topology YAML file.
+        yaml_path (Optional[str]): Explicit path to a consolidated distributed topology file.
 
     Returns:
         DistributedTopologyConfig: Validated consolidated topology configuration.
     """
     base_dir = os.path.dirname(__file__)
-    target_path = yaml_path or os.path.join(base_dir, "distributed_topology.yaml")
+    if yaml_path is None:
+        default_target = os.path.join(base_dir, "distributed_topology.yaml")
+        raw_default = (
+            read_structured_file(default_target)
+            if os.path.exists(default_target)
+            else get_manifest_entry_dict("distributed_topologies", "distributed_topology")
+        )
+        if isinstance(raw_default, Mapping) and raw_default:
+            return DistributedTopologyConfig.model_validate(dict(raw_default))
+    elif os.path.exists(yaml_path):
+        return DistributedTopologyConfig.model_validate(read_structured_file(yaml_path))
 
-    if os.path.exists(target_path):
-        with open(target_path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f) or {}
-        return DistributedTopologyConfig.model_validate(raw_data)
-
-    # Fallback consolidation from sibling YAML files
     consolidated_dict: dict[str, AttributeValue] = {
         "version": "1.0",
         "cluster_topologies": {},
@@ -223,34 +246,27 @@ def load_consolidated_topology(yaml_path: str | None = None) -> DistributedTopol
         "webrtc_topology": None,
     }
 
-    mesh_path = os.path.join(base_dir, "device_mesh.yaml")
-    if os.path.exists(mesh_path):
-        with open(mesh_path, encoding="utf-8") as f:
-            mesh_raw = yaml.safe_load(f) or {}
-        mesh_cfg = DeviceMeshYamlConfig.model_validate(mesh_raw)
+    mesh_raw = _load_distributed_entry_or_file(base_dir, "device_mesh.yaml", "device_mesh")
+    if isinstance(mesh_raw, Mapping) and mesh_raw:
+        mesh_cfg = DeviceMeshYamlConfig.model_validate(dict(mesh_raw))
         grids: dict[str, AttributeValue] = {}
         for name, cm in mesh_cfg.cluster_meshes.items():
-            grid_entry: dict[str, AttributeValue] = {
+            grids[name] = {
                 "shape": list(cm.shape),
                 "axis_names": list(cm.axis_names),
                 "devices": list(cm.devices),
                 "topology": cm.topology,
             }
-            grids[name] = grid_entry
         consolidated_dict["device_mesh_grids"] = grids
 
-    pipe_path = os.path.join(base_dir, "pipeline_topologies.yaml")
-    if os.path.exists(pipe_path):
-        with open(pipe_path, encoding="utf-8") as f:
-            pipe_raw = yaml.safe_load(f) or {}
-        pipe_cfg = PipelineTopologiesConfig.model_validate(pipe_raw)
+    pipe_raw = _load_distributed_entry_or_file(base_dir, "pipeline_topologies.yaml", "pipeline_topologies")
+    if isinstance(pipe_raw, Mapping) and pipe_raw:
+        pipe_cfg = PipelineTopologiesConfig.model_validate(dict(pipe_raw))
         consolidated_dict["pipeline_topologies"] = {k: v.model_dump() for k, v in pipe_cfg.root.items()}
 
-    webrtc_path = os.path.join(base_dir, "webrtc_topology.yaml")
-    if os.path.exists(webrtc_path):
-        with open(webrtc_path, encoding="utf-8") as f:
-            webrtc_raw = yaml.safe_load(f) or {}
-        consolidated_dict["webrtc_topology"] = webrtc_raw
+    webrtc_raw = _load_distributed_entry_or_file(base_dir, "webrtc_topology.yaml", "webrtc_topology")
+    if isinstance(webrtc_raw, Mapping) and webrtc_raw:
+        consolidated_dict["webrtc_topology"] = dict(to_bounded_json_dict(webrtc_raw))
 
     return DistributedTopologyConfig.model_validate(consolidated_dict)
 
@@ -350,33 +366,35 @@ class DistributedTopologiesRootConfig(BaseModel):
 
 
 def load_cluster_topology(path: str | None = None) -> DeviceMeshYamlConfig:
-    """Load and validate declarative cluster topology specification from device_mesh.yaml.
+    """Load and validate declarative cluster topology specification from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Optional custom path to device_mesh.yaml.
+        path (Optional[str]): Optional custom path to a structured device mesh file.
 
     Returns:
-        DeviceMeshYamlConfig: Validated device mesh YAML configuration.
+        DeviceMeshYamlConfig: Validated device mesh configuration.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_mesh.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_mesh.yaml")
+    if path is None or (not os.path.exists(path) and os.path.abspath(path) == default_path):
+        data: JsonValue = get_manifest_entry_dict("distributed_topologies", "device_mesh")
+    else:
+        data = read_structured_file(path)
     return DeviceMeshYamlConfig.model_validate(data)
 
 
 def load_distributed_topologies(path: str | None = None) -> DistributedTopologiesConfig:
-    """Load and validate declarative distributed cluster topologies from YAML.
+    """Load and validate declarative distributed cluster topologies from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Optional path to distributed_topologies.yaml.
+        path (Optional[str]): Optional path to a structured distributed topologies file.
 
     Returns:
         DistributedTopologiesConfig: Validated distributed topologies configuration.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "distributed_topologies.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "distributed_topologies.yaml")
+    if path is None or (not os.path.exists(path) and os.path.abspath(path) == default_path):
+        data: JsonValue = get_manifest_entry_dict("distributed_topologies", "distributed_topologies")
+    else:
+        data = read_structured_file(path)
     root = DistributedTopologiesRootConfig.model_validate(data)
     return root.distributed_topologies

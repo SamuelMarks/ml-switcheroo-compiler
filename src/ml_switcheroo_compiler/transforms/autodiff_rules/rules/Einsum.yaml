@@ -1,5 +1,0 @@
-Einsum:
-  jvp: Add(Einsum($tangent[0], $input[1]), Einsum($input[0], $tangent[1]))
-  vjp:
-  - Einsum($cotangent, $input[1])
-  - Einsum($input[0], $cotangent)

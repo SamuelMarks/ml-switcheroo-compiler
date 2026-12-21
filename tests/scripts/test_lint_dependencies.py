@@ -24,8 +24,10 @@ from scripts.lint_dependencies import (
 def test_global_allowed_third_party_exact_whitelist() -> None:
     """Verify GLOBAL_ALLOWED_THIRD_PARTY contains strictly Tier-1 IR and approved global packages."""
     assert GLOBAL_ALLOWED_THIRD_PARTY == {
+        "ml_switcheroo_types",
+        "ml_ecosystem_snapshots",
         "ml_switcheroo_ir",
-        "yaml",
+        "typing_extensions",
         "PIL",
         "pillow",
         "pydantic",
@@ -52,7 +54,8 @@ def test_check_dependencies_clean_and_syntax_error() -> None:
                     import os
                     import importlib
                     import ml_switcheroo_ir
-                    import yaml
+                    import ml_switcheroo_types
+                    import ml_ecosystem_snapshots
                     import pydantic
                     import libcst
                     import h5py

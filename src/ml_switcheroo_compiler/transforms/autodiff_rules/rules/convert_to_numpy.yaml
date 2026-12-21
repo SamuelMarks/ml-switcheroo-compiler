@@ -1,4 +1,0 @@
-convert_to_numpy:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

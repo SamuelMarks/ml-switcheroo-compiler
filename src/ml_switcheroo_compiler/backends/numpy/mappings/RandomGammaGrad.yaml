@@ -1,6 +1,0 @@
-operation: RandomGammaGrad
-backend: numpy
-target_api: ''
-ast_template: 'lambda a, x: a'
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,7 +1,0 @@
-BatchNormBackward:
-  body: |
-    // WASM SIMD BatchNormBackward
-    if ({nelem} > size) return;
-    for (int i = 0; i < {nelem}; ++i) {{
-        buf_{clean_id}[i] = buf_{in0}[i]; // Simplified fallback
-    }}

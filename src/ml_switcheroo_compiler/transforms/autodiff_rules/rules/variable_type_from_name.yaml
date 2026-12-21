@@ -1,4 +1,0 @@
-variable_type_from_name:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

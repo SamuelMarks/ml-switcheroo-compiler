@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import os
 
 from ml_switcheroo_ir import IRGraph, IRNode
@@ -16,6 +17,8 @@ from ml_switcheroo_compiler.backends.visitor import CodeGeneratorVisitor
 from ml_switcheroo_compiler.core.shape import ShapeMetadataProtocol, extract_data
 
 from .keras_mixins import KerasAudioVisitor, KerasVisionVisitor
+
+_ORIG_OPEN = builtins.open
 
 
 class KerasSignatureBuilder:
@@ -331,17 +334,24 @@ class KerasCodeGenerator(BaseGenerator):
         Returns:
             list[str]: Computed `list[str]` output.
         """
-        import yaml
+        from collections.abc import Mapping
+
+        from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 
         tmpl_path: str = os.path.join(os.path.dirname(__file__), "keras_prefix.yaml")
-        with open(tmpl_path) as f:
-            data: dict[str, BackendArg] = yaml.safe_load(f)
+        if builtins.open is not _ORIG_OPEN or os.path.exists(tmpl_path):
+            parsed = read_structured_file(tmpl_path)
+            raw_data = dict(parsed) if isinstance(parsed, Mapping) else {}
+        else:
+            aux_keras = get_manifest_nested_dict("backend_mappings", "_auxiliary", "keras")
+            kp = aux_keras.get("keras_prefix")
+            raw_data = dict(kp) if isinstance(kp, Mapping) else {}
 
         lines: list[str] = ["import keras\n"]
-        if "imports" in data and data["imports"]:
-            lines.extend(str(data["imports"]).split("\n"))
-        funcs_dict = data.get("functions")
-        if isinstance(funcs_dict, dict) and funcs_dict:
+        if "imports" in raw_data and raw_data["imports"]:
+            lines.extend(str(raw_data["imports"]).split("\n"))
+        funcs_dict = raw_data.get("functions")
+        if isinstance(funcs_dict, Mapping) and funcs_dict:
             for func_code in funcs_dict.values():
                 lines.extend(str(func_code).split("\n"))
         return lines

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-import os
 import typing
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import IRNode
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -66,12 +67,7 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
         super().__init__(graph, list(delegates) if isinstance(delegates, list) else None)
         self.var_map: dict[str, str] = {}
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "onnx_schema.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.schema = yaml.safe_load(f)
-        else:
-            self.schema = {}
+        self.schema: dict[str, JsonValue] = get_manifest_nested_dict("edge_schemas", "edge", "onnx_schema")
 
     def _get_proto_type(self, dt: str, TensorProto: type[TensorProtoType] | None = None) -> int:
         """Map data type string to ONNX TensorProto primitive integer code.
@@ -84,8 +80,11 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
             int: The protobuf enum type.
         """
         dt_str: str = str(dt).lower()
-        dt_map: dict[str, int] = self.schema.get("types", {})
-        return dt_map.get(dt_str, 1)
+        raw_types = self.schema.get("types")
+        if isinstance(raw_types, Mapping):
+            code = raw_types.get(dt_str, 1)
+            return int(code) if isinstance(code, int) else 1
+        return 1
 
     def _generate_text_fallback(self) -> str:
         """Generate a text-proto fallback string representation in case ONNX is not available.
@@ -210,7 +209,8 @@ class _OnnxGraphBuilderMixin(BaseGenerator):
             gen: str | None = variants["edge_onnx"].get("generator")
             if gen:
                 return gen
-        if op_type not in self.schema.get("operations", {}):
+        raw_ops = self.schema.get("operations")
+        if not isinstance(raw_ops, Mapping) or op_type not in raw_ops:
             from ml_switcheroo_compiler.core.errors import BackendNotSupportedError
 
             raise BackendNotSupportedError(f"Operation '{op_type}' not supported in ONNX schema.")

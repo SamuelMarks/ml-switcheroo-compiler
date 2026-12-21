@@ -81,9 +81,15 @@ test('extractRuntimeShapesAndStrides captures runtime shape and stride metadata'
 });
 
 test('declarative playground workloads manifest validates CNN, MLP, and Transformer blocks', () => {
-    const manifestPath = path.join(__dirname, 'test_manifests', 'playground_workloads.yaml');
-    assert.ok(fs.existsSync(manifestPath), 'playground_workloads.yaml must exist');
-    const content = fs.readFileSync(manifestPath, 'utf8');
+    const { execFileSync } = require('node:child_process');
+    const content = execFileSync(
+        'python3',
+        [
+            '-c',
+            "import json; from ml_ecosystem_snapshots.compiler_manifests import load_compiler_manifest; res = load_compiler_manifest('benchmarks_and_workloads'); print(json.dumps(res.value['tests_js/test_manifests/playground_workloads']))"
+        ],
+        { encoding: 'utf8' }
+    );
     assert.ok(content.includes('mlp_block'));
     assert.ok(content.includes('cnn_block'));
     assert.ok(content.includes('transformer_block'));

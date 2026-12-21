@@ -1,4 +1,0 @@
-TMA_DESCRIPTOR_ALIGNMENT:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

@@ -6,11 +6,12 @@ import os
 import shutil
 import subprocess
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg, coerce_float, coerce_int
 from ml_switcheroo_compiler.backends.registry import register_backend
@@ -112,6 +113,15 @@ def verify_stablehlo_mlir(mlir_text: str, mlir_opt_path: str | None = None) -> b
     return True
 
 
+def _load_stablehlo_schema_raw() -> dict[str, JsonValue]:
+    """Load the raw `stablehlo_schema` dictionary from `edge_schemas.json`.
+
+    Returns:
+        dict[str, JsonValue]: Raw StableHLO schema dictionary, or `{}` if unavailable.
+    """
+    return get_manifest_nested_dict("edge_schemas", "edge", "stablehlo_schema")
+
+
 @register_backend("edge_stablehlo")
 class StableHLOCodeGenerator(BaseGenerator):
     """StableHLO Code Generator for emitting MLIR text format from IR Graph."""
@@ -125,13 +135,7 @@ class StableHLOCodeGenerator(BaseGenerator):
         """
         super().__init__(graph, delegates)
         self.var_map: dict[str, str] = {}
-
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "stablehlo_schema.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.schema = yaml.safe_load(f)
-        else:
-            self.schema = {}
+        self.schema: dict[str, JsonValue] = _load_stablehlo_schema_raw()
 
     def _map_type(self, shape: tuple[int | str | None, ...], dtype: str) -> str:
         """Map shape and dtype to StableHLO tensor type string.
@@ -143,8 +147,8 @@ class StableHLOCodeGenerator(BaseGenerator):
         Returns:
             str: StableHLO tensor type representation.
         """
-        dt_map: dict[str, str] = self.schema.get("types", {})
-        dt: str = dt_map.get(str(dtype).lower(), "f32")
+        raw_types = self.schema.get("types")
+        dt: str = str(raw_types.get(str(dtype).lower(), "f32")) if isinstance(raw_types, Mapping) else "f32"
         if not shape:
             return f"tensor<{dt}>"
         dims: list[str] = []
@@ -654,9 +658,9 @@ class StableHLOCodeGenerator(BaseGenerator):
         """
         from ml_switcheroo_compiler.ops.registry import _YAML_REGISTRY as OPS_REGISTRY
 
-        mapping_from_schema: dict[str, str] = self.schema.get("op_mapping", {})
-        if op_type_name in mapping_from_schema:
-            return str(mapping_from_schema[op_type_name])
+        raw_map = self.schema.get("op_mapping")
+        if isinstance(raw_map, Mapping) and op_type_name in raw_map:
+            return str(raw_map[op_type_name])
 
         op_def = OPS_REGISTRY.get(op_type_name, {})
         variants = op_def.get("variants", {})
@@ -665,7 +669,10 @@ class StableHLOCodeGenerator(BaseGenerator):
             gen: str = mapping.get("opcode") or mapping.get("generator", "")
             if gen:
                 return gen
-        return str(self.schema.get("operations", {}).get("fallback", "stablehlo.custom_call"))
+        raw_ops = self.schema.get("operations")
+        if isinstance(raw_ops, Mapping):
+            return str(raw_ops.get("fallback", "stablehlo.custom_call"))
+        return "stablehlo.custom_call"
 
     def _dispatch_specialized_hlo_op(
         self,
@@ -845,7 +852,10 @@ class StableHLOCodeGenerator(BaseGenerator):
                 spec = self.graph.input_specs.get(inp_name)
                 if spec is not None:
                     dims = "x".join(str(d) if isinstance(d, int) else "?" for d in spec.shape)
-                    hlo_dt = str(self.schema.get("types", {}).get(str(spec.dtype).lower(), "f32"))
+                    raw_types = self.schema.get("types")
+                    hlo_dt = (
+                        str(raw_types.get(str(spec.dtype).lower(), "f32")) if isinstance(raw_types, Mapping) else "f32"
+                    )
                     t_type = f"tensor<{dims}x{hlo_dt}>" if dims else f"tensor<{hlo_dt}>"
                 else:
                     t_type = "tensor<f32>"
@@ -904,15 +914,12 @@ class StableHLOCodeGenerator(BaseGenerator):
         encoder.add_dialect("stablehlo")
         encoder.add_dialect("func")
 
+        raw_schema = _load_stablehlo_schema_raw()
+        schema: StablehloSchemaConfig = StablehloSchemaConfig.model_validate(raw_schema)
         for node in self.sorted_nodes:
             op_type: str = node.op_type
             if op_type == "Input":
                 continue
-
-            path: str = os.path.join(os.path.dirname(__file__), "stablehlo_schema.yaml")
-            with open(path) as f:
-                data = yaml.safe_load(f)
-                schema: StablehloSchemaConfig = StablehloSchemaConfig(**data)
 
             hlo_op: str = schema.op_mapping.get(op_type, schema.operations.get("fallback", "stablehlo.custom_call"))
 
@@ -945,13 +952,8 @@ class StableHLOCodeGenerator(BaseGenerator):
         encoder.add_dialect("stablehlo")
         encoder.add_dialect("func")
 
-        path = os.path.join(os.path.dirname(__file__), "stablehlo_schema.yaml")
-        if os.path.exists(path):
-            with open(path) as f:
-                data = yaml.safe_load(f)
-                schema = StablehloSchemaConfig(**data)
-        else:
-            schema = None
+        raw_schema = _load_stablehlo_schema_raw()
+        schema = StablehloSchemaConfig.model_validate(raw_schema) if raw_schema else None
 
         for node in self.sorted_nodes:
             op_type = node.op_type

@@ -1,4 +1,0 @@
-ReduceSum:
-  jvp: ReduceSum($tangent[0])
-  vjp:
-  - BroadcastLike($cotangent, $input[0])

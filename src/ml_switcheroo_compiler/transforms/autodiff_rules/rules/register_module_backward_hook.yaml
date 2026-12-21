@@ -1,4 +1,0 @@
-register_module_backward_hook:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

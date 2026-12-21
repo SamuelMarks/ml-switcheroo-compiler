@@ -7,12 +7,13 @@ import logging
 import os
 import types
 import typing
+from collections.abc import Mapping
 from types import ModuleType, TracebackType
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, NodeDict, PartitionSpec
 
 import ml_switcheroo_compiler.backends.registry as registry
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.core.errors import describe_type_name
 from ml_switcheroo_compiler.core.shape import OpValue, TypedVariadicCallable
 from ml_switcheroo_compiler.distributed import Distribution
@@ -283,32 +284,34 @@ class _SocketConnectionProtocol(typing.Protocol):
 
 
 def _load_strategy_config() -> dict[str, AttrType]:
-    """Load the strategy configuration from YAML.
+    """Load the strategy configuration from compiler manifests or disk override.
 
     Returns:
         dict[str, AttrType]: Parsed strategy configurations.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "strategy_config.yaml")
-    if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            raw: AttrType = yaml.safe_load(f)
-            strategies: AttrType = raw.get("strategies", {}) if isinstance(raw, dict) else {}
-            return {str(k): v for k, v in strategies.items()} if isinstance(strategies, dict) else {}
-    return {}
+    raw = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("distributed_topologies", "strategy_config")
+    )
+    strategies = raw.get("strategies", {}) if isinstance(raw, Mapping) else {}
+    return dict(to_bounded_json_dict(strategies)) if isinstance(strategies, Mapping) else {}
 
 
 def _load_device_mesh_config() -> dict[str, AttrType]:
-    """Load cluster device mesh configuration from YAML.
+    """Load cluster device mesh configuration from compiler manifests or disk override.
 
     Returns:
         dict[str, AttrType]: Parsed device mesh configuration.
     """
     yaml_path: str = os.path.join(os.path.dirname(__file__), "device_mesh.yaml")
-    if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            raw: AttrType = yaml.safe_load(f) or {}
-            return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
-    return {}
+    raw = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("distributed_topologies", "device_mesh")
+    )
+    return dict(to_bounded_json_dict(raw)) if isinstance(raw, Mapping) else {}
 
 
 def _load_webrtc_topology() -> dict[str, AttrType]:
@@ -318,11 +321,12 @@ def _load_webrtc_topology() -> dict[str, AttrType]:
         dict[str, AttrType]: Parsed WebRTC topology configuration.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "webrtc_topology.yaml")
-    if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            raw: AttrType = yaml.safe_load(f) or {}
-            return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
-    return {}
+    raw = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("distributed_topologies", "webrtc_topology")
+    )
+    return dict(to_bounded_json_dict(raw)) if isinstance(raw, Mapping) else {}
 
 
 class ParameterServerStrategy(Distribution):
@@ -1052,16 +1056,20 @@ class PipelineParallelStrategy(Distribution):
             ValueError: If input arguments, shapes, or configuration values in `__init__` are invalid.
         """
         super().__init__()
-        import os
-
-        import yaml
-
-        from ml_switcheroo_compiler.distributed.config_models import PipelineTopologiesConfig
+        from ml_switcheroo_compiler.distributed.config_models import PipelineTopologiesConfig, TopologyConfig
 
         yaml_path = os.path.join(os.path.dirname(__file__), "pipeline_topologies.yaml")
-        with open(yaml_path) as f:
-            raw_topologies = yaml.safe_load(f)
-            topologies = PipelineTopologiesConfig(root=raw_topologies)
+        raw_topologies = (
+            read_structured_file(yaml_path)
+            if os.path.exists(yaml_path)
+            else get_manifest_entry_dict("distributed_topologies", "pipeline_topologies")
+        )
+        parsed_root: dict[str, TopologyConfig] = (
+            {str(k): TopologyConfig.model_validate(v) for k, v in raw_topologies.items()}
+            if isinstance(raw_topologies, Mapping)
+            else {}
+        )
+        topologies = PipelineTopologiesConfig(root=parsed_root)
 
         config = topologies.get(topology_name) or topologies.get("default")
         if config is None:

@@ -8,7 +8,6 @@ import re
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import (
     AttributeValue,
     BoundedLattice,
@@ -155,21 +154,28 @@ class AlgebraicRuleSetModel(BaseModel):
 
 
 def load_algebraic_rules(yaml_path: str | None = None) -> AlgebraicRuleSetModel:
-    """Load and validate declarative algebraic rewrite rules from YAML.
+    """Load and validate declarative algebraic rewrite rules from compiler manifests or an override path.
 
     Args:
-        yaml_path (str | None): Optional path override to ``algebraic_rules.yaml``.
+        yaml_path (str | None): Optional path override to a custom rules manifest file.
 
     Returns:
         AlgebraicRuleSetModel: Validated rule catalog or empty fallback model.
     """
-    resolved = yaml_path if yaml_path is not None else os.path.join(os.path.dirname(__file__), "algebraic_rules.yaml")
-    if not os.path.exists(resolved):
-        return AlgebraicRuleSetModel(version="1.0.0", description="Fallback empty rules", rules=[])
-    with open(resolved, encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
+
+    fallback = AlgebraicRuleSetModel(version="1.0.0", description="Fallback empty rules", rules=[])
+    if yaml_path is None:
+        raw_manifest = get_manifest_entry_dict("passes_and_fusion", "ir/algebraic_rules")
+        return AlgebraicRuleSetModel.model_validate(raw_manifest) if raw_manifest else fallback
+    if not os.path.exists(yaml_path):
+        return fallback
+    try:
+        raw = read_structured_file(yaml_path)
+    except (OSError, ValueError):
+        return fallback
     if not isinstance(raw, dict):
-        return AlgebraicRuleSetModel(version="1.0.0", description="Fallback empty rules", rules=[])
+        return fallback
     return AlgebraicRuleSetModel.model_validate(raw)
 
 

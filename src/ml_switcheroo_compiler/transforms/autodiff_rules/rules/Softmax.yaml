@@ -1,5 +1,0 @@
-Softmax:
-  jvp: Mul($output, Sub($tangent[0], ReduceSum(Mul($tangent[0], $output), axis=-1,
-    keepdims=True)))
-  vjp:
-  - Mul($output, Sub($cotangent, ReduceSum(Mul($cotangent, $output), axis=-1, keepdims=True)))

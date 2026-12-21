@@ -1,4 +1,0 @@
-linear_to_mel_weight_matrix:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

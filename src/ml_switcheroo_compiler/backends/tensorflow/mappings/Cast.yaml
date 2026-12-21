@@ -1,6 +1,0 @@
-operation: Cast
-backend: tensorflow
-target_api: tf.cast
-ast_template: '{out} = tf.cast({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

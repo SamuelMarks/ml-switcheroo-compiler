@@ -1,4 +1,0 @@
-cosine_onecycle_schedule:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

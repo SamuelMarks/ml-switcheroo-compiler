@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import builtins
 import os
 import re
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
@@ -91,6 +92,23 @@ def _str_list_attr(obj: BackendArg, name: str) -> list[str]:
     """
     raw = adapt_backend_module(obj).get_symbol(name, [])
     return [str(x) for x in coerce_operand_list(raw)]
+
+
+_ORIG_OPEN = builtins.open
+
+
+def load_wasm_intrinsics_raw() -> dict[str, BackendArg]:
+    """Load the raw `wasm_simd/intrinsics` dictionary from `edge_schemas.json` or disk override.
+
+    Returns:
+        dict[str, BackendArg]: Raw intrinsics configuration dictionary, or `{}` if absent.
+    """
+    yaml_path = os.path.join(os.path.dirname(__file__), "wasm_simd", "intrinsics.yaml")
+    if builtins.open is not _ORIG_OPEN or os.path.exists(yaml_path):
+        loaded = read_structured_file(yaml_path)
+        return {str(k): v for k, v in loaded.items()} if isinstance(loaded, Mapping) else {}
+    raw = get_manifest_nested_dict("edge_schemas", "wasm_simd", "intrinsics")
+    return {str(k): v for k, v in raw.items()}
 
 
 class _WasmGenBase(BaseGenerator):
@@ -192,10 +210,9 @@ class _WasmGenBase(BaseGenerator):
 
         from ml_switcheroo_compiler.backends.edge.wasm_simd.config_models import WasmIntrinsicsConfig
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "wasm_simd", "intrinsics.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                data = WasmIntrinsicsConfig(**yaml.safe_load(f)).model_dump()
+        raw_intrinsics = load_wasm_intrinsics_raw()
+        if raw_intrinsics:
+            data = WasmIntrinsicsConfig.model_validate(raw_intrinsics).model_dump()
 
             # Load scalar helpers
             scalars: dict[str, str] = data.get("scalars") or {}

@@ -1,6 +1,0 @@
-operation: Remainder
-backend: dask
-target_api: da.remainder
-ast_template: '{out} = da.remainder({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

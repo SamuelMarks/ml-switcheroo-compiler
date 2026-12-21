@@ -37,10 +37,10 @@ from ml_switcheroo_compiler.core.shape import require_variadic_callable
 
 
 def test_root_exports_and_version_004() -> None:
-    """Verify top-level PEP 561 exports and ``__version__ == '0.0.6'``."""
-    assert msc_version == "0.0.6"
-    assert mir_version == "0.0.11"
-    assert mes_version in ("0.0.9", "0.0.10")
+    """Verify top-level PEP 561 exports and ``__version__ == '0.0.7'``."""
+    assert msc_version == "0.0.7"
+    assert mir_version == "0.0.12"
+    assert mes_version == "0.0.11"
 
     archive = msc.FrozenTensorArchive.from_dict({"w": (1.0, 2.0), "b": (0.5,)})
     wire = msc.FROZEN_TENSOR_ARCHIVE_CODEC.encode(archive)

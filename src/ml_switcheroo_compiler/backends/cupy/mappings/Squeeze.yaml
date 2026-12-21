@@ -1,6 +1,0 @@
-operation: Squeeze
-backend: cupy
-target_api: cp.squeeze
-ast_template: '{out} = cp.squeeze({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

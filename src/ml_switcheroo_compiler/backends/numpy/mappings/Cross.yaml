@@ -1,6 +1,0 @@
-operation: Cross
-backend: numpy
-target_api: ''
-ast_template: np.cross
-kwarg_map: {}
-dtype_overrides: {}

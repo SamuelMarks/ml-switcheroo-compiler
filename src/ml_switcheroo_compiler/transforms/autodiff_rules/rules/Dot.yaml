@@ -1,5 +1,0 @@
-Dot:
-  jvp: Add(Dot($tangent[0], $input[1]), Dot($input[0], $tangent[1]))
-  vjp:
-  - Mul($cotangent, $input[1])
-  - Mul($cotangent, $input[0])

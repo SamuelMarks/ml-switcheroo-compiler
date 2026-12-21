@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
-import yaml
 from ml_switcheroo_ir import IRNode
 
 from ml_switcheroo_compiler.backends.eager_registry import (
@@ -16,6 +13,7 @@ from ml_switcheroo_compiler.backends.edge._wasm_base import (
     WasmAttrType,
     _node_attrs,
     _str_list_attr,
+    load_wasm_intrinsics_raw,
 )
 from ml_switcheroo_compiler.backends.edge._wasm_math_visitors import _WasmMathVisitors
 from ml_switcheroo_compiler.backends.protocols import adapt_backend_module
@@ -37,11 +35,10 @@ class _WasmCodeGenCore(_WasmMathVisitors):
         """
         from ml_switcheroo_compiler.backends.edge.wasm_simd.config_models import WasmIntrinsicsConfig
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "wasm_simd", "intrinsics.yaml")
-        if not os.path.exists(yaml_path):
+        raw_intrinsics = load_wasm_intrinsics_raw()
+        if not raw_intrinsics:
             return False
-        with open(yaml_path) as f:
-            idata = WasmIntrinsicsConfig(**yaml.safe_load(f)).model_dump()
+        idata = WasmIntrinsicsConfig.model_validate(raw_intrinsics).model_dump()
         intrinsics_map = idata.get("intrinsics", {})
         scalars_map = idata.get("scalars", {})
         lower_op = op_type.lower()

@@ -1,6 +1,0 @@
-operation: TruncateMod
-backend: numpy
-target_api: ''
-ast_template: np.fmod({0}, {1})
-kwarg_map: {}
-dtype_overrides: {}

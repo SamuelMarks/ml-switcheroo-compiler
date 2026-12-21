@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import builtins
 import os
 import uuid
 from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, LogicalGraph, LogicalNode, Ok
 
 import ml_switcheroo_compiler.transforms.autodiff as _ad_mod
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.core.errors import AutodiffFault, MissingJVPRuleError, _opt_node_id, _opt_op_name
 from ml_switcheroo_compiler.grad.typeclasses import (
     GraphCotangentElem,
@@ -90,21 +91,24 @@ def _get_reachable_from_output(sorted_nodes: list[LogicalNode], output_id: str) 
     return reachable_from_output
 
 
+_ORIG_OPEN = builtins.open
+
+
 def _load_rematerialization_rules() -> dict[str, AttributeValue]:
-    """Load rematerialization rules from YAML config.
+    """Load rematerialization rules from `ml_ecosystem_snapshots.compiler_manifests` or disk override.
 
     Returns:
         dict[str, AttributeValue]: Loaded rematerialization rules configuration.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "passes", "rematerialization_rules.yaml")
-    if os.path.exists(yaml_path):
-        try:
-            with open(yaml_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-                return data if isinstance(data, dict) else {}
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, yaml.YAMLError):
-            return {}
-    return {}
+    try:
+        if builtins.open is not _ORIG_OPEN or os.path.exists(yaml_path):
+            parsed = read_structured_file(yaml_path)
+            return dict(to_bounded_json_dict(parsed)) if isinstance(parsed, Mapping) else {}
+        data = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/rematerialization_rules")
+        return dict(to_bounded_json_dict(data))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return {}
 
 
 def _should_rematerialize(node: LogicalNode, rules: Mapping[str, AttributeValue] | None = None) -> bool:

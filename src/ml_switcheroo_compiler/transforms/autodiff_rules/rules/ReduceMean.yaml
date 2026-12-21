@@ -1,4 +1,0 @@
-ReduceMean:
-  jvp: ReduceMean($tangent[0])
-  vjp:
-  - Div(BroadcastLike($cotangent, $input[0]), Cast(Numel($input[0]), Constant(1.0)))

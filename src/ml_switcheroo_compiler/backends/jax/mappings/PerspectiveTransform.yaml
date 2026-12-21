@@ -1,6 +1,0 @@
-operation: PerspectiveTransform
-backend: jax
-target_api: ''
-ast_template: jax_perspective_transform({0}, {1}, {2})
-kwarg_map: {}
-dtype_overrides: {}

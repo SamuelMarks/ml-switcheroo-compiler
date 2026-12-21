@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import enum
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
@@ -17,6 +16,11 @@ from ml_switcheroo_ir import (
     Result,
     Valid,
     Validation,
+)
+from ml_switcheroo_types.contracts import (
+    ConvKernelLayout,
+    SpatialLayout,
+    StateParadigm,
 )
 
 from ml_switcheroo_compiler.contracts.iso import (
@@ -54,22 +58,6 @@ PureForwardFn = Callable[
     [TensorTree, TensorTree, tuple[Tensor, ...]],
     Result[CompilerDomainError, tuple[TensorTree, TensorTree]],
 ]
-
-
-class SpatialLayout(str, enum.Enum):
-    """Canonical spatial tensor layout convention declared by a framework dialect."""
-
-    NCHW = "NCHW"
-    NHWC = "NHWC"
-
-
-class ConvKernelLayout(str, enum.Enum):
-    """Canonical 2-D convolution filter weight layout convention declared by a framework dialect."""
-
-    HWIO = "HWIO"
-    OIHW = "OIHW"
-    OHWI = "OHWI"
-
 
 DialectRuntimeId: TypeAlias = str
 
@@ -184,14 +172,6 @@ def permute_flattened_spatial_linear_weight(
             transposed = dispatch_op("Transpose", reshaped, axes=perm)
             return dispatch_op("Reshape", transposed, newshape=(d0, flat_dim))
     return tensor
-
-
-class StateParadigm(str, enum.Enum):
-    """Module parameter and mutable buffer management paradigm of a framework dialect."""
-
-    PURE_PYTREE = "pure_pytree"
-    TREE_MODULE = "tree_module"
-    STATEFUL_OOP = "stateful_oop"
 
 
 @dataclasses.dataclass(frozen=True)

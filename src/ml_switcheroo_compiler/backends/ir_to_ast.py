@@ -12,7 +12,7 @@ from ml_switcheroo_compiler.backends.typeclasses import CodeEmitterDictionary, G
 from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError
 
 _CONFIG_PATH: str = os.path.join(os.path.dirname(__file__), "transpilation_rules.yaml")
-_CONFIG = load_transpiler_config(_CONFIG_PATH)
+_CONFIG = load_transpiler_config()
 
 
 def _build_attribute_chain(names: list[str]) -> cst.BaseExpression:

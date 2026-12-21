@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import typing
 from collections.abc import Callable, Sequence
 
-import yaml
 from pydantic import BaseModel, ConfigDict
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict
 from ml_switcheroo_compiler.core.shape import (
     OpValue,
     ShapeMetadataProtocol,
@@ -247,7 +246,7 @@ _CACHED_SIGNATURES: ShapeSignaturesConfig | None = None
 
 
 def load_shape_signatures() -> ShapeSignaturesConfig:
-    """Load and cache the declarative shape signatures from YAML.
+    """Load and cache declarative shape signatures from `ml_ecosystem_snapshots.compiler_manifests`.
 
     Returns:
         ShapeSignaturesConfig: Validated declarative shape signatures.
@@ -256,11 +255,8 @@ def load_shape_signatures() -> ShapeSignaturesConfig:
     if _CACHED_SIGNATURES is not None:
         return _CACHED_SIGNATURES
 
-    yaml_path = os.path.join(os.path.dirname(__file__), "shape_signatures.yaml")
-    if os.path.exists(yaml_path):
-        with open(yaml_path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f) or {}
-    else:
+    raw_data = get_manifest_dict("shape_signatures")
+    if not raw_data:
         raw_data = {"operations": {}}
 
     _CACHED_SIGNATURES = ShapeSignaturesConfig.model_validate(raw_data)

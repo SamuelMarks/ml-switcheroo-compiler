@@ -93,7 +93,7 @@ def test_wasm_simd_helpers_branches() -> None:
     with patch("os.path.exists", return_value=True):
         with patch("builtins.open", new_callable=MagicMock) as mock_open:
             mock_open.return_value = contextlib.nullcontext("file")
-            with patch("yaml.safe_load", return_value=mock_data):
+            with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_data):
                 helpers = gen.get_helper_functions()
                 assert isinstance(helpers, list)
 
@@ -200,6 +200,6 @@ def test_wasm_vector_unrolled_branches() -> None:
     with patch("os.path.exists", return_value=True):
         with patch("builtins.open", new_callable=MagicMock) as mock_open:
             mock_open.return_value = contextlib.nullcontext("file")
-            with patch("yaml.safe_load", return_value=mock_data):
+            with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_data):
                 gen._generate_vector_unrolled_op(node, "Sin", "op1", ["in_0"], [4], 4)
     assert any("wasm_f32x4_sin" in line or "op1" in line for line in gen.code)

@@ -1,4 +1,0 @@
-Broadcast:
-  jvp: Broadcast($tangent[0])
-  vjp:
-  - AllReduce($cotangent)

@@ -1,6 +1,0 @@
-operation: Bitcast
-backend: tensorflow
-target_api: tf.bitcast
-ast_template: '{out} = tf.bitcast({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

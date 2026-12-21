@@ -181,7 +181,7 @@ def test_load_hardware_templates_from_file_and_dir() -> None:
         cfg_inst = HardwareTemplatesConfig(templates={})
         with (
             patch("builtins.open", mock_open(read_data="dummy")),
-            patch("yaml.safe_load", return_value={"direct": tpl_instance}),
+            patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"direct": tpl_instance}),
         ):
             _load_yaml_file_into_config("dummy.yaml", cfg_inst)
         assert adapt_backend_module(cfg_inst.templates["direct"]).require_symbol("body") == "void direct() {}"

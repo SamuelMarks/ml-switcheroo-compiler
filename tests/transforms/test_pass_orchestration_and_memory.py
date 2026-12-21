@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import typing
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode, NodeDict
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.transforms.pass_manager import PassManager
 from ml_switcheroo_compiler.transforms.passes.buffer_allocation import BufferAllocationPass
 from ml_switcheroo_compiler.transforms.passes.operator_fusion import NodePattern
@@ -18,40 +17,28 @@ if typing.TYPE_CHECKING:
 
 
 def test_memory_layouts_yaml_alignments() -> None:
-    """Verify declarative memory alignment schemas in memory_layouts.yaml."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        "src",
-        "ml_switcheroo_compiler",
-        "transforms",
-        "passes",
-        "memory_layouts.yaml",
-    )
-    assert os.path.exists(yaml_path)
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-
-    assert "memory_alignments" in data
-    alignments = data["memory_alignments"]
-    assert "avx512" in alignments and alignments["avx512"]["alignment_bytes"] == 64
-    assert "avx2" in alignments and alignments["avx2"]["alignment_bytes"] == 32
-    assert "gpu_global" in alignments and alignments["gpu_global"]["alignment_bytes"] == 128
-    assert "webgpu" in alignments and alignments["webgpu"]["alignment_bytes"] == 256
-    assert "wasm_simd" in alignments and alignments["wasm_simd"]["alignment_bytes"] == 16
+    """Verify declarative memory alignment schemas in `transforms/passes/memory_layouts` manifest entry."""
+    data = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/memory_layouts")
+    alignments = data.get("memory_alignments")
+    assert isinstance(alignments, dict)
+    avx512 = alignments.get("avx512")
+    avx2 = alignments.get("avx2")
+    gpu_global = alignments.get("gpu_global")
+    webgpu = alignments.get("webgpu")
+    wasm_simd = alignments.get("wasm_simd")
+    assert isinstance(avx512, dict) and avx512["alignment_bytes"] == 64
+    assert isinstance(avx2, dict) and avx2["alignment_bytes"] == 32
+    assert isinstance(gpu_global, dict) and gpu_global["alignment_bytes"] == 128
+    assert isinstance(webgpu, dict) and webgpu["alignment_bytes"] == 256
+    assert isinstance(wasm_simd, dict) and wasm_simd["alignment_bytes"] == 16
 
 
 def test_fusion_patterns_yaml_definitions() -> None:
-    """Verify expanded operator fusion patterns in fusion_patterns.yaml."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__), "..", "..", "src", "ml_switcheroo_compiler", "transforms", "fusion_patterns.yaml"
-    )
-    assert os.path.exists(yaml_path)
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-
-    pattern_names = {p["name"] for p in data.get("patterns", [])}
+    """Verify expanded operator fusion patterns in `transforms/fusion_patterns` manifest entry."""
+    data = get_manifest_entry_dict("passes_and_fusion", "transforms/fusion_patterns")
+    raw_patterns = data.get("patterns")
+    assert isinstance(raw_patterns, list)
+    pattern_names = {str(p["name"]) for p in raw_patterns if isinstance(p, dict) and "name" in p}
     assert "ScaledDotProductAttention" in pattern_names
     assert "ConvBNActivation" in pattern_names
     assert "LayerNorm" in pattern_names

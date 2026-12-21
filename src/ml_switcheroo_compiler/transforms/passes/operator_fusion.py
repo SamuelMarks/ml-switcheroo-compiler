@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
-import yaml as yaml
 from ml_switcheroo_ir import IRGraph
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
+from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.transforms.passes._operator_fusion_clusters import (
     _SCALAR_EXPR_TEMPLATES as _SCALAR_EXPR_TEMPLATES,
 )
@@ -140,11 +142,15 @@ def operator_fusion_pass(graph: IRGraph) -> bool:
         for name, rule_config in config.fusion_patterns.items():
             rules.append(YamlFusionRule(name, rule_config))
 
-    cost_model_config: dict[str, dict[str, float | int | dict[str, float | int]] | float | int | None] | None = None
     cost_yaml_path: str = os.path.join(os.path.dirname(__file__), "cost_models.yaml")
     if os.path.exists(cost_yaml_path):
-        with open(cost_yaml_path) as f:
-            cost_model_config = yaml.safe_load(f)
+        parsed_cost = read_structured_file(cost_yaml_path)
+        cost_model_config: Mapping[str, OpValue] | None = (
+            to_bounded_json_dict(parsed_cost) if isinstance(parsed_cost, Mapping) else None
+        )
+    else:
+        raw_cost = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/cost_models")
+        cost_model_config = to_bounded_json_dict(raw_cost) if raw_cost else None
 
     engine: PatternMatchingEngine = PatternMatchingEngine(
         rules,

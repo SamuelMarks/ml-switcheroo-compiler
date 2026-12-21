@@ -1,6 +1,0 @@
-operation: Invert
-backend: cupy
-target_api: cp.invert
-ast_template: '{out} = cp.invert({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

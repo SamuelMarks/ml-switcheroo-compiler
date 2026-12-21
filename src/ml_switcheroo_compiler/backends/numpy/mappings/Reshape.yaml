@@ -1,6 +1,0 @@
-operation: Reshape
-backend: numpy
-target_api: ''
-ast_template: np.reshape
-kwarg_map: {}
-dtype_overrides: {}

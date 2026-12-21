@@ -1,6 +1,0 @@
-operation: Ifftn
-backend: numpy
-target_api: ''
-ast_template: np.fft.ifftn
-kwarg_map: {}
-dtype_overrides: {}

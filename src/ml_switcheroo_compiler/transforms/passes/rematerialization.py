@@ -5,24 +5,36 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.transforms.pass_manager import DAGTopologicalSorter
 
 
 def _load_rules() -> dict[str, list[str] | dict[str, float | int]]:
-    """Load rematerialization rules from YAML config.
+    """Load rematerialization rules from compiler manifests or disk override.
 
     Returns:
         dict[str, list[str] | dict[str, float | int]]: The loaded rules.
     """
-    yaml_path = os.path.join(os.path.dirname(__file__), "rematerialization_rules.yaml")
-    with open(yaml_path) as f:
-        from ml_switcheroo_compiler.transforms.passes.config_models import RematerializationRulesConfig
+    from ml_switcheroo_compiler.transforms.passes.config_models import RematerializationRulesConfig
 
-        return RematerializationRulesConfig(**yaml.safe_load(f)).model_dump()
+    yaml_path = os.path.join(os.path.dirname(__file__), "rematerialization_rules.yaml")
+    raw = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/rematerialization_rules")
+    )
+    cfg = RematerializationRulesConfig.model_validate(raw)
+    return {
+        "target_ops": list(cfg.target_ops),
+        "high_cost_ops": list(cfg.high_cost_ops),
+        "thresholds": {
+            "min_memory_bytes": cfg.thresholds.min_memory_bytes,
+            "max_compute_to_memory_ratio": cfg.thresholds.max_compute_to_memory_ratio,
+        },
+    }
 
 
 def _estimate_memory(node: IRNode) -> float:

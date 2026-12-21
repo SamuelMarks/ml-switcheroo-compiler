@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import dataclasses
-import enum
 import math
 import typing
 import uuid
 from collections.abc import Callable, Sequence
 
 from ml_switcheroo_ir import LogicalGraph, LogicalNode
-from ml_switcheroo_ir.typeclasses import Eq, Invalid, Monoid, Semigroup, Valid, Validation
+from ml_switcheroo_ir.typeclasses import Invalid, Monoid, Semigroup, Valid, Validation
+from ml_switcheroo_types.contracts import (
+    SCALAR_TANGENT_EQ,
+    SCALAR_TANGENT_MONOID,
+    ScalarTangentElem,
+    TangentKind,
+)
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.transforms.autodiff_rules.common import UnconnectedGradients
@@ -83,98 +88,6 @@ def _zero_bilinear_vec(primals: Sequence[float], vec: Sequence[float]) -> tuple[
     """
     _ = primals
     return tuple(0.0 for _ in vec)
-
-
-class TangentKind(str, enum.Enum):
-    """Discriminator tag for tangent and cotangent monoid elements."""
-
-    ZERO = "zero"
-    NO_TANGENT = "no_tangent"
-    VALUE = "value"
-
-
-@dataclasses.dataclass(frozen=True)
-class ScalarTangentElem:
-    """Scalar tangent/cotangent monoid element with ``ZERO`` identity and ``NO_TANGENT`` absorber."""
-
-    kind: TangentKind
-    value: float = 0.0
-
-    @staticmethod
-    def zero() -> ScalarTangentElem:
-        """Construct the additive identity ``ZeroTangent`` element.
-
-        Returns:
-            ScalarTangentElem: Additive identity tangent element.
-        """
-        return ScalarTangentElem(kind=TangentKind.ZERO, value=0.0)
-
-    @staticmethod
-    def no_tangent() -> ScalarTangentElem:
-        """Construct the non-differentiable ``NoTangent`` absorber element.
-
-        Returns:
-            ScalarTangentElem: Non-differentiable tangent absorber.
-        """
-        return ScalarTangentElem(kind=TangentKind.NO_TANGENT, value=0.0)
-
-    @staticmethod
-    def of(val: float) -> ScalarTangentElem:
-        """Wrap a numeric tangent value, canonicalizing exact ``0.0`` to ``zero()``.
-
-        Args:
-            val (float): Numeric scalar tangent value.
-
-        Returns:
-            ScalarTangentElem: Canonical tangent element.
-        """
-        if val == 0.0:
-            return ScalarTangentElem.zero()
-        return ScalarTangentElem(kind=TangentKind.VALUE, value=float(val))
-
-
-def _combine_scalar_tangents(lhs: ScalarTangentElem, rhs: ScalarTangentElem) -> ScalarTangentElem:
-    """Combine two ``ScalarTangentElem`` values with ``ZERO`` identity and ``NO_TANGENT`` absorption.
-
-    Args:
-        lhs (ScalarTangentElem): Left tangent operand.
-        rhs (ScalarTangentElem): Right tangent operand.
-
-    Returns:
-        ScalarTangentElem: Accumulated tangent element.
-    """
-    if lhs.kind == TangentKind.NO_TANGENT or rhs.kind == TangentKind.NO_TANGENT:
-        return ScalarTangentElem.no_tangent()
-    if lhs.kind == TangentKind.ZERO:
-        return rhs
-    if rhs.kind == TangentKind.ZERO:
-        return lhs
-    return ScalarTangentElem.of(lhs.value + rhs.value)
-
-
-def _approx_eq_scalar_tangent(lhs: ScalarTangentElem, rhs: ScalarTangentElem, tol: float = 1e-9) -> bool:
-    """Compare two ``ScalarTangentElem`` values up to floating-point tolerance ``tol``.
-
-    Args:
-        lhs (ScalarTangentElem): Left tangent operand.
-        rhs (ScalarTangentElem): Right tangent operand.
-        tol (float): Absolute floating-point tolerance.
-
-    Returns:
-        bool: ``True`` when kind matches and numeric values agree within ``tol``.
-    """
-    if lhs.kind != rhs.kind:
-        return False
-    if lhs.kind != TangentKind.VALUE:
-        return True
-    return math.isclose(lhs.value, rhs.value, abs_tol=tol, rel_tol=tol)
-
-
-SCALAR_TANGENT_EQ: Eq[ScalarTangentElem] = Eq(eq=_approx_eq_scalar_tangent)
-SCALAR_TANGENT_MONOID: Monoid[ScalarTangentElem] = Monoid(
-    empty=ScalarTangentElem.zero,
-    semigroup=Semigroup(combine=_combine_scalar_tangents),
-)
 
 
 def is_symbolic_zero_node(graph: LogicalGraph, node_id: str) -> bool:

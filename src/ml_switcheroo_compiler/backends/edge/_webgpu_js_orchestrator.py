@@ -262,10 +262,7 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
         Returns:
             None: Appends dynamic memory orchestration lines to js in-place.
         """
-        import os
-
-        import yaml
-
+        from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
         from ml_switcheroo_compiler.backends.edge.config_models import MemorySchemasConfig
 
         raw_g_attrs = adapt_backend_module(self.graph).get_symbol("attributes", {})
@@ -283,12 +280,11 @@ class _WebGPUJsOrchestrator(_WebGPUCollectivesCF):
         if not dynamic_offsets:
             return
 
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "memory_schemas.yaml")
-        if not os.path.exists(yaml_path):
+        raw_mem = get_manifest_nested_dict("edge_schemas", "edge", "memory_schemas")
+        if not raw_mem:
             return
 
-        with open(yaml_path) as f:
-            schemas: dict[str, BackendArg] = MemorySchemasConfig(**yaml.safe_load(f)).model_dump()
+        schemas: dict[str, BackendArg] = MemorySchemasConfig.model_validate(raw_mem).model_dump()
 
         raw_schemas_sub = schemas.get("schemas", {})
         raw_tpls = raw_schemas_sub.get("js_orchestration_templates", {}) if isinstance(raw_schemas_sub, dict) else {}

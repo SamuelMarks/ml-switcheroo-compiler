@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 
-import yaml
 from ml_switcheroo_ir import IRGraph, SymbolicIntWrapperProtocol, SymbolicNodeProtocol
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
 from ml_switcheroo_compiler.backends.eager_registry import (
     BackendArg,
     coerce_int,
@@ -292,13 +292,13 @@ class WasmCodeGenerator(_WasmCodeGenCore):
         Returns:
             str: WAT module string suitable for wat2wasm compilation.
         """
-        yaml_path: str = os.path.join(os.path.dirname(__file__), "wasm_simd", "wasm_opcodes.yaml")
+        raw = get_manifest_nested_dict("edge_schemas", "wasm_simd", "wasm_opcodes")
         op_map: dict[str, dict[str, BackendArg]] = {}
-        if os.path.exists(yaml_path):
-            with open(yaml_path, encoding="utf-8") as f:
-                raw = yaml.safe_load(f)
-            if isinstance(raw, dict) and "opcodes" in raw and isinstance(raw["opcodes"], dict):
-                op_map = raw["opcodes"]
+        raw_opcodes = raw.get("opcodes")
+        if isinstance(raw_opcodes, dict):
+            op_map = {
+                str(k): {str(ik): iv for ik, iv in v.items()} for k, v in raw_opcodes.items() if isinstance(v, dict)
+            }
 
         nodes = [
             n for n in self.sorted_nodes if coerce_str(adapt_backend_module(n).get_symbol("op_type", "")) != "Input"

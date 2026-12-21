@@ -1,4 +1,0 @@
-get_algorithm_compute_types:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

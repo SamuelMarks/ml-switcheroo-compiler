@@ -89,12 +89,22 @@ def test_declarative_target_fusion_rule_and_discovery() -> None:
             {"name": "valid_target_pat", "target": ["Conv2D", "Relu"], "fused_op": "FusedConvRelu"},
         ]
     }
-    with patch("ml_switcheroo_compiler.transforms.passes.operator_fusion.yaml.safe_load", return_value=mock_yaml_data):
+    with patch(
+        "ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml.get_manifest_entry_dict",
+        return_value=mock_yaml_data,
+    ):
         rules = _discover_fusion_patterns(patterns_dir=None)
         assert any(isinstance(r, DeclarativeTargetFusionRule) and r.name == "valid_target_pat" for r in rules)
 
-    with patch(
-        "ml_switcheroo_compiler.transforms.passes.operator_fusion.yaml.safe_load", side_effect=ValueError("corrupt")
+    with (
+        patch(
+            "ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml.get_manifest_dict",
+            return_value={},
+        ),
+        patch(
+            "ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml.get_manifest_entry_dict",
+            side_effect=ValueError("corrupt"),
+        ),
     ):
         rules_exc = _discover_fusion_patterns(patterns_dir=None)
         assert rules_exc == []

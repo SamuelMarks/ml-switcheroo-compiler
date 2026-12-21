@@ -1,6 +1,0 @@
-operation: Average
-backend: keras
-target_api: keras_ops.average
-ast_template: '{out} = keras_ops.average({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

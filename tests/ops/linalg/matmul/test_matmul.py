@@ -85,7 +85,6 @@ def test_matmul_eager() -> None:
     mock_backend = MagicMock()
     mock_backend.execute_op.return_value = np.zeros((2, 2))
     mock_backend.array.return_value = np.zeros((2, 2))
-    mock_backend.array.return_value.shape = (2, 2)
     mock_get_backend.return_value = mock_backend
     pytest.MonkeyPatch().setattr(mod, "get_active_backend", mock_get_backend, raising=False)
     config.eager_mode = True

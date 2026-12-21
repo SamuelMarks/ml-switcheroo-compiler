@@ -1,4 +1,0 @@
-matrix_transpose:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

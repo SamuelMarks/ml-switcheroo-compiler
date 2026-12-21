@@ -1,6 +1,0 @@
-operation: Fromfile
-backend: numpy
-target_api: ''
-ast_template: np.fromfile
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: TridiagonalMatmul
-backend: tensorflow
-target_api: tf.linalg.tridiagonal_matmul
-ast_template: '{out} = tf.linalg.tridiagonal_matmul({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

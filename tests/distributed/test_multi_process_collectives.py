@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import multiprocessing as mp
-import os
 import typing
 
 import numpy as np
 import pytest
-import yaml
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 from ml_switcheroo_compiler.backends.cuda.nccl_collectives import NCCLDriver
 from ml_switcheroo_compiler.backends.numpy.eager import ensure_ndarray
 from ml_switcheroo_compiler.distributed.collectives import (
@@ -266,14 +265,9 @@ def test_nccl_driver_bindings() -> None:
 
 
 def test_spmd_sharding_propagation_yaml() -> None:
-    """Verify that spmd_mappings/sharding_propagation.yaml is valid."""
-    yaml_path = os.path.join(
-        os.path.dirname(__file__),
-        "../../src/ml_switcheroo_compiler/transforms/passes/spmd_mappings/sharding_propagation.yaml",
-    )
-    assert os.path.exists(yaml_path)
-    with open(yaml_path) as f:
-        data = yaml.safe_load(f)
-    assert "propagation_rules" in data
-    assert "matmul" in data["propagation_rules"]
-    assert "elementwise" in data["propagation_rules"]
+    """Verify that `transforms/passes/spmd_mappings/sharding_propagation` manifest entry is valid."""
+    data = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/spmd_mappings/sharding_propagation")
+    rules = data.get("propagation_rules")
+    assert isinstance(rules, dict)
+    assert "matmul" in rules
+    assert "elementwise" in rules

@@ -1,4 +1,0 @@
-dot_general:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

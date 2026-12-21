@@ -355,12 +355,12 @@ def _test_operator_fusion_extra_coverage_part_5(_state: _TestOperatorFusionExtra
     from ml_switcheroo_compiler.transforms.passes.operator_fusion import _load_pass_config, apply_operator_fusion
 
     with patch("os.path.exists", return_value=True):
-        import yaml
+        import json
 
         with patch(
-            "ml_switcheroo_compiler.transforms.passes._operator_fusion_cost_yaml.open",
+            "builtins.open",
             mock_open(
-                read_data=yaml.dump(
+                read_data=json.dumps(
                     {
                         "execution_order": [],
                         "cost_model": {
@@ -385,7 +385,6 @@ def _test_operator_fusion_extra_coverage_part_5(_state: _TestOperatorFusionExtra
                     }
                 )
             ),
-            create=True,
         ):
             g3 = IRGraph()
             # To hit apply_passes(graph) returning True, we need a matching pattern

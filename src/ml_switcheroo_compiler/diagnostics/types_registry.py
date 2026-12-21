@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import typing
+from collections.abc import Mapping
 
-import yaml
 from pydantic import BaseModel
+
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 
 MetadataValue = typing.Union[str, int, float, "bool", list[str], list[dict[str, typing.Union[str, "bool"]]]]
 
@@ -38,22 +40,28 @@ class TypesRegistryConfig(BaseModel):
 
 
 def load_types_registry(yaml_path: str | None = None) -> TypesRegistryConfig:
-    """Load non-math types registry from YAML configuration.
+    """Load non-math types registry from compiler manifests or an explicit configuration path.
 
     Args:
-        yaml_path: Optional path to the types_registry.yaml file.
+        yaml_path: Optional path to a structured types registry file.
 
     Returns:
         TypesRegistryConfig: Populated types registry configuration.
     """
     if yaml_path is None:
-        yaml_path = os.path.join(os.path.dirname(__file__), "types_registry.yaml")
-    if not os.path.exists(yaml_path):
+        default_path = os.path.join(os.path.dirname(__file__), "types_registry.yaml")
+        loaded = (
+            read_structured_file(default_path)
+            if os.path.exists(default_path)
+            else get_manifest_entry_dict("runtime_schemas", "diagnostics/types_registry")
+        )
+    else:
+        if not os.path.exists(yaml_path):
+            return TypesRegistryConfig(types={})
+        loaded = read_structured_file(yaml_path)
+    if not isinstance(loaded, Mapping):
         return TypesRegistryConfig(types={})
-    with open(yaml_path, encoding="utf-8") as f:
-        loaded = yaml.safe_load(f)
-        data: dict[str, dict[str, TypeDefinition]] = loaded if isinstance(loaded, dict) else {}
-    return TypesRegistryConfig(**data)
+    return TypesRegistryConfig.model_validate(dict(loaded))
 
 
 _TYPES_CACHE: set[str] | None = None

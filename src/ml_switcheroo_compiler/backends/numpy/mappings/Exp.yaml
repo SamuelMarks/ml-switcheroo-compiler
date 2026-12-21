@@ -1,6 +1,0 @@
-operation: Exp
-backend: numpy
-target_api: ''
-ast_template: np.exp
-kwarg_map: {}
-dtype_overrides: {}

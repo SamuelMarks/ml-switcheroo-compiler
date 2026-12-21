@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import io
+import json
 import typing
 from pathlib import Path
 from unittest import mock
 from unittest.mock import mock_open, patch
 
 import pytest
-import yaml
 from pytest_mock import MockerFixture
 
 import ml_switcheroo_compiler.backends.edge.wasm_simd.wasm_provider as provider
@@ -94,7 +94,7 @@ def test_wasm_provider_get_cpp_helpers(mocker: MockerFixture) -> None:
 def test_load_yaml() -> None:
     """Test function test_load_yaml."""
     yaml_data = {"templates": {"test": {"body": "code"}}, "js_orchestration": {}, "cpp_helpers": []}
-    with patch("builtins.open", mock_open(read_data=yaml.dump(yaml_data))):
+    with patch("builtins.open", mock_open(read_data=json.dumps(yaml_data))):
         res = load_yaml("test.yaml")
         templates = res["templates"]
         assert isinstance(templates, typing.Mapping)
@@ -136,11 +136,11 @@ def test_load_yaml_dir(monkeypatch: pytest.MonkeyPatch) -> None:
             io.StringIO: Computed output value from `mock_open_impl`.
         """
         if file == "file1.yaml":
-            return io.StringIO(yaml.dump(mock_data1))
+            return io.StringIO(json.dumps(mock_data1))
         elif file == "file2.yaml":
-            return io.StringIO(yaml.dump(mock_data2))
+            return io.StringIO(json.dumps(mock_data2))
         else:
-            return io.StringIO(yaml.dump(mock_data3))
+            return io.StringIO(json.dumps(mock_data3))
 
     with patch("glob.glob", side_effect=mock_glob):
         with patch("pathlib.Path.is_dir", return_value=True):

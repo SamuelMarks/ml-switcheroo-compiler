@@ -6,11 +6,11 @@ import os
 import typing
 from collections.abc import Callable
 
-import yaml
 from ml_switcheroo_ir import AcyclicSortedPhase, AttributeValue, Endo, IRGraph, IRNode
 from ml_switcheroo_ir.schema.custom_ops import COLLECTIVE_OPS_REGISTRY, STATE_OPS_REGISTRY
 from ml_switcheroo_ir.transforms import AcyclicGraphPass, GraphTransformPass, eliminate_dead_nodes, lift_acyclic_pass
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.ir.core import (
     stash_attribute_subgraphs,
     sync_logical_graph_inplace,
@@ -28,8 +28,12 @@ class _GraphOutputsProtocol(typing.Protocol):
 
 
 _CONFIG_PATH = os.path.join(os.path.dirname(__file__), "pass_config", "behavior_descriptors.yaml")
-with open(_CONFIG_PATH, encoding="utf-8") as _f:
-    _config = BehaviorDescriptorsConfig(**yaml.safe_load(_f))
+_raw_descriptors = (
+    read_structured_file(_CONFIG_PATH)
+    if os.path.exists(_CONFIG_PATH)
+    else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/pass_config/behavior_descriptors")
+)
+_config = BehaviorDescriptorsConfig.model_validate(_raw_descriptors)
 SIDE_EFFECT_OPS: set[str] = set(_config.side_effect_ops)
 _PREWARMED_EFFECT_OPS_COUNT: int = len(STATE_OPS_REGISTRY) + len(COLLECTIVE_OPS_REGISTRY)
 

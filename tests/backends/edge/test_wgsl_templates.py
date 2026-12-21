@@ -64,9 +64,12 @@ def test_wgsl_provider_non_dict_fallback() -> None:
     assert get_wgsl_template("test") == {}
 
     # Test when modular_path returns non-dict
-    with patch("os.path.exists", return_value=True):
-        with patch("yaml.safe_load", return_value="not_a_dict"):
-            provider._merge_modular_templates({})
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value="not_a_dict"),
+    ):
+        provider._merge_modular_templates({})
 
     # Test non-yaml files and corrupted template files in modular_dir
     with patch("os.path.exists", side_effect=lambda p: not p.endswith("templates.yaml")):
@@ -90,7 +93,11 @@ def test_wgsl_provider_branches() -> None:
         k1 = wp._load_kernels()
         assert isinstance(k1, dict)
         wp._WGSL_KERNELS.clear()
-        with mock.patch("yaml.safe_load", return_value=[1, 2, 3]):
+        with (
+            mock.patch("os.path.exists", return_value=True),
+            mock.patch("builtins.open", MagicMock()),
+            mock.patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=[1, 2, 3]),
+        ):
             k2 = wp._load_kernels()
             assert isinstance(k2, dict)
         wp._WGSL_KERNELS = {"op_mappings": {"Add": {"template": "add_template"}}}
@@ -114,7 +121,7 @@ def test_wgsl_provider_branches() -> None:
         with (
             mock.patch("os.path.exists", return_value=True),
             mock.patch("builtins.open", mock.mock_open(read_data="[1, 2, 3]")),
-            mock.patch("yaml.safe_load", return_value=[1, 2, 3]),
+            mock.patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=[1, 2, 3]),
         ):
             _load_templates()
             assert isinstance(wp._WGSL_TEMPLATES, dict)
@@ -145,7 +152,7 @@ def test_wgsl_provider_kernels_config_and_global_bindings() -> None:
         with (
             patch("os.path.exists", return_value=True),
             patch("builtins.open", MagicMock()),
-            patch("yaml.safe_load", return_value=mock_base),
+            patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_base),
         ):
             with patch(
                 "ml_switcheroo_compiler.backends.edge.wgsl.wgsl_provider._load_kernels", return_value=mock_kernels
@@ -169,7 +176,7 @@ def test_backends_wgsl_empty_kernels() -> None:
     try:
         wp._WGSL_KERNELS = {}
         with patch("builtins.open", MagicMock()):
-            with patch("yaml.safe_load", return_value="not-a-dict"):
+            with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value="not-a-dict"):
                 conf = wp.get_wgsl_kernels_config()
                 assert conf == {"bindings": {}, "op_mappings": {}, "templates": {}}
     finally:

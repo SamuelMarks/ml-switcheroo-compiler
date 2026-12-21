@@ -1,6 +1,0 @@
-operation: Rfftn
-backend: pytorch
-target_api: custom_op
-ast_template: '{out} = {in0}'
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,4 +1,0 @@
-Float32:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

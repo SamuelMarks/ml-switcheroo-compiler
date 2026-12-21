@@ -1,6 +1,0 @@
-operation: C_
-backend: numpy
-target_api: ''
-ast_template: np.c_
-kwarg_map: {}
-dtype_overrides: {}

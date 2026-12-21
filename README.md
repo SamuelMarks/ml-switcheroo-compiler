@@ -9,7 +9,7 @@
 [![Test Coverage](https://img.shields.io/badge/test_coverage-100%25-brightgreen.svg)](#)
 [![Doc Coverage](https://img.shields.io/badge/doc_coverage-100%25-brightgreen.svg)](#)
 
-The `ml-switcheroo-compiler` (`v0.0.6`, PEP 561 typed via `py.typed`) is the universal hub and core execution engine for the ML Switcheroo ecosystem. Built directly on Tier-1 [`ml-switcheroo-ir`](https://github.com/SamuelMarks/ml-switcheroo-ir) (`v0.0.11`) with zero runtime framework or global `numpy` lock-in, it routes 100% of eager and traced operations through verified `ProvenGraph` witnesses (`interpreter/eager_ir.py`, `tracing/`), and provides parametric ecosystem dialect contracts (`contracts/`), end-to-end Eager/AoT/Grad/23-Backend verification pipelines (`verification/`), a closed 12-variant `CompilerDomainError` ADT, a direct Concrete Syntax Tree (CST) transpiler, composable `jit` and Automatic Differentiation (AD), domain-factored GHC-style backend capability typeclasses with Minimal Complete Definitions (MCDs) and closed `CanonicalOp` ADTs, and a phase-indexed Kleisli `TypedCompilerPass` / capability-driven lowering pipeline to translate machine learning models across Python frameworks and compile them directly for hardware, edge, and browser execution.
+The `ml-switcheroo-compiler` (`v0.0.7`, PEP 561 typed via `py.typed`) is the universal hub and core execution engine for the ML Switcheroo ecosystem. Built directly on Tier-0 [`ml-switcheroo-types`](https://github.com/SamuelMarks/ml-switcheroo-types) (`v0.0.2`), [`ml-ecosystem-snapshots`](https://github.com/SamuelMarks/ml-ecosystem-snapshots) (`v0.0.11`), and Tier-1 [`ml-switcheroo-ir`](https://github.com/SamuelMarks/ml-switcheroo-ir) (`v0.0.12`) with zero runtime framework or global `numpy` lock-in, it routes 100% of eager and traced operations through verified `ProvenGraph` witnesses (`interpreter/eager_ir.py`, `tracing/`), and provides parametric ecosystem dialect contracts (`contracts/`), end-to-end Eager/AoT/Grad/23-Backend verification pipelines (`verification/`), a closed 12-variant `CompilerDomainError` ADT, a direct Concrete Syntax Tree (CST) transpiler, composable `jit` and Automatic Differentiation (AD), domain-factored GHC-style backend capability typeclasses with Minimal Complete Definitions (MCDs) and closed `CanonicalOp` ADTs, and a phase-indexed Kleisli `TypedCompilerPass` / capability-driven lowering pipeline to translate machine learning models across Python frameworks and compile them directly for hardware, edge, and browser execution.
 
 Crucially, this architecture empowers developers to run forward and backward passes directly in the browser for exact shape learning, coordinate peer-to-peer distributed browser training meshes over WebRTC, and empirically benchmark any ML syntax across isolated execution backends.
 
@@ -60,7 +60,7 @@ flowchart TD
     TRACER["<b>Tracer, jit &amp; Autodiff</b><br/>ProxyTensor · TracerSession<br/>trace_callable_to_proven_graph<br/>jvp · vjp · grad · eval_shape"]
 
     FOREIGN["<b>Foreign Graph Ingest</b><br/>ingest_torch_fx (torch.fx)<br/>ingest_jaxpr (jaxpr)<br/>ForeignCall IR nodes"]
-    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.11)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>ml_switcheroo_ir.shapes · PartitionSpec"]
+    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.12)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>ml_switcheroo_ir.shapes · PartitionSpec"]
 
     SHELLS -.->|"Static Source"| CST
     SHELLS -->|"Tensor / Proxy"| DISP
@@ -78,7 +78,7 @@ flowchart TD
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 24, 'rankSpacing': 32, 'wrappingWidth': 285, 'padding': 12}}}%%
 flowchart TD
-    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.11)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>SymInt/Polynomial · PartitionSpec"]
+    IR["<b>Tier-1 Unified IR (ml-switcheroo-ir v0.0.12)</b><br/>LogicalGraph · ProvenGraph[PhaseT]<br/>SymInt/Polynomial · PartitionSpec"]
 
     EVAL["<b>Graph Interpreters &amp; Op ADT</b><br/>evaluate_graph · typeclass_evaluator<br/>Reader EvalEnv · CanonicalOp ADT<br/>assert_never exhaustive dispatch"]
     S1["<b>PassManager (Kleisli) · Stage 1</b><br/>CanonicalizeOpNames · DecomposeNN<br/>Polyfill · Shape/DType · Cast/Broadcast<br/>lift_state · NHWC/NCHW Layout"]
@@ -101,7 +101,7 @@ flowchart TD
     style S3 fill:#9a3412,color:#ffffff,stroke:#fb923c,stroke-width:2px
 ```
 
-- **Tier-1 Unified IR (`ml-switcheroo-ir v0.0.11`):** A strict, framework-agnostic intermediate representation (`LogicalGraph`, `LogicalNode`, cumulative `ProvenGraph[PhaseT]` proof witnesses, `resolve_canonical_op_domain`, `prove_fully_verified`) and symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymInt`, `Polynomial`, `DIMENSION_SEMIRING`) bridged by compiler `ShapeTracker` and `SymbolicConstraintTracker`.
+- **Tier-1 Unified IR (`ml-switcheroo-ir v0.0.12`):** A strict, framework-agnostic intermediate representation (`LogicalGraph`, `LogicalNode`, cumulative `ProvenGraph[PhaseT]` proof witnesses, `resolve_canonical_op_domain`, `prove_fully_verified`) and symbolic shape algebra (`ml_switcheroo_ir.shapes`: `SymInt`, `Polynomial`, `DIMENSION_SEMIRING`) bridged by compiler `ShapeTracker` and `SymbolicConstraintTracker`.
 - **Phase-Indexed Middle-End Optimization:** `PassManager` executes staged `O0`–`O3` pipelines and capability-driven target lowerings as pure Kleisli `TypedCompilerPass` / `Endo[ProvenGraph[AcyclicSortedPhase]]` arrows over frozen `ProvenGraph` snapshots with oscillation rollback (`run_proven`, `run_checked`, `prove_grounded_pipeline`), covering op-name/layout canonicalization (`CanonicalizeOpNamesPass`), capability-driven composite NN decomposition (`DecomposeCompositeNNOpsPass`), polyfill lowering, shape/dtype inference, constant folding, CSE, DCE, control-flow simplification, parallel scan, operator fusion, buffer allocation, loop tiling/unrolling, vectorization, batch norm folding, mixed precision, quantization, and SPMD partitioning.
 - **Python Emission & CST Transpilation:** Emits idiomatic source code for target frameworks or directly rewrites syntax trees across framework dialects.
 - **Hardware & Edge Emission:** Translates computation graphs into CUDA `.cu`, ROCm HIP, Metal MSL, C++17, WGSL compute shaders, WASM SIMD kernels, ONNX models, and StableHLO/MLIR artifacts.
@@ -143,9 +143,9 @@ flowchart TD
     JAX_FAM["<b>Tiers 3–4 · JAX &amp; Data Stack</b><br/>zero-jax · zero-flax · zero-pax<br/>zero-optax · zero-chex<br/>zero-orbax · zero-grain"]
     OOP_FAM["<b>Tiers 3–4 · OOP Framework Shells</b><br/>zero-pytorch · zero-keras<br/>zero-tensorflow · zero-mlx"]
 
-    COMP["<b>Tier 2 · ml-switcheroo-compiler (v0.0.6)</b><br/>Tensor Hierarchy · Dialect Contracts<br/>Eager-via-IR · CompilerDomainError<br/>Tracer · jit · AD · Kleisli PassManager"]
+    COMP["<b>Tier 2 · ml-switcheroo-compiler (v0.0.7)</b><br/>Tensor Hierarchy · Dialect Contracts<br/>Eager-via-IR · CompilerDomainError<br/>Tracer · jit · AD · Kleisli PassManager"]
 
-    IR_SNAP["<b>Tier 1 · Core Foundations</b><br/><b>ml-switcheroo-ir (v0.0.11)</b><br/>LogicalGraph · ProvenGraph · Shapes<br/><b>ml-ecosystem-snapshots (v0.0.9)</b><br/>Static API Schema Grounding"]
+    IR_SNAP["<b>Tiers 0–1 · Core Foundations</b><br/><b>ml-switcheroo-types (v0.0.2)</b><br/><b>ml-switcheroo-ir (v0.0.12)</b><br/>LogicalGraph · ProvenGraph · Shapes<br/><b>ml-ecosystem-snapshots (v0.0.11)</b><br/>Static API Schema &amp; Manifests"]
     BACKENDS["<b>Registered Internal Backends (23)</b><br/><b>Dense (8):</b> numpy · pure_python<br/>pytorch (torch) · jax · mlx<br/>keras · tensorflow · dask<br/><b>Domain (6):</b> cupy · numba<br/>sparse (sparse_coo) · awkward<br/>dpnp · pyarrow_compute<br/><b>Native &amp; Edge (9):</b> cuda · rocm<br/>metal · llvm_cpp · webgpu<br/>edge_wasm_simd · edge_webgl<br/>edge_onnx · edge_stablehlo"]
 
     ZZ -.->|"Parity &amp; Pipeline Tests"| JAX_FAM

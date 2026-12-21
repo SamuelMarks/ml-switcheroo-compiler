@@ -1,6 +1,0 @@
-operation: Polyder
-backend: numpy
-target_api: ''
-ast_template: np.polyder
-kwarg_map: {}
-dtype_overrides: {}

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue
+from ml_switcheroo_types.types import JsonValue
 from pydantic import BaseModel, Field
+
+from ml_switcheroo_compiler._manifests import get_manifest_dict, get_manifest_entry_dict, read_structured_file
 
 
 class FrameworkConfig(BaseModel):
@@ -87,6 +90,33 @@ def _is_callable_op_symbol(symbol: str) -> bool:
     return True
 
 
+def _merge_domain_rule_payload(
+    rdata: JsonValue,
+    ast_to_ir_ops: dict[str, str],
+    ir_to_ast_ops: dict[str, dict[str, list[str]]],
+) -> None:
+    """Merge a parsed domain rule dictionary into `ast_to_ir_ops` and `ir_to_ast_ops`.
+
+    Args:
+        rdata (JsonValue): Parsed domain rule dictionary.
+        ast_to_ir_ops (dict[str, str]): Output map from source AST symbols to IR ops.
+        ir_to_ast_ops (dict[str, dict[str, list[str]]]): Output map from IR ops to framework AST nodes.
+    """
+    if not isinstance(rdata, Mapping):
+        return
+    raw_a2i = rdata.get("ast_to_ir_ops")
+    if isinstance(raw_a2i, Mapping):
+        for sym, op in raw_a2i.items():
+            ast_to_ir_ops[str(sym)] = str(op)
+    raw_i2a = rdata.get("ir_to_ast_ops")
+    if isinstance(raw_i2a, Mapping):
+        for op_k, fw_map in raw_i2a.items():
+            if isinstance(fw_map, Mapping):
+                ir_to_ast_ops[str(op_k)] = {
+                    str(fw): [str(x) for x in chain] for fw, chain in fw_map.items() if isinstance(chain, list)
+                }
+
+
 def _load_domain_manifests(
     ast_to_ir_ops: dict[str, str],
     ir_to_ast_ops: dict[str, dict[str, list[str]]],
@@ -98,49 +128,68 @@ def _load_domain_manifests(
         ir_to_ast_ops (dict[str, dict[str, list[str]]]): Output map from IR ops to framework AST nodes.
     """
     rules_dir: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "transpiler", "rules")
-    if not os.path.isdir(rules_dir):
+    loaded_from_disk = False
+    if os.path.isdir(rules_dir):
+        for fname in sorted(os.listdir(rules_dir)):
+            if not fname.endswith((".yaml", ".json")):
+                continue
+            loaded_from_disk = True
+            fpath: str = os.path.join(rules_dir, fname)
+            try:
+                _merge_domain_rule_payload(read_structured_file(fpath), ast_to_ir_ops, ir_to_ast_ops)
+            except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+                logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    if loaded_from_disk:
         return
+    manifest = get_manifest_dict("transpiler_rules")
+    for key in sorted(manifest):
+        if key.startswith("transpiler/rules/"):
+            _merge_domain_rule_payload(manifest[key], ast_to_ir_ops, ir_to_ast_ops)
 
-    for fname in sorted(os.listdir(rules_dir)):
-        if not fname.endswith(".yaml"):
-            continue
-        fpath: str = os.path.join(rules_dir, fname)
-        try:
-            with open(fpath, encoding="utf-8") as rf:
-                rdata: dict[str, AttributeValue] = yaml.safe_load(rf) or {}
-            if isinstance(rdata, dict):
-                if "ast_to_ir_ops" in rdata and isinstance(rdata["ast_to_ir_ops"], dict):
-                    ast_to_ir_ops.update(rdata["ast_to_ir_ops"])
-                if "ir_to_ast_ops" in rdata and isinstance(rdata["ir_to_ast_ops"], dict):
-                    ir_to_ast_ops.update(rdata["ir_to_ast_ops"])
-        except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError, yaml.YAMLError):
-            logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+
+def _apply_framework_config_payload(fw_name: str, fw_data: JsonValue, frameworks: dict[str, FrameworkConfig]) -> None:
+    """Validate and store a modular framework target configuration if not already populated.
+
+    Args:
+        fw_name (str): Target framework identifier.
+        fw_data (JsonValue): Raw framework configuration payload.
+        frameworks (dict[str, FrameworkConfig]): Framework mapping to populate.
+    """
+    if isinstance(fw_data, Mapping) and fw_name not in frameworks:
+        fw_cfg = TranspilationFrameworkConfig.model_validate(dict(fw_data))
+        fw_cfg.framework_name = fw_name
+        frameworks[fw_name] = fw_cfg
 
 
 def _load_framework_configs(frameworks: dict[str, FrameworkConfig]) -> None:
-    """Load modular framework target configurations from YAML manifests.
+    """Load modular framework target configurations from compiler manifests or disk overrides.
 
     Args:
         frameworks (dict[str, FrameworkConfig]): Framework mapping to populate.
     """
     frameworks_dir: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "frameworks")
-    if not os.path.isdir(frameworks_dir):
+    loaded_from_disk = False
+    if os.path.isdir(frameworks_dir):
+        for fname in sorted(os.listdir(frameworks_dir)):
+            if not fname.endswith((".yaml", ".json")):
+                continue
+            loaded_from_disk = True
+            fw_name = fname.rsplit(".", 1)[0]
+            fpath = os.path.join(frameworks_dir, fname)
+            try:
+                _apply_framework_config_payload(fw_name, read_structured_file(fpath), frameworks)
+            except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+                logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    if loaded_from_disk:
         return
-
-    for fname in sorted(os.listdir(frameworks_dir)):
-        if not fname.endswith(".yaml"):
-            continue
-        fw_name: str = fname[:-5]
-        fpath: str = os.path.join(frameworks_dir, fname)
-        try:
-            with open(fpath, encoding="utf-8") as rf:
-                fw_data: AttributeValue = yaml.safe_load(rf) or {}
-            if isinstance(fw_data, dict) and fw_name not in frameworks:
-                fw_cfg = TranspilationFrameworkConfig.model_validate(fw_data)
-                fw_cfg.framework_name = fw_name
-                frameworks[fw_name] = fw_cfg
-        except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError, yaml.YAMLError):
-            logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    manifest = get_manifest_dict("transpiler_rules")
+    prefix = "rules/frameworks/"
+    for key in sorted(manifest):
+        if key.startswith(prefix):
+            try:
+                _apply_framework_config_payload(key[len(prefix) :], manifest[key], frameworks)
+            except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+                logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
 
 def _load_method_rewrites(syntactic_patterns: SyntacticPatternsConfig) -> None:
@@ -152,36 +201,51 @@ def _load_method_rewrites(syntactic_patterns: SyntacticPatternsConfig) -> None:
     method_rewrites_path: str = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "rules", "method_rewrites.yaml"
     )
-    if not os.path.isfile(method_rewrites_path):
-        return
-
     try:
-        with open(method_rewrites_path, encoding="utf-8") as rf:
-            mdata: AttributeValue = yaml.safe_load(rf) or {}
-        if (
-            isinstance(mdata, dict)
-            and "method_to_function_rewrites" in mdata
-            and isinstance(mdata["method_to_function_rewrites"], list)
-        ):
-            for item in mdata["method_to_function_rewrites"]:
-                syntactic_patterns.method_to_function_rewrites.append(ASTPatternRule.model_validate(item))
+        if os.path.isfile(method_rewrites_path):
+            mdata = read_structured_file(method_rewrites_path)
+        else:
+            mdata = get_manifest_entry_dict("transpiler_rules", "rules/method_rewrites")
+        if isinstance(mdata, Mapping):
+            rewrites = mdata.get("method_to_function_rewrites")
+            if isinstance(rewrites, list):
+                for item in rewrites:
+                    syntactic_patterns.method_to_function_rewrites.append(ASTPatternRule.model_validate(item))
     except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
         logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
 
 
-def load_transpiler_config(yaml_path: str) -> TranspilerConfig:
-    """Load transpiler configuration from YAML file and domain manifests.
+def _is_default_backends_file(path: str, expected_name: str) -> bool:
+    """Check whether `path` points to the bundled `backends/<expected_name>` path when not on disk.
 
     Args:
-        yaml_path (str): Path to the YAML configuration file.
+        path (str): Explicit file path supplied by caller.
+        expected_name (str): Default filename stem with `.yaml` extension.
+
+    Returns:
+        bool: True when the bundled manifest entry should be used.
+    """
+    if os.path.exists(path):
+        return False
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.path.abspath(path) == os.path.join(base_dir, expected_name)
+
+
+def load_transpiler_config(yaml_path: str | None = None) -> TranspilerConfig:
+    """Load transpiler configuration from compiler manifests or an explicit structured file.
+
+    Args:
+        yaml_path (str | None): Optional override path to a transpilation rules file.
 
     Returns:
         TranspilerConfig: The loaded configuration.
     """
-    with open(yaml_path, encoding="utf-8") as f:
-        data: AttributeValue = yaml.safe_load(f) or {}
+    if yaml_path is None or _is_default_backends_file(yaml_path, "transpilation_rules.yaml"):
+        data: JsonValue = get_manifest_entry_dict("transpiler_rules", "transpilation_rules")
+    else:
+        data = read_structured_file(yaml_path)
 
-    if not isinstance(data, dict) or not data:
+    if not isinstance(data, Mapping) or not data:
         return TranspilerConfig(
             frameworks={},
             ast_to_ir_ops={},
@@ -191,30 +255,30 @@ def load_transpiler_config(yaml_path: str) -> TranspilerConfig:
 
     raw_fw = data.get("frameworks", {})
     frameworks: dict[str, FrameworkConfig] = (
-        {str(k): FrameworkConfig.model_validate(v) for k, v in raw_fw.items()} if isinstance(raw_fw, dict) else {}
+        {str(k): FrameworkConfig.model_validate(v) for k, v in raw_fw.items()} if isinstance(raw_fw, Mapping) else {}
     )
     raw_a2i = data.get("ast_to_ir_ops", {})
-    ast_to_ir_ops: dict[str, str] = {str(k): str(v) for k, v in raw_a2i.items()} if isinstance(raw_a2i, dict) else {}
+    ast_to_ir_ops: dict[str, str] = {str(k): str(v) for k, v in raw_a2i.items()} if isinstance(raw_a2i, Mapping) else {}
     raw_i2a = data.get("ir_to_ast_ops", {})
     ir_to_ast_ops: dict[str, dict[str, list[str]]] = (
         {
             str(k): {str(sk): [str(x) for x in sv] for sk, sv in v.items() if isinstance(sv, list)}
             for k, v in raw_i2a.items()
-            if isinstance(v, dict)
+            if isinstance(v, Mapping)
         }
-        if isinstance(raw_i2a, dict)
+        if isinstance(raw_i2a, Mapping)
         else {}
     )
     raw_imp = data.get("import_remappings")
     import_remappings: dict[str, dict[str, str]] = (
-        {str(k): {str(sk): str(sv) for sk, sv in v.items()} for k, v in raw_imp.items() if isinstance(v, dict)}
-        if isinstance(raw_imp, dict)
+        {str(k): {str(sk): str(sv) for sk, sv in v.items()} for k, v in raw_imp.items() if isinstance(v, Mapping)}
+        if isinstance(raw_imp, Mapping)
         else {}
     )
     raw_patterns = data.get("syntactic_patterns", {})
     syntactic_patterns: SyntacticPatternsConfig = (
-        SyntacticPatternsConfig.model_validate(raw_patterns)
-        if isinstance(raw_patterns, dict)
+        SyntacticPatternsConfig.model_validate(dict(raw_patterns))
+        if isinstance(raw_patterns, Mapping)
         else SyntacticPatternsConfig()
     )
 
@@ -342,18 +406,18 @@ class CSTRewriteRulesRootConfig(BaseModel):
 
 
 def load_cst_rewrite_rules(path: str | None = None) -> CSTRewriteRulesConfig:
-    """Load and validate declarative CST rewriting rules from YAML.
+    """Load and validate declarative CST rewriting rules from compiler manifests or an override path.
 
     Args:
-        path (str | None): Optional path to cst_rewrite_rules.yaml.
+        path (str | None): Optional path to a structured CST rewrite rules file.
 
     Returns:
         CSTRewriteRulesConfig: Validated CST rewrite configuration.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cst_rewrite_rules.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    if path is None or _is_default_backends_file(path, "cst_rewrite_rules.yaml"):
+        data: JsonValue = get_manifest_entry_dict("transpiler_rules", "cst_rewrite_rules")
+    else:
+        data = read_structured_file(path)
     root = CSTRewriteRulesRootConfig.model_validate(data)
     return root.cst_rewrite_rules
 
@@ -452,17 +516,17 @@ class ArgumentRewritesRootConfig(BaseModel):
 
 
 def load_argument_rewrites(path: str | None = None) -> ArgumentRewritesConfig:
-    """Load and validate declarative argument rewrite schemas from YAML.
+    """Load and validate declarative argument rewrite schemas from compiler manifests or an override path.
 
     Args:
-        path (str | None): Optional path to argument_rewrites.yaml.
+        path (str | None): Optional path to a structured argument rewrites file.
 
     Returns:
         ArgumentRewritesConfig: Validated argument rewrites configuration.
     """
-    if path is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "argument_rewrites.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    if path is None or _is_default_backends_file(path, "argument_rewrites.yaml"):
+        data: JsonValue = get_manifest_entry_dict("transpiler_rules", "argument_rewrites")
+    else:
+        data = read_structured_file(path)
     root = ArgumentRewritesRootConfig.model_validate(data)
     return root.argument_rewrites

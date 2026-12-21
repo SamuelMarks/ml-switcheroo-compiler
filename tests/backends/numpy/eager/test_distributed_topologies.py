@@ -99,12 +99,13 @@ def _test_numpy_distributed_context_methods_part_1(_state: _TestNumpyDistributed
     Args:
         _state: Shared test state dictionary.
     """
+    import json
+
     import numpy as np
-    import yaml
 
     # Test load yaml config
     with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"topologies": {"ring": {"key": "val"}}}))):
+        with patch("builtins.open", mock_open(read_data=json.dumps({"topologies": {"ring": {"key": "val"}}}))):
             ctx_yaml = TCPDistributedContext()
             assert ctx_yaml.config == {"key": "val"}
 

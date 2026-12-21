@@ -246,10 +246,14 @@ def _test_vectorization_exhaustive_branches_part_1(_state: _TestVectorizationExh
     Args:
         _state: Shared test state dictionary.
     """
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
-    # 1. _load_vmap_rules when safe_load returns dict without "rules" or non-dict
-    with patch("yaml.safe_load", return_value={"no_rules": True}):
+    # 1. _load_vmap_rules when parse_structured_text returns dict without "rules" or non-dict
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"no_rules": True}),
+    ):
         assert _load_vmap_rules() == {}
 
     # 2. vectorize_graph: inp_id in graph.inputs but not in graph.nodes (branch 141->143)

@@ -97,7 +97,7 @@ def test_parallel_scan_detection_and_pass_fallbacks() -> None:
     with (
         patch("os.path.exists", return_value=True),
         patch("builtins.open", mock_open(read_data="['not_a_dict']")),
-        patch("yaml.safe_load", return_value=["not_a_dict"]),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=["not_a_dict"]),
     ):
         assert _load_scan_rules() == {}
 
@@ -123,7 +123,11 @@ def test_parallel_scan_detection_and_pass_fallbacks() -> None:
 
 def test_vectorization_axis_alignment_and_policies() -> None:
     """Verify `vectorize_graph` and `vectorization_pass` across batch axis alignment and reshape policies."""
-    with patch("os.path.exists", return_value=True), patch("yaml.safe_load", return_value={"no_rules_key": 1}):
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"no_rules_key": 1}),
+    ):
         assert _load_vmap_rules() == {}
 
     g_align = IRGraph()
@@ -240,7 +244,10 @@ def test_autodiff_provider_public_vjp_and_jvp_rules() -> None:
     with (
         patch("os.path.exists", side_effect=lambda p: str(p).endswith("LegacyFoundOp.yaml")),
         patch("builtins.open", mock_open(read_data="""LegacyFoundOp:\x0a  vjp: ['$cotangent']\x0a""")),
-        patch("yaml.safe_load", return_value={"LegacyFoundOp": {"vjp": ["$cotangent"]}}),
+        patch(
+            "ml_switcheroo_compiler._manifests.parse_structured_text",
+            return_value={"LegacyFoundOp": {"vjp": ["$cotangent"]}},
+        ),
     ):
         assert get_vjp_from_data("MissingLegacyOp") is None
         legacy_fn = get_vjp_from_data("LegacyFoundOp")
@@ -310,7 +317,7 @@ def test_wgsl_provider_missing_and_malformed_files() -> None:
         with (
             patch("os.path.exists", return_value=True),
             patch("builtins.open", MagicMock()),
-            patch("yaml.safe_load", return_value=["not", "a", "dict"]),
+            patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=["not", "a", "dict"]),
         ):
             _load_templates()
             _load_webgpu_ops()
@@ -320,7 +327,10 @@ def test_wgsl_provider_missing_and_malformed_files() -> None:
         with (
             patch("os.path.exists", return_value=True),
             patch("builtins.open", MagicMock()),
-            patch("yaml.safe_load", return_value={"templates": {}, "js_orchestration": {}, "global_bindings": None}),
+            patch(
+                "ml_switcheroo_compiler._manifests.parse_structured_text",
+                return_value={"templates": {}, "js_orchestration": {}, "global_bindings": None},
+            ),
         ):
             wp._merge_modular_templates(wp._WGSL_TEMPLATES)
             assert "global_bindings" not in wp._WGSL_TEMPLATES

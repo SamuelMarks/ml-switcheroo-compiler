@@ -1,4 +1,0 @@
-Softplus:
-  jvp: Mul($tangent[0], Sigmoid($input[0]))
-  vjp:
-  - Mul($cotangent, Sigmoid($input[0]))

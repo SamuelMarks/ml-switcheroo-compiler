@@ -1,6 +1,0 @@
-operation: ResizeLanczos3
-backend: numpy
-target_api: ''
-ast_template: np_resize({0}, {size}, 'lanczos3', {align_corners})
-kwarg_map: {}
-dtype_overrides: {}

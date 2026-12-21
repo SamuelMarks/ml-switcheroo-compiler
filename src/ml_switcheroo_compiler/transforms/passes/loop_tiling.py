@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import typing
+from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.backends.registry import get_active_backend
 from ml_switcheroo_compiler.core.errors import describe_callable_name
 
@@ -27,17 +28,16 @@ class _NamedBackendProtocol(typing.Protocol):
 
 
 def _load_heuristics() -> dict[str, AttributeValue]:
-    """Load optimization heuristics.
+    """Load optimization heuristics from compiler manifests or disk override.
 
     Returns:
         dict[str, AttributeValue]: The loaded heuristics.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "cost_models.yaml")
     if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            res = yaml.safe_load(f)
-            return res if res else {}
-    return {}
+        res = read_structured_file(yaml_path)
+        return dict(to_bounded_json_dict(res)) if isinstance(res, Mapping) else {}
+    return dict(to_bounded_json_dict(get_manifest_entry_dict("passes_and_fusion", "transforms/passes/cost_models")))
 
 
 def _get_tiling_config() -> dict[str, AttributeValue]:

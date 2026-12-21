@@ -1,6 +1,0 @@
-operation: Ediff1d
-backend: dask
-target_api: da.ediff1d
-ast_template: '{out} = da.ediff1d({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

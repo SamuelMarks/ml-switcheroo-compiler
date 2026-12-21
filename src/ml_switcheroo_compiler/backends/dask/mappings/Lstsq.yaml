@@ -1,6 +1,0 @@
-operation: Lstsq
-backend: dask
-target_api: da.linalg.lstsq
-ast_template: '{out} = da.linalg.lstsq({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

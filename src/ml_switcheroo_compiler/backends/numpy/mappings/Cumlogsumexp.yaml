@@ -1,6 +1,0 @@
-operation: Cumlogsumexp
-backend: numpy
-target_api: ''
-ast_template: np.logaddexp.accumulate
-kwarg_map: {}
-dtype_overrides: {}

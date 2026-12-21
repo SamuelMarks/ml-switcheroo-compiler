@@ -1,6 +1,0 @@
-GroupNorm:
-  jvp: Mul($tangent[0], Div($input[1], Sqrt(Add(Variance($input[0]), Constant(1e-5)))))
-  vjp:
-  - Mul($cotangent, Div($input[1], Sqrt(Add(Variance($input[0]), Constant(1e-5)))))
-  - ReduceSum(Mul($cotangent, Sub($input[0], Mean($input[0]))))
-  - ReduceSum($cotangent)

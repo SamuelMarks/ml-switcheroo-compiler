@@ -1,8 +1,6 @@
-"""DType enums for the ml-switcheroo compiler."""
+"""DType enums and algebraic witnesses for the ml-switcheroo compiler, unified onto Tier-0 `ml_switcheroo_types`."""
 
 from __future__ import annotations
-
-from enum import Enum
 
 from ml_switcheroo_ir import (
     Codec,
@@ -17,138 +15,26 @@ from ml_switcheroo_ir import (
     PythonExprEmit,
     Result,
 )
+from ml_switcheroo_types.types import (
+    DTYPE_COMPLEX_FLOATING,
+    DTYPE_EQ,
+    DTYPE_FLOATING,
+    DTYPE_GENERIC,
+    DTYPE_HASH,
+    DTYPE_INEXACT,
+    DTYPE_INTEGER,
+    DTYPE_NUMBER,
+    DTYPE_ORD,
+    DTYPE_PRETTY,
+    DTYPE_PYTHON_EMIT,
+    DTYPE_SIGNED_INTEGER,
+    DTYPE_STR_CODEC,
+    DTYPE_UNSIGNED_INTEGER,
+    DType,
+    QuantDType,
+)
 
 from ml_switcheroo_compiler.core.errors import DTypeValidationError as DTypeValidationError
-
-_DTYPE_ALIASES: dict[str, str] = {
-    "f64": "float64",
-    "double": "float64",
-    "f32": "float32",
-    "single": "float32",
-    "float": "float32",
-    "f16": "float16",
-    "half": "float16",
-    "bf16": "bfloat16",
-    "i64": "int64",
-    "long": "int64",
-    "int": "int64",
-    "i32": "int32",
-    "i16": "int16",
-    "short": "int16",
-    "i8": "int8",
-    "i4": "int4",
-    "i2": "int2",
-    "u64": "uint64",
-    "u32": "uint32",
-    "u16": "uint16",
-    "u8": "uint8",
-    "byte": "uint8",
-    "u4": "uint4",
-    "c64": "complex64",
-    "csingle": "complex64",
-    "c128": "complex128",
-    "cdouble": "complex128",
-    "complex": "complex128",
-    "bool_": "bool",
-    "boolean": "bool",
-    "str": "string",
-}
-
-
-class DType(str, Enum):
-    """Canonical tensor element data types across ML frameworks and hardware dialects.
-
-    Supports both lowercase canonical identifiers (e.g. ``DType.float32``) and
-    PascalCase aliases (e.g. ``DType.Float32``) natively as enum members.
-    """
-
-    float64 = "float64"
-    float32 = "float32"
-    float16 = "float16"
-    bfloat16 = "bfloat16"
-    float8_e4m3b11fnuz = "float8_e4m3b11fnuz"
-    float8_e4m3fn = "float8_e4m3fn"
-    fp8_e4m3fn = "fp8_e4m3fn"
-    float8_e4m3fnuz = "fp8_e4m3fnuz"
-    fp8_e4m3fnuz = "fp8_e4m3fnuz"
-    float8_e5m2 = "float8_e5m2"
-    fp8_e5m2 = "fp8_e5m2"
-    float8_e5m2fnuz = "fp8_e5m2fnuz"
-    fp8_e5m2fnuz = "fp8_e5m2fnuz"
-    complex64 = "complex64"
-    complex128 = "complex128"
-    int64 = "int64"
-    int32 = "int32"
-    int16 = "int16"
-    int8 = "int8"
-    int4 = "int4"
-    int2 = "int2"
-    uint64 = "uint64"
-    uint32 = "uint32"
-    uint16 = "uint16"
-    uint8 = "uint8"
-    uint4 = "uint4"
-    qint8 = "qint8"
-    quint8 = "quint8"
-    qint4 = "qint4"
-    bool = "bool"
-    string = "string"
-    object_ = "object"
-
-    # PascalCase canonical aliases
-    Float64 = "float64"
-    Float32 = "float32"
-    Float16 = "float16"
-    BFloat16 = "bfloat16"
-    Float8E4M3B11FNUZ = "float8_e4m3b11fnuz"
-    Float8E4M3FN = "float8_e4m3fn"
-    Float8E4M3FNUZ = "fp8_e4m3fnuz"
-    Float8E5M2 = "float8_e5m2"
-    Float8E5M2FNUZ = "fp8_e5m2fnuz"
-    Complex64 = "complex64"
-    Complex128 = "complex128"
-    Int64 = "int64"
-    Int32 = "int32"
-    Int16 = "int16"
-    Int8 = "int8"
-    Int4 = "int4"
-    UInt64 = "uint64"
-    UInt32 = "uint32"
-    UInt16 = "uint16"
-    UInt8 = "uint8"
-    UInt4 = "uint4"
-    Bool = "bool"
-    String = "string"
-    Object = "object"
-
-    @classmethod
-    def from_str(cls, val: str) -> DType:
-        """Parse a string or framework-specific name into a canonical ``DType``.
-
-        Args:
-            val (str): String representation of the data type (case-insensitive).
-
-        Returns:
-            DType: Corresponding canonical ``DType`` enum member.
-
-        Raises:
-            ValueError: If ``val`` cannot be resolved to a known ``DType``.
-        """
-        clean = val.strip().lower().split(".")[-1]
-        mapped = _DTYPE_ALIASES.get(clean, clean)
-        for member in cls:
-            if member.value == mapped or member.name.lower() == clean:
-                return member
-        raise ValueError(f"Unknown or unsupported DType representation: {val!r}")
-
-
-class QuantDType(Enum):
-    """Quantized data types supported by the compiler."""
-
-    QInt8 = "qint8"
-    QUInt8 = "quint8"
-    QInt4 = "qint4"
-
 
 # Type aliases
 bfloat16 = DType.BFloat16
@@ -175,7 +61,7 @@ float_ = DType.Float64
 complex_ = DType.Complex128
 object_ = DType.Object
 
-# Type categories
+# Type categories (backwards-compatible aliases to Tier-0 category tuples)
 floating = (
     DType.Float64,
     DType.Float32,
@@ -187,10 +73,10 @@ floating = (
     DType.Float8E5M2,
     DType.Float8E5M2FNUZ,
 )
-complexfloating = (DType.Complex64, DType.Complex128)
+complexfloating = DTYPE_COMPLEX_FLOATING
 inexact = floating + complexfloating
 signedinteger = (DType.Int64, DType.Int32, DType.Int16, DType.Int8, DType.Int4)
-unsignedinteger = (DType.UInt64, DType.UInt32, DType.UInt16, DType.UInt8, DType.UInt4)
+unsignedinteger = DTYPE_UNSIGNED_INTEGER
 integer = signedinteger + unsignedinteger
 number = inexact + integer
 generic = number + (DType.Bool, DType.String, DType.Object)
@@ -254,8 +140,6 @@ def check_dtype_for_op(op_name: str, dtype: DType | str) -> None:
     Raises:
         DTypeValidationError: If the data type is incompatible with the operation.
     """
-    valid: bool
-    err: str | None
     valid, err = validate_dtype_for_op(op_name, dtype)
     if not valid:
         raise DTypeValidationError(err or f"Invalid dtype '{dtype}' for op '{op_name}'")
@@ -272,13 +156,48 @@ def parse_dtype_result(val: DType | str) -> Result[DTypeValidationError, DType]:
     """
     if isinstance(val, DType):
         return Ok(val)
+    clean = val.strip().lower().split(".")[-1]
+    if clean == "int":
+        return Ok(DType.int64)
     try:
         return Ok(DType.from_str(val))
     except ValueError as exc:
         return Err(DTypeValidationError(str(exc)))
 
 
-_DTYPE_CANONICAL_ORDER: tuple[DType, ...] = tuple(DType)
+_PREFERRED_DTYPE_ORDER: tuple[DType, ...] = (
+    DType.float64,
+    DType.float32,
+    DType.float16,
+    DType.bfloat16,
+    DType.float8_e4m3b11fnuz,
+    DType.float8_e4m3fn,
+    DType.float8_e4m3fnuz,
+    DType.float8_e5m2,
+    DType.float8_e5m2fnuz,
+    DType.complex64,
+    DType.complex128,
+    DType.int64,
+    DType.int32,
+    DType.int16,
+    DType.int8,
+    DType.int4,
+    DType.int2,
+    DType.uint64,
+    DType.uint32,
+    DType.uint16,
+    DType.uint8,
+    DType.uint4,
+    DType.qint8,
+    DType.quint8,
+    DType.qint4,
+    DType.bool,
+    DType.string,
+    DType.object_,
+)
+_DTYPE_CANONICAL_ORDER: tuple[DType, ...] = _PREFERRED_DTYPE_ORDER + tuple(
+    dt for dt in DType if dt not in _PREFERRED_DTYPE_ORDER
+)
 _DTYPE_RANK_MAP: dict[DType, int] = {dt: idx for idx, dt in enumerate(_DTYPE_CANONICAL_ORDER)}
 
 
@@ -338,18 +257,75 @@ def _decode_dtype_wire(wire: str) -> Result[CodecError, DType]:
     return Ok(parsed.value)
 
 
-COMPILER_DTYPE_EQ: Eq[DType] = Eq(eq=lambda a, b: a == b)
-COMPILER_DTYPE_HASH: HashableWitness[DType] = HashableWitness(
-    eq_witness=COMPILER_DTYPE_EQ,
-    hash_value=lambda dt: hash(dt.value),
-)
+COMPILER_DTYPE_EQ: Eq[DType] = DTYPE_EQ
+COMPILER_DTYPE_HASH: HashableWitness[DType] = DTYPE_HASH
 COMPILER_DTYPE_ORD: Ord[DType] = Ord(
     eq_witness=COMPILER_DTYPE_EQ,
     compare=_compare_dtypes,
 )
-COMPILER_DTYPE_PRETTY: Pretty[DType] = Pretty(render=lambda dt: dt.value)
+COMPILER_DTYPE_PRETTY: Pretty[DType] = DTYPE_PRETTY
 COMPILER_DTYPE_PYTHON_EMIT: PythonExprEmit[DType] = PythonExprEmit(emit_python=_emit_dtype_python_expr)
 COMPILER_DTYPE_STR_CODEC: Codec[str, DType] = Codec(
     encode=lambda dt: dt.value,
     decode=_decode_dtype_wire,
 )
+
+__all__ = [
+    "COMPILER_DTYPE_EQ",
+    "COMPILER_DTYPE_HASH",
+    "COMPILER_DTYPE_ORD",
+    "COMPILER_DTYPE_PRETTY",
+    "COMPILER_DTYPE_PYTHON_EMIT",
+    "COMPILER_DTYPE_STR_CODEC",
+    "DTYPE_COMPLEX_FLOATING",
+    "DTYPE_EQ",
+    "DTYPE_FLOATING",
+    "DTYPE_GENERIC",
+    "DTYPE_HASH",
+    "DTYPE_INEXACT",
+    "DTYPE_INTEGER",
+    "DTYPE_NUMBER",
+    "DTYPE_ORD",
+    "DTYPE_PRETTY",
+    "DTYPE_PYTHON_EMIT",
+    "DTYPE_SIGNED_INTEGER",
+    "DTYPE_STR_CODEC",
+    "DTYPE_UNSIGNED_INTEGER",
+    "DType",
+    "DTypeValidationError",
+    "QuantDType",
+    "bfloat16",
+    "bool_",
+    "cdouble",
+    "check_dtype_for_op",
+    "complex_",
+    "complexfloating",
+    "csingle",
+    "double",
+    "float16",
+    "float64",
+    "float8_e4m3b11fnuz",
+    "float8_e4m3fn",
+    "float8_e4m3fnuz",
+    "float8_e5m2",
+    "float8_e5m2fnuz",
+    "float_",
+    "floating",
+    "generic",
+    "inexact",
+    "int16",
+    "int4",
+    "int8",
+    "int_",
+    "integer",
+    "number",
+    "object_",
+    "parse_dtype_result",
+    "signedinteger",
+    "single",
+    "uint16",
+    "uint32",
+    "uint64",
+    "unsignedinteger",
+    "validate_dtype_for_op",
+]

@@ -1,6 +1,0 @@
-operation: Nanmax
-backend: cupy
-target_api: cp.nanmax
-ast_template: '{out} = cp.nanmax({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

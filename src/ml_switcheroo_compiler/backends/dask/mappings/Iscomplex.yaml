@@ -1,6 +1,0 @@
-operation: Iscomplex
-backend: dask
-target_api: da.iscomplex
-ast_template: '{out} = da.iscomplex({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

@@ -2,12 +2,72 @@
 
 from __future__ import annotations
 
-from ml_switcheroo_ir import IRGraph, IRNode
+import os
+from collections.abc import Mapping
 
+from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
+
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.core.dataset import Dataset
 from ml_switcheroo_compiler.core.dtype import DType
 from ml_switcheroo_compiler.ir.core import clone_logical_node
 from ml_switcheroo_compiler.transforms.pass_manager import DAGTopologicalSorter
+
+
+def _load_quantization_rules() -> dict[str, AttributeValue]:
+    """Load declarative quantization rules from compiler manifests or disk override.
+
+    Returns:
+        dict[str, AttributeValue]: Quantization rules dictionary.
+    """
+    yaml_path = os.path.join(os.path.dirname(__file__), "quantization_rules.yaml")
+    if os.path.exists(yaml_path):
+        parsed = read_structured_file(yaml_path)
+        return dict(to_bounded_json_dict(parsed)) if isinstance(parsed, Mapping) else {}
+    return dict(
+        to_bounded_json_dict(get_manifest_entry_dict("passes_and_fusion", "transforms/passes/quantization_rules"))
+    )
+
+
+def _extract_quant_mode_params(
+    rules: Mapping[str, AttributeValue],
+    section: str,
+    symmetric: bool,
+) -> tuple[float, int, int]:
+    """Extract `(q_scale, q_zero_point, bits)` from a quantization rule section (`'PTQ'` or `'QAT'`).
+
+    Args:
+        rules (Mapping[str, AttributeValue]): Loaded quantization rules dictionary.
+        section (str): Top-level rule section (`'PTQ'` or `'QAT'`).
+        symmetric (bool): True for symmetric quantization, False for asymmetric.
+
+    Returns:
+        tuple[float, int, int]: `(q_scale, q_zero_point, bits)` tuple.
+    """
+    sec = rules.get(section)
+    sec_map = sec if isinstance(sec, Mapping) else {}
+    raw_scale = sec_map.get("default_q_scale", 0.1)
+    q_scale = float(raw_scale) if isinstance(raw_scale, (int, float)) else 0.1
+    sub = sec_map.get("symmetric" if symmetric else "asymmetric")
+    sub_map = sub if isinstance(sub, Mapping) else {}
+    raw_zp = sub_map.get("q_zero_point", 0)
+    q_zp = int(raw_zp) if isinstance(raw_zp, (int, float)) else 0
+    raw_bits = sub_map.get("bits", 8)
+    bits = int(raw_bits) if isinstance(raw_bits, (int, float)) else 8
+    return q_scale, q_zp, bits
+
+
+def _extract_lowering_map(rules: Mapping[str, AttributeValue]) -> dict[str, str]:
+    """Extract the `op_type -> quantized_op_type` lowering map from `rules`.
+
+    Args:
+        rules (Mapping[str, AttributeValue]): Loaded quantization rules dictionary.
+
+    Returns:
+        dict[str, str]: Operation lowering map.
+    """
+    raw = rules.get("lowering_map")
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, Mapping) else {}
 
 
 class QuantizationConfig:
@@ -38,16 +98,7 @@ class PTQPass:
         """
         self.config = config
         self.dataset = representative_dataset
-        import os
-
-        import yaml
-
-        yaml_path = os.path.join(os.path.dirname(__file__), "quantization_rules.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.rules = yaml.safe_load(f)
-        else:
-            self.rules = {}
+        self.rules: dict[str, AttributeValue] = _load_quantization_rules()
 
     def __call__(self, graph: IRGraph) -> IRGraph:
         """Lower ops to their integer quantized equivalents.
@@ -61,10 +112,8 @@ class PTQPass:
         optimized = False
         new_nodes = {}
 
-        q_scale = self.rules.get("PTQ", {}).get("default_q_scale", 0.1)
-        sym_rules = self.rules.get("PTQ", {}).get("symmetric" if self.config.symmetric else "asymmetric", {})
-        q_zp = sym_rules.get("q_zero_point", 0)
-        lowering_map = self.rules.get("lowering_map", {})
+        q_scale, q_zp, _ = _extract_quant_mode_params(self.rules, "PTQ", self.config.symmetric)
+        lowering_map = _extract_lowering_map(self.rules)
 
         for node_id, node in graph.nodes.items():
             if node.op_type in lowering_map:
@@ -139,16 +188,7 @@ class QATFakeQuantizePass:
             config (QuantizationConfig): The quantization config.
         """
         self.config = config
-        import os
-
-        import yaml
-
-        yaml_path = os.path.join(os.path.dirname(__file__), "quantization_rules.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.rules = yaml.safe_load(f)
-        else:
-            self.rules = {}
+        self.rules: dict[str, AttributeValue] = _load_quantization_rules()
 
     def __call__(self, graph: IRGraph) -> bool:
         """Insert FakeQuantize nodes for Quantization-Aware Training.
@@ -163,10 +203,7 @@ class QATFakeQuantizePass:
         sorted_nodes = DAGTopologicalSorter.sort(graph)
         new_nodes = dict(graph.nodes)
 
-        q_scale = self.rules.get("QAT", {}).get("default_q_scale", 0.1)
-        sym_rules = self.rules.get("QAT", {}).get("symmetric" if self.config.symmetric else "asymmetric", {})
-        q_zp = sym_rules.get("q_zero_point", 0)
-        bits = sym_rules.get("bits", 8)
+        q_scale, q_zp, bits = _extract_quant_mode_params(self.rules, "QAT", self.config.symmetric)
 
         for node in sorted_nodes:
             if node.op_type in ["MatMul", "Conv2D", "Dot", "ConvGeneralDilated"]:
@@ -209,16 +246,7 @@ class IntegerQuantizationLoweringPass:
             config (QuantizationConfig): The quantization config.
         """
         self.config = config
-        import os
-
-        import yaml
-
-        yaml_path = os.path.join(os.path.dirname(__file__), "quantization_rules.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.rules = yaml.safe_load(f)
-        else:
-            self.rules = {}
+        self.rules: dict[str, AttributeValue] = _load_quantization_rules()
 
     def __call__(self, graph: IRGraph) -> bool:
         """Lower ops to their integer quantized equivalents.
@@ -231,8 +259,9 @@ class IntegerQuantizationLoweringPass:
         """
         modified = False
         new_nodes = {}
-        lowering_map = self.rules.get("lowering_map", {})
-        pass_through = self.rules.get("pass_through_nodes", [])
+        lowering_map = _extract_lowering_map(self.rules)
+        raw_pt = self.rules.get("pass_through_nodes")
+        pass_through = [str(x) for x in raw_pt] if isinstance(raw_pt, (list, tuple)) else []
 
         # First pass: identify fake quant nodes to drop
         fq_replacements = {}
@@ -240,9 +269,7 @@ class IntegerQuantizationLoweringPass:
             if node.op_type in pass_through:
                 fq_replacements[node_id] = node.inputs[0] if node.inputs else None
 
-        q_scale = self.rules.get("PTQ", {}).get("default_q_scale", 0.1)
-        sym_rules = self.rules.get("PTQ", {}).get("symmetric" if self.config.symmetric else "asymmetric", {})
-        q_zp = sym_rules.get("q_zero_point", 0)
+        q_scale, q_zp, _ = _extract_quant_mode_params(self.rules, "PTQ", self.config.symmetric)
 
         for node_id, node in graph.nodes.items():
             if node_id in fq_replacements:

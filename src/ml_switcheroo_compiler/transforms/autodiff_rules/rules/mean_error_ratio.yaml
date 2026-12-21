@@ -1,4 +1,0 @@
-mean_error_ratio:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

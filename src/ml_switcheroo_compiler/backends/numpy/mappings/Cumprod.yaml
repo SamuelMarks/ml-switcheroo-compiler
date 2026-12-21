@@ -1,6 +1,0 @@
-operation: Cumprod
-backend: numpy
-target_api: ''
-ast_template: np.cumprod
-kwarg_map: {}
-dtype_overrides: {}

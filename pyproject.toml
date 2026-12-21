@@ -152,8 +152,6 @@ disable_error_code = ["import-untyped"]
 module = [
     "h5py",
     "h5py.*",
-    "yaml",
-    "yaml.*",
     "PIL",
     "PIL.*",
     "cdd",

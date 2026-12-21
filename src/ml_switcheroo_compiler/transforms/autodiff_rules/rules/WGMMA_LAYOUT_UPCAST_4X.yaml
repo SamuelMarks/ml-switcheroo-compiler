@@ -1,4 +1,0 @@
-WGMMA_LAYOUT_UPCAST_4X:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

@@ -217,7 +217,17 @@ def test_snapshot_grounding_engine_corrupted_config(tmp_path: Path) -> None:
 def test_backend_snapshot_targets_hardware_and_edge() -> None:
     """Test that hardware and edge snapshot targets are configured in targets schema."""
     cfg: BackendSnapshotTargetsConfig = load_backend_snapshot_targets()
-    for target_key in ("edge_onnx", "webgpu", "metal", "rocm", "cuda", "edge_stablehlo"):
+    for target_key in (
+        "edge_onnx",
+        "webgpu",
+        "metal",
+        "rocm",
+        "cuda",
+        "edge_stablehlo",
+        "array_api",
+        "nvidia_ptx",
+        "onnxruntime",
+    ):
         assert target_key in cfg.targets
         target = cfg.targets[target_key]
         assert len(target.canonical_roots) > 0
@@ -266,7 +276,7 @@ def test_snapshot_grounding_hardware_and_mlir() -> None:
     assert len(rocm_eps) >= 25
 
     # Available grounded targets
-    for grounded in ("edge_onnx", "webgpu", "metal"):
+    for grounded in ("edge_onnx", "webgpu", "metal", "array_api", "nvidia_ptx", "onnxruntime"):
         target = engine.config.targets[grounded]
         assert target.status == "available"
         assert len(engine.get_valid_endpoints(grounded)) > 0

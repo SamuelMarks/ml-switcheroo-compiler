@@ -1,4 +1,0 @@
-swap_lstm_gates:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

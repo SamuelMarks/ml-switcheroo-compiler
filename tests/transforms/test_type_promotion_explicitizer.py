@@ -74,14 +74,14 @@ def test_type_promotion_lattice_exceptions_and_missing_file() -> None:
     with (
         patch("os.path.exists", return_value=True),
         patch("builtins.open", MagicMock()),
-        patch("yaml.safe_load", return_value=mock_yaml1),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_yaml1),
     ):
         _load_declarative_promotion_lattice()
     mock_yaml2 = {"lattice": {"float32": {"InvalidInnerDType": "float32"}}}
     with (
         patch("os.path.exists", return_value=True),
         patch("builtins.open", MagicMock()),
-        patch("yaml.safe_load", return_value=mock_yaml2),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_yaml2),
     ):
         _load_declarative_promotion_lattice()
     with patch("os.path.exists", return_value=False):

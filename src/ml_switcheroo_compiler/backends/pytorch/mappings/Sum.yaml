@@ -1,6 +1,0 @@
-operation: Sum
-backend: pytorch
-target_api: torch.sum
-ast_template: torch.sum({0}, dim={axis}, keepdim={keepdims})
-kwarg_map: {}
-dtype_overrides: {}

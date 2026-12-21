@@ -367,60 +367,49 @@ def _test_config_models_loaders_part_4(_state: _TestConfigModelsLoadersState) ->
     Args:
         _state: Shared test state dictionary.
     """
-    with pytest.MonkeyPatch.context() as mp:
-        orig_exists = os.path.exists
+    from ml_switcheroo_types.types import JsonValue
 
-        def mock_exists_primary(path: str) -> bool:
-            """Test function mock_exists_primary.
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict as orig_get_entry
+
+    with pytest.MonkeyPatch.context() as mp:
+
+        def mock_get_primary(manifest_name: str, entry_key: str) -> dict[str, JsonValue]:
+            """Skip `standard_workloads` entry.
 
             Args:
-                path: Test parameter `path`.
+                manifest_name (str): Manifest name.
+                entry_key (str): Entry key.
 
             Returns:
-                bool: Computed output value from `mock_exists_primary`.
+                dict[str, JsonValue]: Manifest entry dict.
             """
-            if path.endswith("/standard_workloads.yaml"):
-                return False
-            return orig_exists(path)
+            if entry_key.endswith("/standard_workloads"):
+                return {}
+            return orig_get_entry(manifest_name, entry_key)
 
-        mp.setattr(os.path, "exists", mock_exists_primary)
+        mp.setattr(cfg_models_mod, "get_manifest_entry_dict", mock_get_primary)
         workloads_primary = cfg_models_mod.load_model_workloads()
         assert len(workloads_primary) > 0
 
-        def mock_exists_fallback(path: str) -> bool:
-            """Test function mock_exists_fallback.
+        def mock_get_fallback(manifest_name: str, entry_key: str) -> dict[str, JsonValue]:
+            """Skip `standard_workloads` and `workloads` entries.
 
             Args:
-                path: Test parameter `path`.
+                manifest_name (str): Manifest name.
+                entry_key (str): Entry key.
 
             Returns:
-                bool: Computed output value from `mock_exists_fallback`.
+                dict[str, JsonValue]: Manifest entry dict.
             """
-            if path.endswith("/standard_workloads.yaml") or path.endswith("/workloads.yaml"):
-                return False
-            return orig_exists(path)
+            if entry_key.endswith("/standard_workloads") or entry_key.endswith("/workloads"):
+                return {}
+            return orig_get_entry(manifest_name, entry_key)
 
-        mp.setattr(os.path, "exists", mock_exists_fallback)
+        mp.setattr(cfg_models_mod, "get_manifest_entry_dict", mock_get_fallback)
         workloads_fallback = cfg_models_mod.load_model_workloads()
         assert len(workloads_fallback) > 0
 
-        def mock_exists_none(path: str) -> bool:
-            """Test function mock_exists_none.
-
-            Args:
-                path: Test parameter `path`.
-
-            Returns:
-                bool: Computed output value from `mock_exists_none`.
-            """
-            if any(
-                path.endswith("/" + name)
-                for name in ("standard_workloads.yaml", "workloads.yaml", "model_workloads.yaml")
-            ):
-                return False
-            return orig_exists(path)
-
-        mp.setattr(os.path, "exists", mock_exists_none)
+        mp.setattr(cfg_models_mod, "get_manifest_entry_dict", lambda _m, _k: {})
         with pytest.raises(FileNotFoundError):
             cfg_models_mod.load_model_workloads()
 
@@ -476,22 +465,7 @@ def _test_config_models_loaders_part_6(_state: _TestConfigModelsLoadersState) ->
         _state: Shared test state dictionary.
     """
     with pytest.MonkeyPatch.context() as mp:
-        orig_exists = os.path.exists
-
-        def mock_exists_no_bp(path: str) -> bool:
-            """Test function mock_exists_no_bp.
-
-            Args:
-                path: Test parameter `path`.
-
-            Returns:
-                bool: Computed output value from `mock_exists_no_bp`.
-            """
-            if path.endswith("/backend_profiles.yaml"):
-                return False
-            return orig_exists(path)
-
-        mp.setattr(os.path, "exists", mock_exists_no_bp)
+        mp.setattr(cfg_models_mod, "get_manifest_entry_dict", lambda _m, _k: {})
         with pytest.raises(FileNotFoundError):
             cfg_models_mod.load_backend_profiles_manifest(None)
 

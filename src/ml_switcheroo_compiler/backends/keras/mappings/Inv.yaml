@@ -1,6 +1,0 @@
-operation: Inv
-backend: keras
-target_api: keras_ops.inv
-ast_template: '{out} = keras_ops.inv({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

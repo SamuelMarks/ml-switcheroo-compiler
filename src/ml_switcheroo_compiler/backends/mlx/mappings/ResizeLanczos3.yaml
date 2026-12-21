@@ -1,6 +1,0 @@
-operation: ResizeLanczos3
-backend: mlx
-target_api: ''
-ast_template: mlx_resize_lanczos3({0})
-kwarg_map: {}
-dtype_overrides: {}

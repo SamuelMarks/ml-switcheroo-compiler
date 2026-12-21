@@ -1,6 +1,0 @@
-operation: Ifft
-backend: pytorch
-target_api: custom_op
-ast_template: torch.fft.ifft({0}, n={n}, dim={axis})
-kwarg_map: {}
-dtype_overrides: {}

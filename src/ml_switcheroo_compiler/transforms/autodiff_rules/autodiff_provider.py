@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
 
@@ -350,32 +350,25 @@ def _get_autodiff_manifest() -> AutodiffRulesManifestModel | None:
     if _MANIFEST_MODEL_CACHE is not None:
         return _MANIFEST_MODEL_CACHE
 
-    import os
-
-    import yaml
-
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
     from ml_switcheroo_compiler.grad.config_models import AutodiffRulesManifestModel
 
-    rules_dir = os.path.dirname(__file__)
-    jvp_path = os.path.join(rules_dir, "jvp_rules.yaml")
-    vjp_path = os.path.join(rules_dir, "vjp_rules.yaml")
-    if os.path.exists(jvp_path) and os.path.exists(vjp_path):
-        try:
-            with open(jvp_path, encoding="utf-8") as f:
-                jvp_data = yaml.safe_load(f) or {}
-            with open(vjp_path, encoding="utf-8") as f:
-                vjp_data = yaml.safe_load(f) or {}
+    try:
+        domain_files = get_manifest_entry_dict("autodiff_rules", "domain_files")
+        jvp_data = domain_files.get("jvp_rules")
+        vjp_data = domain_files.get("vjp_rules")
+        if isinstance(jvp_data, dict) and isinstance(vjp_data, dict):
             _MANIFEST_MODEL_CACHE = AutodiffRulesManifestModel.model_validate(
                 {"jvp_rules": jvp_data, "vjp_rules": vjp_data}
             )
             return _MANIFEST_MODEL_CACHE
-        except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
-            logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+        logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
     return None
 
 
 def _get_modular_rules() -> dict[str, dict[str, AttributeValue]]:
-    """Load and cache modular derivative YAML schemas.
+    """Load and cache modular derivative schemas from `ml_ecosystem_snapshots.compiler_manifests`.
 
     Returns:
         dict[str, dict[str, AttributeValue]]: Dictionary containing parsed jvp_rules and vjp_rules.
@@ -384,30 +377,27 @@ def _get_modular_rules() -> dict[str, dict[str, AttributeValue]]:
     if _MODULAR_RULES_CACHE is not None:
         return _MODULAR_RULES_CACHE
 
-    import os
-
-    import yaml
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict
 
     combined: dict[str, dict[str, AttributeValue]] = {"jvp_rules": {}, "vjp_rules": {}}
-    dir_path = os.path.dirname(__file__)
-    for filename in (
-        "linalg_derivatives.yaml",
-        "nn_derivatives.yaml",
-        "reduction_derivatives.yaml",
-        "math_derivatives.yaml",
-    ):
-        file_path = os.path.join(dir_path, filename)
-        if os.path.exists(file_path):
-            try:
-                with open(file_path, encoding="utf-8") as f:
-                    content = yaml.safe_load(f) or {}
-                if isinstance(content, dict):
-                    if "jvp_rules" in content and isinstance(content["jvp_rules"], dict):
-                        combined["jvp_rules"].update(content["jvp_rules"])
-                    if "vjp_rules" in content and isinstance(content["vjp_rules"], dict):
-                        combined["vjp_rules"].update(content["vjp_rules"])
-            except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
-                logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
+    try:
+        domain_files = get_manifest_entry_dict("autodiff_rules", "domain_files")
+        for stem in (
+            "linalg_derivatives",
+            "nn_derivatives",
+            "reduction_derivatives",
+            "math_derivatives",
+        ):
+            content = domain_files.get(stem)
+            if isinstance(content, dict):
+                jvp_sec = content.get("jvp_rules")
+                if isinstance(jvp_sec, dict):
+                    combined["jvp_rules"].update(jvp_sec)
+                vjp_sec = content.get("vjp_rules")
+                if isinstance(vjp_sec, dict):
+                    combined["vjp_rules"].update(vjp_sec)
+    except (ImportError, AttributeError, TypeError, ValueError, KeyError, RuntimeError, OSError):
+        logging.getLogger(__name__).debug("Ignored exception in %s", __name__)
     _MODULAR_RULES_CACHE = combined
     return combined
 
@@ -509,34 +499,14 @@ def _load_autodiff_rule(op_type: str, rule_type: str) -> dict[str, AttributeValu
     )
 
 
-def _read_yaml_dict(file_path: str) -> dict[str, AttributeValue]:
-    """Read a YAML file and return its contents if it is a dictionary.
-
-    Args:
-        file_path (str): Path to the YAML file.
-
-    Returns:
-        dict[str, AttributeValue]: Parsed dictionary or empty dict if not found or invalid.
-    """
-    import os
-
-    import yaml
-
-    if not os.path.exists(file_path):
-        return {}
-    with open(file_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-    return data if isinstance(data, dict) else {}
-
-
 def _find_candidate_in_dict(
-    data: dict[str, AttributeValue],
+    data: Mapping[str, AttributeValue],
     candidates: tuple[str, ...],
 ) -> dict[str, AttributeValue] | None:
     """Find the first matching candidate key in a dictionary.
 
     Args:
-        data (dict[str, AttributeValue]): Dictionary to search.
+        data (Mapping[str, AttributeValue]): Dictionary to search.
         candidates (tuple[str, ...]): Ordered candidate keys.
 
     Returns:
@@ -549,8 +519,40 @@ def _find_candidate_in_dict(
     return None
 
 
+def _load_rule_from_disk_overrides(
+    base_dir: str,
+    rule_type: str,
+    candidates: tuple[str, ...],
+) -> dict[str, AttributeValue] | None:
+    """Search explicit disk override rule files for any candidate operation name.
+
+    Args:
+        base_dir (str): Directory containing autodiff rule overrides.
+        rule_type (str): `'vjp'` or `'jvp'`.
+        candidates (tuple[str, ...]): Candidate operation identifier spellings.
+
+    Returns:
+        dict[str, AttributeValue] | None: Matching rule dictionary if an override exists, else `None`.
+    """
+    import os
+
+    from ml_switcheroo_compiler._manifests import read_structured_file
+
+    override_paths = [os.path.join(base_dir, f"{rule_type}_rules.yaml")] + [
+        os.path.join(base_dir, "rules", f"{cand}.yaml") for cand in candidates
+    ]
+    for path in override_paths:
+        if os.path.exists(path):
+            disk_payload = read_structured_file(path)
+            if isinstance(disk_payload, Mapping):
+                found = _find_candidate_in_dict({str(k): v for k, v in disk_payload.items()}, candidates)
+                if found is not None:
+                    return found
+    return None
+
+
 def _load_rule_from_yaml_files(op_type: str, rule_type: str) -> dict[str, AttributeValue] | None:
-    """Load autodiff rule from fallback filesystem YAML files.
+    """Load autodiff rule from disk overrides or `ml_ecosystem_snapshots.compiler_manifests` per-op rules.
 
     Args:
         op_type (str): Name of the operation.
@@ -561,19 +563,28 @@ def _load_rule_from_yaml_files(op_type: str, rule_type: str) -> dict[str, Attrib
     """
     import os
 
-    base_dir = os.path.dirname(__file__)
-    candidates = (op_type, op_type.lower(), op_type.capitalize())
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, get_manifest_nested_dict
 
-    rule_data = _read_yaml_dict(os.path.join(base_dir, f"{rule_type}_rules.yaml"))
+    candidates = (op_type, op_type.lower(), op_type.capitalize())
+    disk_found = _load_rule_from_disk_overrides(os.path.dirname(__file__), rule_type, candidates)
+    if disk_found is not None:
+        return disk_found
+
+    rule_data: dict[str, AttributeValue] = {
+        str(k): v for k, v in get_manifest_nested_dict("autodiff_rules", "domain_files", f"{rule_type}_rules").items()
+    }
     found = _find_candidate_in_dict(rule_data, candidates)
     if found is not None:
         return found
 
+    rules_map = get_manifest_entry_dict("autodiff_rules", "rules")
     for candidate in candidates:
-        cand_data = _read_yaml_dict(os.path.join(base_dir, "rules", f"{candidate}.yaml"))
-        found = _find_candidate_in_dict(cand_data, candidates)
-        if found is not None:
-            return found
+        cand_entry = rules_map.get(candidate)
+        if isinstance(cand_entry, dict):
+            cand_dict: dict[str, AttributeValue] = {str(k): v for k, v in cand_entry.items()}
+            found = _find_candidate_in_dict(cand_dict, candidates)
+            if found is not None:
+                return found
 
     return None
 

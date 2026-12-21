@@ -1,6 +1,0 @@
-operation: Cummax
-backend: numpy
-target_api: ''
-ast_template: np.maximum.accumulate
-kwarg_map: {}
-dtype_overrides: {}

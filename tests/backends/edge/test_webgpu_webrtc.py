@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import io
-import os
+import json
 import typing
 from unittest.mock import mock_open, patch
 
-import pytest
-import yaml
 from ml_switcheroo_ir import IRGraph
 
 import ml_switcheroo_compiler.backends.edge.webgpu_webrtc as webrtc_mod
@@ -50,7 +48,10 @@ def test_webrtc_no_handlers_yaml() -> None:
             },
         }
 
-        with patch("builtins.open", mock_open(read_data=yaml.dump(topology_data))):
+        with (
+            patch("builtins.open", mock_open(read_data=json.dumps(topology_data))),
+            patch("ml_switcheroo_compiler.backends.edge.webgpu_webrtc.get_manifest_nested_dict", return_value={}),
+        ):
             init_str = emit_webrtc_init()
             assert "allreduce: " in init_str
 
@@ -91,9 +92,9 @@ def test_webrtc_with_handlers_yaml() -> None:
                 io.StringIO: Computed output value from `mock_open_file`.
             """
             if "webrtc_topology" in str(path):
-                return io.StringIO(yaml.dump(topology_data))
+                return io.StringIO(json.dumps(topology_data))
             elif "webrtc_collectives" in str(path):
-                return io.StringIO(yaml.dump(handlers_data))
+                return io.StringIO(json.dumps(handlers_data))
             return io.StringIO("")
 
         with patch("builtins.open", side_effect=mock_open_file):
@@ -320,40 +321,11 @@ def test_webgpu_webrtc_emitters() -> None:
     # Unsupported operation returns empty string
     assert webrtc_mod.emit_webrtc_op("UnknownCollective", "local_data", "op_2") == ""
 
-    # Non-existent yaml paths branches
-    with pytest.MonkeyPatch.context() as mp:
-        orig_exists = os.path.exists
-
-        def mock_exists_no_top(path: str) -> bool:
-            """Test function mock_exists_no_top.
-
-            Args:
-                path: Test parameter `path`.
-
-            Returns:
-                bool: Computed output value from `mock_exists_no_top`.
-            """
-            if "webrtc_topology.yaml" in path:
-                return False
-            return orig_exists(path)
-
-        mp.setattr(os.path, "exists", mock_exists_no_top)
+    # Missing topology and missing collectives manifest branches
+    with patch("ml_switcheroo_compiler.backends.edge.webgpu_webrtc.get_manifest_entry_dict", return_value={}):
         assert webrtc_mod.emit_webrtc_init() == ""
         assert webrtc_mod.emit_webrtc_op("AllReduce", "local_data", "op_1") == ""
 
-        def mock_exists_no_col(path: str) -> bool:
-            """Test function mock_exists_no_col.
-
-            Args:
-                path: Test parameter `path`.
-
-            Returns:
-                bool: Computed output value from `mock_exists_no_col`.
-            """
-            if "webrtc_collectives.yaml" in path:
-                return False
-            return orig_exists(path)
-
-        mp.setattr(os.path, "exists", mock_exists_no_col)
+    with patch("ml_switcheroo_compiler.backends.edge.webgpu_webrtc.get_manifest_nested_dict", return_value={}):
         assert len(webrtc_mod.emit_webrtc_init()) > 0
         assert len(webrtc_mod.emit_webrtc_op("AllReduce", "local_data", "op_1")) > 0

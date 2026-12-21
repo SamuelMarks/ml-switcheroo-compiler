@@ -1,6 +1,0 @@
-operation: Polyfit
-backend: numpy
-target_api: ''
-ast_template: np.polyfit
-kwarg_map: {}
-dtype_overrides: {}

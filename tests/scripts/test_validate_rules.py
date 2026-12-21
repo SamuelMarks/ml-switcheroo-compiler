@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import runpy
 import sys
@@ -10,7 +11,6 @@ import typing
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from scripts.validate_rules import main, validate_n_to_m
 
@@ -40,27 +40,27 @@ def test_validate_n_to_m() -> None:
 
         be2_data = {"backend_name": "be2", "operations": {"op_valid": {"ast_template": "something"}}}
 
-        with open(os.path.join(be1_dir, "mappings.yaml"), "w") as f:
-            yaml.dump(be1_data, f)
+        with open(os.path.join(be1_dir, "mappings.yaml"), "w", encoding="utf-8") as f:
+            json.dump(be1_data, f)
 
-        with open(os.path.join(be2_dir, "mappings.yaml"), "w") as f:
-            yaml.dump(be2_data, f)
+        with open(os.path.join(be2_dir, "mappings.yaml"), "w", encoding="utf-8") as f:
+            json.dump(be2_data, f)
 
         single_op_file = os.path.join(be2_dir, "op_single.yaml")
-        with open(single_op_file, "w") as f:
-            yaml.dump({"operation": "op_valid", "backend": "be2", "target_api": "something"}, f)
+        with open(single_op_file, "w", encoding="utf-8") as f:
+            json.dump({"operation": "op_valid", "backend": "be2", "target_api": "something"}, f)
 
         empty_single_op_file = os.path.join(be2_dir, "op_empty.yaml")
-        with open(empty_single_op_file, "w") as f:
-            yaml.dump({"operation": "op_empty", "backend": "be2"}, f)
+        with open(empty_single_op_file, "w", encoding="utf-8") as f:
+            json.dump({"operation": "op_empty", "backend": "be2"}, f)
 
         non_dict_file = os.path.join(be2_dir, "non_dict.yaml")
-        with open(non_dict_file, "w") as f:
-            yaml.dump(["not", "a", "dict"], f)
+        with open(non_dict_file, "w", encoding="utf-8") as f:
+            json.dump(["not", "a", "dict"], f)
 
         non_dict_ops_file = os.path.join(be2_dir, "non_dict_ops.yaml")
-        with open(non_dict_ops_file, "w") as f:
-            yaml.dump({"backend_name": "be2", "operations": ["not_a_dict"]}, f)
+        with open(non_dict_ops_file, "w", encoding="utf-8") as f:
+            json.dump({"backend_name": "be2", "operations": ["not_a_dict"]}, f)
 
         with patch(
             "glob.glob",

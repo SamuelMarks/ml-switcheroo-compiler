@@ -1,6 +1,0 @@
-operation: Atan
-backend: numpy
-target_api: ''
-ast_template: np.arctan
-kwarg_map: {}
-dtype_overrides: {}

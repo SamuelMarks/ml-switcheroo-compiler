@@ -6,9 +6,9 @@ import os
 import typing
 from collections.abc import Mapping
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode, LogicalNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.ir.core import clone_logical_node
 
 
@@ -35,10 +35,9 @@ def _load_config() -> dict[str, AttributeValue]:
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "loop_unrolling.yaml")
     if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            res = yaml.safe_load(f)
-            return res if res else {}
-    return {}
+        parsed = read_structured_file(yaml_path)
+        return dict(to_bounded_json_dict(parsed)) if isinstance(parsed, Mapping) else {}
+    return dict(to_bounded_json_dict(get_manifest_entry_dict("passes_and_fusion", "transforms/passes/loop_unrolling")))
 
 
 def clone_subgraph(graph: IRGraph | _NodesGraphProtocol, prefix: str, id_map: dict[str, str]) -> list[IRNode]:

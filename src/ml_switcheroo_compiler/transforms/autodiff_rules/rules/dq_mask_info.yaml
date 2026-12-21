@@ -1,4 +1,0 @@
-dq_mask_info:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

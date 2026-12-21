@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 from ml_switcheroo_compiler.backends.llvm_cpp.config_models import CppOpConfig, CppTemplateConfig, CppTemplatesConfig
 
@@ -101,9 +101,12 @@ def load_cpp_config() -> CppTemplatesConfig:
     global _CPP_CONFIG
     if _CPP_CONFIG is None:
         file_path: Path = Path(__file__).parent / "cpp_templates.yaml"
-        with open(file_path, encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
-            _CPP_CONFIG = CppTemplatesConfig(**raw)
+        if file_path.exists():
+            parsed = read_structured_file(file_path)
+            raw = dict(parsed) if isinstance(parsed, Mapping) else {}
+        else:
+            raw = get_manifest_entry_dict("hardware_kernels", "llvm_cpp/cpp_templates")
+        _CPP_CONFIG = CppTemplatesConfig.model_validate(raw)
     return _CPP_CONFIG
 
 

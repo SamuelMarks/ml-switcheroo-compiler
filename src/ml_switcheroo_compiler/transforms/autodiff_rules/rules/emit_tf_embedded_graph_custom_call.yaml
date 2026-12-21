@@ -1,4 +1,0 @@
-emit_tf_embedded_graph_custom_call:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

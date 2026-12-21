@@ -1,6 +1,0 @@
-operation: Max
-backend: pytorch
-target_api: torch.max
-ast_template: torch.max({0}, dim={axis}, keepdim={keepdims})
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Eig
-backend: numpy
-target_api: ''
-ast_template: np.linalg.eig
-kwarg_map: {}
-dtype_overrides: {}

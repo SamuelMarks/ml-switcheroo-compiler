@@ -1,6 +1,0 @@
-operation: Sort
-backend: pytorch
-target_api: ''
-ast_template: torch.sort({0}, dim={dimension})
-kwarg_map: {}
-dtype_overrides: {}

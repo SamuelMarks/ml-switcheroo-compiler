@@ -1,4 +1,0 @@
-cumred_reduce_window_impl:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

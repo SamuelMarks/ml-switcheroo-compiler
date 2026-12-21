@@ -1,4 +1,0 @@
-flag_env:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

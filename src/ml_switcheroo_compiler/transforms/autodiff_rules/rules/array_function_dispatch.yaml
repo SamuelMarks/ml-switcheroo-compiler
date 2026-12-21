@@ -1,4 +1,0 @@
-array_function_dispatch:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

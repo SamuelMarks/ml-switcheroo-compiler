@@ -1,6 +1,0 @@
-operation: Atanh
-backend: numpy
-target_api: ''
-ast_template: np.arctanh
-kwarg_map: {}
-dtype_overrides: {}

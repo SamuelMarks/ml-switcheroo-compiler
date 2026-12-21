@@ -70,7 +70,7 @@ def test_export_to_protobuf() -> None:
 
 
 def test_ecosystem_snapshots_v008_proofs_and_identifiers() -> None:
-    """Verify ml-ecosystem-snapshots v0.0.9 ProvenSnapshot, identifier parsers, and Valid/Ok outcomes."""
+    """Verify ml-ecosystem-snapshots v0.0.10 ProvenSnapshot, identifier parsers, and Valid/Ok outcomes."""
     from ml_ecosystem_snapshots import (
         Err,
         Ok,

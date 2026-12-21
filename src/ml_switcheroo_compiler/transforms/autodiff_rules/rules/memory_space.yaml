@@ -1,4 +1,0 @@
-memory_space:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

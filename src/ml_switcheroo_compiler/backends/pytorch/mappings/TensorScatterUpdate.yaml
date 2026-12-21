@@ -1,6 +1,0 @@
-operation: TensorScatterUpdate
-backend: pytorch
-target_api: ''
-ast_template: '{0}.clone().index_put_(tuple({1}.unbind(-1)), {2})'
-kwarg_map: {}
-dtype_overrides: {}

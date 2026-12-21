@@ -1,4 +1,0 @@
-store_tiled_async:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

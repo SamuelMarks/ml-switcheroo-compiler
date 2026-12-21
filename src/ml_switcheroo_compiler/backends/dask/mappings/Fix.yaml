@@ -1,6 +1,0 @@
-operation: Fix
-backend: dask
-target_api: da.fix
-ast_template: '{out} = da.fix({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Moveaxis
-backend: dask
-target_api: da.moveaxis
-ast_template: '{out} = da.moveaxis({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

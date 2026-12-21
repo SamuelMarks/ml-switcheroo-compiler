@@ -1,6 +1,0 @@
-operation: Log
-backend: numpy
-target_api: ''
-ast_template: np.log
-kwarg_map: {}
-dtype_overrides: {}

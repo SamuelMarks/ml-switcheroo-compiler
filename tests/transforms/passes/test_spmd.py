@@ -69,9 +69,8 @@ class DummySharding(PartitionSpec):
 
 def test_get_spmd_rules_yaml_fallback() -> None:
     """Test function test_get_spmd_rules_yaml_fallback."""
+    import json
     from unittest.mock import mock_open, patch
-
-    import yaml
 
     import ml_switcheroo_compiler.transforms.passes.spmd as spmd_mod
     from ml_switcheroo_compiler.transforms.passes.spmd import _get_spmd_rules
@@ -94,7 +93,7 @@ def test_get_spmd_rules_yaml_fallback() -> None:
         return False
 
     with patch.object(Path, "exists", mock_exists):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"fallback": "rule"}))):
+        with patch("builtins.open", mock_open(read_data=json.dumps({"fallback": "rule"}))):
             rules = _get_spmd_rules()
             assert "fallback" in rules
 
@@ -347,7 +346,7 @@ def test_spmd_load_rules_branches() -> None:
         patch("pathlib.Path.exists", return_value=True),
         patch("os.listdir", return_value=["test.txt", "valid.yaml", "invalid.yaml"]),
         patch("builtins.open", mock_open()),
-        patch("yaml.safe_load", side_effect=[{"Add": {}}, ["not a dict"]]),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", side_effect=[{"Add": {}}, ["not a dict"]]),
     ):
         # Test branches 184->183 (test.txt) and 187->183 (invalid.yaml returning a list)
         rules = spmd._get_spmd_rules()

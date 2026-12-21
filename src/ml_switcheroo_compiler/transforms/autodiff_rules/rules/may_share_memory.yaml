@@ -1,4 +1,0 @@
-may_share_memory:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

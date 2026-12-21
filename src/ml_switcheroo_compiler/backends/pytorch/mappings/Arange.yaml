@@ -1,6 +1,0 @@
-operation: Arange
-backend: pytorch
-target_api: ''
-ast_template: torch.arange({0})
-kwarg_map: {}
-dtype_overrides: {}

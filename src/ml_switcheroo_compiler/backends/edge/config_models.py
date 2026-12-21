@@ -409,22 +409,22 @@ class WebrtcCollectivesConfig(BaseModel):
 
 
 def load_webrtc_collectives(path: str | None = None) -> WebrtcCollectivesConfig:
-    """Load and validate WebRTC collective configuration from YAML.
+    """Load and validate WebRTC collective configuration from compiler manifests or an override path.
 
     Args:
-        path (str | None): Optional filepath to webrtc_collectives.yaml.
+        path (str | None): Optional override filepath.
 
     Returns:
         WebrtcCollectivesConfig: Validated WebRTC collectives configuration.
     """
     import os
 
-    import yaml
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "webrtc_collectives.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    if path is not None and os.path.isfile(path):
+        data = read_structured_file(path)
+    else:
+        data = get_manifest_nested_dict("edge_schemas", "edge", "webrtc_collectives")
     return WebrtcCollectivesConfig.model_validate(data)
 
 
@@ -528,19 +528,25 @@ class EdgeControlFlowTemplatesConfig(BaseModel):
     control_flow_templates: dict[str, ControlFlowTemplateConfig] = Field(default_factory=dict)
 
 
-def load_edge_control_flow_templates(path: str) -> EdgeControlFlowTemplatesConfig:
-    """Load and validate edge control flow template configurations.
+def load_edge_control_flow_templates(path: str | None = None) -> EdgeControlFlowTemplatesConfig:
+    """Load and validate edge control flow template configurations from manifests or an override path.
 
     Args:
-        path (str): Filepath to control_flow.yaml.
+        path (str | None): Optional override filepath or target identifier (`'wasm_simd'` or `'wgsl'`).
 
     Returns:
         EdgeControlFlowTemplatesConfig: Validated edge control flow configuration.
     """
-    import yaml
+    import os
 
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
+
+    if path is not None and os.path.isfile(path):
+        data = read_structured_file(path)
+    elif path is not None and "wgsl" in path:
+        data = get_manifest_nested_dict("edge_schemas", "wgsl", "control_flow")
+    else:
+        data = get_manifest_nested_dict("edge_schemas", "wasm_simd", "control_flow")
     return EdgeControlFlowTemplatesConfig.model_validate(data)
 
 
@@ -635,21 +641,22 @@ class BindGroupSchemasConfig(BaseModel):
 
 
 def load_bindgroup_schemas(path: str | None = None) -> BindGroupSchemasConfig:
-    """Load and validate WebGPU bind group schemas from YAML.
+    """Load and validate WebGPU bind group schemas from compiler manifests or an override path.
 
     Args:
-        path (str | None): Custom path to bindgroup_schemas.yaml.
+        path (str | None): Custom override path to bindgroup schemas file.
 
     Returns:
         BindGroupSchemasConfig: Validated bindgroup schema model.
     """
     import os
 
-    import yaml
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 
-    resolved_path = path or os.path.join(os.path.dirname(__file__), "wgsl", "bindgroup_schemas.yaml")
-    with open(resolved_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    if path is not None and os.path.isfile(path):
+        data = read_structured_file(path)
+    else:
+        data = get_manifest_nested_dict("edge_schemas", "wgsl", "bindgroup_schemas")
     return BindGroupSchemasConfig.model_validate(data)
 
 
@@ -704,21 +711,22 @@ class DtypeEmulationConfig(BaseModel):
 
 
 def load_dtype_emulation_config(path: str | None = None) -> DtypeEmulationConfig:
-    """Load and validate double-precision emulation rules from YAML.
+    """Load and validate double-precision emulation rules from compiler manifests or an override path.
 
     Args:
-        path (str | None): Custom path to dtype_emulation.yaml.
+        path (str | None): Custom override path to dtype emulation file.
 
     Returns:
         DtypeEmulationConfig: Validated dtype emulation configuration model.
     """
     import os
 
-    import yaml
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 
-    resolved_path = path or os.path.join(os.path.dirname(__file__), "wgsl", "dtype_emulation.yaml")
-    with open(resolved_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    if path is not None and os.path.isfile(path):
+        data = read_structured_file(path)
+    else:
+        data = get_manifest_nested_dict("edge_schemas", "wgsl", "dtype_emulation")
     return DtypeEmulationConfig.model_validate(data)
 
 

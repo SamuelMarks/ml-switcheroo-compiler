@@ -1,6 +1,0 @@
-operation: Outer
-backend: numpy
-target_api: ''
-ast_template: np.outer({0}, {1})
-kwarg_map: {}
-dtype_overrides: {}

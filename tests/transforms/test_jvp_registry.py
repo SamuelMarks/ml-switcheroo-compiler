@@ -89,10 +89,9 @@ def test_jvp_registry_coverage_brute() -> None:
 
 def test_jvp_registry_full_branches() -> None:
     """Test remaining branch coverage in jvp_registry.py."""
+    import json
     import tempfile
     from unittest.mock import patch
-
-    import yaml
 
     from ml_switcheroo_compiler.transforms.autodiff_rules.jvp_registry import (
         _JVP_REGISTRY,
@@ -139,12 +138,12 @@ def test_jvp_registry_full_branches() -> None:
         rules_none = load_primitive_jvp_rules(path="/nonexistent/path/jvp.yaml")
         assert rules_none == {}
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump(["item1", "item2"], f)
+        json.dump(["item1", "item2"], f)
         temp_list = f.name
     rules_list = load_primitive_jvp_rules(path=temp_list)
     assert rules_list == {}
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump({"op_no_jvp": {"other": 1}, "op_str": "val"}, f)
+        json.dump({"op_no_jvp": {"other": 1}, "op_str": "val"}, f)
         temp_no_jvp = f.name
     rules_no_jvp = load_primitive_jvp_rules(path=temp_no_jvp)
     assert rules_no_jvp == {}

@@ -1,6 +1,0 @@
-operation: StopGradient
-backend: pytorch
-target_api: custom_op
-ast_template: '{0}.detach()'
-kwarg_map: {}
-dtype_overrides: {}

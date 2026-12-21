@@ -9,12 +9,14 @@ from __future__ import annotations
 import ast
 import os
 import typing
+from collections.abc import Mapping
 
 import pydantic
-import yaml
 from ml_switcheroo_ir import CodecError, Invalid, NonEmpty, Valid, Validation
 from ml_switcheroo_ir.typeclasses import nonempty_semigroup, zip_validation3
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, read_structured_file
 from ml_switcheroo_compiler.backends.base_generator import BaseGenerator
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand
 from ml_switcheroo_compiler.backends.mapping_loader import OpMappingSchema
@@ -43,6 +45,7 @@ DENSE_CORE_EAGER_BACKENDS: tuple[str, ...] = (
     "dask",
 )
 _ALLOWED_MAPPING_KEYS: frozenset[str] = frozenset(OpMappingSchema.model_fields.keys())
+_ALLOWED_MANIFEST_MAPPING_KEYS: frozenset[str] = _ALLOWED_MAPPING_KEYS | {"generator_template", "mixin_template"}
 
 
 @typing.runtime_checkable
@@ -304,47 +307,107 @@ def _yaml_codec_fault(fpath: str, actual_desc: str, message: str) -> ArchiveCode
     )
 
 
-def _validate_single_mapping_file_faults(fpath: str) -> list[CompilerDomainError]:
-    """Validate a single curated ``mappings/*.yaml`` file against ``OpMappingSchema``.
+def _validate_mapping_payload_faults(
+    source_label: str,
+    raw: JsonValue,
+    allowed_keys: frozenset[str] = _ALLOWED_MAPPING_KEYS,
+) -> list[CompilerDomainError]:
+    """Validate a single mapping payload dictionary against ``OpMappingSchema``.
 
     Args:
-        fpath (str): Path to a backend YAML mapping file.
+        source_label (str): Source path or manifest label.
+        raw (JsonValue): Parsed mapping payload.
+        allowed_keys (frozenset[str]): Allowed top-level mapping field names.
+
+    Returns:
+        list[CompilerDomainError]: Schema fault list for ``source_label``.
+    """
+    if not isinstance(raw, Mapping):
+        return [
+            _yaml_codec_fault(
+                source_label,
+                "non-dict YAML",
+                f"{source_label}:1: expected YAML mapping dictionary",
+            )
+        ]
+    unknown_keys = sorted(set(str(k) for k in raw) - allowed_keys)
+    if unknown_keys:
+        return [
+            _yaml_codec_fault(
+                source_label,
+                "unknown keys",
+                f"{source_label}:1: unknown OpMappingSchema keys: {', '.join(unknown_keys)}",
+            )
+        ]
+    filtered = {str(k): v for k, v in raw.items() if str(k) in _ALLOWED_MAPPING_KEYS}
+    try:
+        parsed = OpMappingSchema.model_validate(filtered)
+    except pydantic.ValidationError as exc:
+        return [
+            _yaml_codec_fault(
+                source_label,
+                "invalid schema",
+                f"{source_label}:1: invalid OpMappingSchema: {exc.errors()[0]['msg']}",
+            )
+        ]
+    if parsed.operation is not None and not parsed.operation.strip():
+        return [
+            _yaml_codec_fault(
+                source_label,
+                "blank operation",
+                f"{source_label}:1: 'operation' field must not be blank",
+            )
+        ]
+    return []
+
+
+def _validate_single_mapping_file_faults(fpath: str) -> list[CompilerDomainError]:
+    """Validate a single curated ``mappings/*.yaml`` or ``*.json`` file against ``OpMappingSchema``.
+
+    Args:
+        fpath (str): Path to a backend mapping file.
 
     Returns:
         list[CompilerDomainError]: Schema fault list for ``fpath``.
     """
-    with open(fpath, encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
-    if not isinstance(raw, dict):
-        return [_yaml_codec_fault(fpath, "non-dict YAML", f"{fpath}:1: expected YAML mapping dictionary")]
-    unknown_keys = sorted(set(str(k) for k in raw) - _ALLOWED_MAPPING_KEYS)
-    if unknown_keys:
-        return [
-            _yaml_codec_fault(
-                fpath,
-                "unknown keys",
-                f"{fpath}:1: unknown OpMappingSchema keys: {', '.join(unknown_keys)}",
-            )
-        ]
     try:
-        parsed = OpMappingSchema.model_validate(raw)
-    except pydantic.ValidationError as exc:
-        return [
-            _yaml_codec_fault(fpath, "invalid schema", f"{fpath}:1: invalid OpMappingSchema: {exc.errors()[0]['msg']}")
-        ]
-    if parsed.operation is not None and not parsed.operation.strip():
-        return [_yaml_codec_fault(fpath, "blank operation", f"{fpath}:1: 'operation' field must not be blank")]
-    return []
+        raw = read_structured_file(fpath)
+    except ValueError as exc:
+        return [_yaml_codec_fault(fpath, "malformed syntax", f"{fpath}:1: {exc}")]
+    return _validate_mapping_payload_faults(fpath, raw, _ALLOWED_MAPPING_KEYS)
+
+
+def _collect_manifest_mapping_faults() -> list[CompilerDomainError]:
+    """Validate consolidated ``backend_mappings.json`` entries against ``OpMappingSchema``.
+
+    Returns:
+        list[CompilerDomainError]: Collected manifest mapping faults.
+    """
+    faults: list[CompilerDomainError] = []
+    manifest = get_manifest_dict("backend_mappings")
+    for backend_name in sorted(manifest):
+        if backend_name.startswith("_"):
+            continue
+        entry = manifest[backend_name]
+        if not isinstance(entry, Mapping):
+            continue
+        ops = entry.get("operations")
+        if not isinstance(ops, Mapping):
+            continue
+        for op_name in sorted(ops):
+            label = f"backend_mappings:{backend_name}:{op_name}"
+            faults.extend(_validate_mapping_payload_faults(label, ops[op_name], _ALLOWED_MANIFEST_MAPPING_KEYS))
+    return faults
 
 
 def _collect_curated_yaml_faults(backends_dir: str) -> list[CompilerDomainError]:
-    """Collect ``ArchiveCodecFault`` violations across retained curated ``mappings/*.yaml`` files.
+    """Collect ``ArchiveCodecFault`` violations across curated backend mappings.
 
     Args:
         backends_dir (str): Path to ``src/ml_switcheroo_compiler/backends`` or test fixture directory.
 
     Returns:
-        list[CompilerDomainError]: Collected YAML schema faults.
+        list[CompilerDomainError]: Collected mapping schema faults.
     """
     if not os.path.isdir(backends_dir):
         return [
@@ -355,13 +418,17 @@ def _collect_curated_yaml_faults(backends_dir: str) -> list[CompilerDomainError]
             )
         ]
     faults: list[CompilerDomainError] = []
+    found_disk_files = False
     for entry in sorted(os.listdir(backends_dir)):
         mappings_dir = os.path.join(backends_dir, entry, "mappings")
         if not os.path.isdir(mappings_dir):
             continue
         for fname in sorted(os.listdir(mappings_dir)):
-            if fname.endswith(".yaml"):
+            if fname.endswith((".yaml", ".json")):
+                found_disk_files = True
                 faults.extend(_validate_single_mapping_file_faults(os.path.join(mappings_dir, fname)))
+    if not found_disk_files and os.path.abspath(backends_dir) == os.path.abspath(os.path.dirname(__file__)):
+        return _collect_manifest_mapping_faults()
     return faults
 
 

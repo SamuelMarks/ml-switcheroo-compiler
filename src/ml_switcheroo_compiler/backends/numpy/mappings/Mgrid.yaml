@@ -1,6 +1,0 @@
-operation: Mgrid
-backend: numpy
-target_api: ''
-ast_template: np.mgrid
-kwarg_map: {}
-dtype_overrides: {}

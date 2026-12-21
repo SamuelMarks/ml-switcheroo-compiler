@@ -1,6 +1,0 @@
-operation: EditDistance
-backend: tensorflow
-target_api: tf.edit_distance
-ast_template: '{out} = tf.edit_distance({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

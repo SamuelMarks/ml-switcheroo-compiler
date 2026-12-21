@@ -1,6 +1,0 @@
-operation: Diag
-backend: dask
-target_api: da.diag
-ast_template: '{out} = da.diag({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

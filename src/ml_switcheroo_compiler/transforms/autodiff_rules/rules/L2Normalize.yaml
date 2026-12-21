@@ -1,4 +1,0 @@
-L2Normalize:
-  jvp: Div(Sub($tangent[0], Mul($output, ReduceSum(Mul($output, $tangent[0])))), Norm($input[0]))
-  vjp:
-  - Div(Sub($cotangent, Mul($output, ReduceSum(Mul($output, $cotangent)))), Norm($input[0]))

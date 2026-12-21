@@ -1,6 +1,0 @@
-operation: Reshape
-backend: pytorch
-target_api: torch.reshape
-ast_template: torch.reshape({0}, {shape})
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,4 +1,0 @@
-vector_value_sites:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

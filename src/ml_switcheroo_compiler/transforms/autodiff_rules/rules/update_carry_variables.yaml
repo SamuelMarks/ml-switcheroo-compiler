@@ -1,4 +1,0 @@
-update_carry_variables:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

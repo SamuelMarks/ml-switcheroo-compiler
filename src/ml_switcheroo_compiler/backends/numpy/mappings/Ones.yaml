@@ -1,6 +1,0 @@
-operation: Ones
-backend: numpy
-target_api: ''
-ast_template: np.ones
-kwarg_map: {}
-dtype_overrides: {}

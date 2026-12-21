@@ -1,6 +1,0 @@
-operation: Adjoint
-backend: numpy
-target_api: ''
-ast_template: np.swapaxes(np.conjugate({0}), -1, -2)
-kwarg_map: {}
-dtype_overrides: {}

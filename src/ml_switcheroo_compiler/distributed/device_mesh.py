@@ -6,8 +6,7 @@ import os
 import typing
 from collections.abc import Sequence
 
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.distributed.config_models import DeviceMeshYamlConfig
 
 _EqT = typing.TypeVar("_EqT")
@@ -70,13 +69,21 @@ class DeviceMesh:
             KeyError: If mesh name is not found in YAML.
             FileNotFoundError: If yaml_path does not exist.
         """
-        path = yaml_path or os.path.join(os.path.dirname(__file__), "device_mesh.yaml")
-        with open(path, encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f)
+        default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device_mesh.yaml")
+        if yaml_path is None:
+            raw_data = (
+                read_structured_file(default_path)
+                if os.path.exists(default_path)
+                else get_manifest_entry_dict("distributed_topologies", "device_mesh")
+            )
+            source_label = default_path
+        else:
+            raw_data = read_structured_file(yaml_path)
+            source_label = yaml_path
 
         validated = DeviceMeshYamlConfig.model_validate(raw_data)
         if name not in validated.cluster_meshes:
-            raise KeyError(f"Cluster mesh '{name}' not found in {path}")
+            raise KeyError(f"Cluster mesh '{name}' not found in {source_label}")
 
         mesh_cfg = validated.cluster_meshes[name]
         return cls(

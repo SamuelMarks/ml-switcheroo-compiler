@@ -1,6 +1,0 @@
-operation: Asinh
-backend: numpy
-target_api: ''
-ast_template: np.arcsinh
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Allclose
-backend: pytorch
-target_api: ''
-ast_template: torch.allclose({0}, {1}, rtol={rtol}, atol={atol}, equal_nan={equal_nan})
-kwarg_map: {}
-dtype_overrides: {}

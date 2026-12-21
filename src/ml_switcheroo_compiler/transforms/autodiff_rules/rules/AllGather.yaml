@@ -1,4 +1,0 @@
-AllGather:
-  jvp: AllGather($tangent[0])
-  vjp:
-  - ReduceScatter($cotangent)

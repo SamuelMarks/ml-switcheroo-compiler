@@ -1,8 +1,9 @@
 """Linting script to enforce strict third-party dependency and dynamic-import boundaries.
 
 Allowed global third-party dependencies outside tests:
-- ml-switcheroo-ir (ml_switcheroo_ir) [Tier 1 Unified IR]
-- pyyaml (yaml)
+- ml-switcheroo-types (ml_switcheroo_types) [Tier 0 Pure Algebraic Types]
+- ml-ecosystem-snapshots (ml_ecosystem_snapshots) [Tier 1 Snapshots & Compiler Manifests]
+- ml-switcheroo-ir (ml_switcheroo_ir) [Tier 2 Unified IR]
 - pillow (PIL)
 - pydantic
 - cdd / cdd-python
@@ -113,8 +114,10 @@ STDLIB_MODULES: set[str] = set(sys.builtin_module_names) | {
 }
 
 GLOBAL_ALLOWED_THIRD_PARTY: set[str] = {
+    "ml_switcheroo_types",
+    "ml_ecosystem_snapshots",
     "ml_switcheroo_ir",
-    "yaml",
+    "typing_extensions",
     "PIL",
     "pillow",
     "pydantic",

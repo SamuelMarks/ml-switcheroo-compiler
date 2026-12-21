@@ -1,6 +1,0 @@
-operation: Rfft
-backend: numpy
-target_api: ''
-ast_template: np.fft.rfft
-kwarg_map: {}
-dtype_overrides: {}

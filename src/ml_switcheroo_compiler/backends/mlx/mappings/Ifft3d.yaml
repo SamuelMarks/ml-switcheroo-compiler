@@ -1,6 +1,0 @@
-operation: Ifft3d
-backend: mlx
-target_api: '''mx.fft.ifftn({0}, s={s}, axes={axes})'''
-ast_template: '{out} = ''mx.fft.ifftn({0}, s={s}, axes={axes})''({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

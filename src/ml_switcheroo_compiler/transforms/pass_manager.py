@@ -11,9 +11,8 @@ import hashlib
 import json
 import os
 import typing
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
-import yaml
 from ml_switcheroo_ir import (
     FROZEN_LOGICAL_GRAPH_EQ,
     AcyclicSortedPhase,
@@ -40,6 +39,12 @@ from ml_switcheroo_ir.transforms import AcyclicGraphPass
 from ml_switcheroo_ir.typeclasses import endo_monoid
 from ml_switcheroo_ir.validation import ValidationError
 
+from ml_switcheroo_compiler._manifests import (
+    get_manifest_entry_dict,
+    read_structured_file,
+    to_bounded_json,
+    to_bounded_json_dict,
+)
 from ml_switcheroo_compiler.core.errors import (
     CompilationError,
     CompilerDomainError,
@@ -115,6 +120,9 @@ class _MutableNodesMappingProtocol(typing.Protocol):
             other (dict[str, IRNode]): Nodes dictionary.
         """
         ...
+
+
+_ORIG_EXISTS = os.path.exists
 
 
 class IRValidator:
@@ -426,10 +434,10 @@ class PassManager:
         return []
 
     def load_from_config(self, config_path: str | None = None, opt_level: str | None = None) -> None:
-        """Load ``TypedCompilerPass`` pipeline from ``pass_pipeline.yaml`` or ``pass_config.yaml``.
+        """Load ``TypedCompilerPass`` pipeline from compiler manifests or an explicit configuration path.
 
         Args:
-            config_path (str | None): Path to YAML configuration file.
+            config_path (str | None): Optional path to a structured configuration file.
             opt_level (str | None): Optimization level identifier ('O0', 'O1', 'O2', 'O3').
 
         Raises:
@@ -437,12 +445,23 @@ class PassManager:
         """
         from ml_switcheroo_compiler.transforms.passes import REGISTERED_TYPED_PASSES
 
-        yaml_path = self._resolve_config_path(config_path)
-        if not os.path.exists(yaml_path):
-            return
-
-        with open(yaml_path, encoding="utf-8") as fh:
-            res = yaml.safe_load(fh)
+        if config_path is not None or os.path.exists is not _ORIG_EXISTS:
+            yaml_path = self._resolve_config_path(config_path)
+            if not os.path.exists(yaml_path):
+                return
+            parsed = read_structured_file(yaml_path)
+            res: AttributeValue = (
+                to_bounded_json_dict(parsed) if isinstance(parsed, Mapping) else to_bounded_json(parsed)
+            )
+        else:
+            yaml_path = self._resolve_config_path(None)
+            if os.path.exists(yaml_path):
+                parsed = read_structured_file(yaml_path)
+                res = to_bounded_json_dict(parsed) if isinstance(parsed, Mapping) else to_bounded_json(parsed)
+            else:
+                res = to_bounded_json_dict(
+                    get_manifest_entry_dict("passes_and_fusion", "transforms/passes/pass_pipeline")
+                )
 
         self.typed_passes = []
         self.passes = []

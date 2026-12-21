@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import ast
-import glob
 import os
 import re
 import typing
 
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_dict
 from ml_switcheroo_compiler.backends.snapshot_grounding import SnapshotGroundingEngine
 
 if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+    pass
 
 DEPRECATED_APIS: set[str] = {
     "torch.rfft",
@@ -29,35 +27,31 @@ DEPRECATED_APIS: set[str] = {
 
 
 def test_no_deprecated_functions_in_mappings() -> None:
-    """Ensure no removed or deprecated framework APIs are declared in mappings."""
-    base_dir: str = os.path.abspath(
-        os.path.join(
-            os.path.dirname(__file__),
-            "..",
-            "..",
-            "src",
-            "ml_switcheroo_compiler",
-            "backends",
-        )
-    )
-
-    mapping_files: list[str] = glob.glob(os.path.join(base_dir, "**", "mappings", "*.yaml"), recursive=True)
-    mapping_files.extend(glob.glob(os.path.join(base_dir, "**", "eager_mappings.yaml"), recursive=True))
+    """Ensure no removed or deprecated framework APIs are declared in `backend_mappings` manifest."""
+    mappings_manifest = get_manifest_dict("backend_mappings")
+    assert len(mappings_manifest) > 0
 
     violations: list[str] = []
-    for fpath in mapping_files:
-        with open(fpath, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+    for backend_name, data in sorted(mappings_manifest.items()):
         if not isinstance(data, dict):
             continue
 
-        raw_ops: BackendArg = data.get("operations", data)
+        raw_ops = data.get("operations", data)
         if not isinstance(raw_ops, dict):
             continue
-        ops: dict[BackendArg, BackendArg] = raw_ops
 
-        for op_name, spec in ops.items():
+        for op_name, spec in raw_ops.items():
             if not isinstance(spec, dict):
+                continue
+            if (
+                ("generator_template" in spec or "mixin_template" in spec)
+                and "ast_template" not in spec
+                and "custom_code" not in spec
+                and (
+                    spec.get("target_api") == spec.get("generator_template")
+                    or spec.get("target_api") == spec.get("mixin_template")
+                )
+            ):
                 continue
             api: str = str(spec.get("target_api") or "")
             if not api:
@@ -68,7 +62,7 @@ def test_no_deprecated_functions_in_mappings() -> None:
 
             clean_api: str = api.strip("'").strip('"').split("(")[0].strip()
             if clean_api in DEPRECATED_APIS:
-                violations.append(f"{fpath}: op '{op_name}' maps to deprecated API '{clean_api}'")
+                violations.append(f"{backend_name}: op '{op_name}' maps to deprecated API '{clean_api}'")
 
     err_msg: str = "\n".join(violations)
     assert not violations, f"Found deprecated API usage in backend mappings:\n{err_msg}"

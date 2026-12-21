@@ -1,6 +1,0 @@
-operation: Hstack
-backend: keras
-target_api: keras_ops.hstack
-ast_template: '{out} = keras_ops.hstack({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

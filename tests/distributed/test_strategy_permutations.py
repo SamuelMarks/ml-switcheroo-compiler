@@ -12,9 +12,9 @@ if typing.TYPE_CHECKING:
 
 def test_strategy_exhaustive_extra() -> None:
     """Test function test_strategy_exhaustive_extra."""
+    import json
     from unittest.mock import mock_open, patch
 
-    import yaml
     from ml_switcheroo_ir import IRGraph, IRNode
 
     from ml_switcheroo_compiler.distributed.strategy import (
@@ -26,11 +26,11 @@ def test_strategy_exhaustive_extra() -> None:
 
     # Test load yaml
     with patch("os.path.exists", return_value=True):
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"strategies": {"test": "val"}}))):
+        with patch("builtins.open", mock_open(read_data=json.dumps({"strategies": {"test": "val"}}))):
             res = _load_strategy_config()
             assert res == {"test": "val"}
 
-        with patch("builtins.open", mock_open(read_data=yaml.dump({"test2": "val2"}))):
+        with patch("builtins.open", mock_open(read_data=json.dumps({"test2": "val2"}))):
             res2 = _load_webrtc_topology()
             assert res2 == {"test2": "val2"}
 

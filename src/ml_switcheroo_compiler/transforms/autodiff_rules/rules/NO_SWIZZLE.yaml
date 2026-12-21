@@ -1,4 +1,0 @@
-NO_SWIZZLE:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

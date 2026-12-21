@@ -1,6 +1,0 @@
-operation: Convolve
-backend: jax
-target_api: jax.scipy.signal.convolve
-ast_template: '{out} = jax.scipy.signal.convolve({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

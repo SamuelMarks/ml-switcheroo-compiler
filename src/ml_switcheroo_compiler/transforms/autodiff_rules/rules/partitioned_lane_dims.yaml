@@ -1,4 +1,0 @@
-partitioned_lane_dims:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

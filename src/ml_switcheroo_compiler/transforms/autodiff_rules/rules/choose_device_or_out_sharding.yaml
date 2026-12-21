@@ -1,4 +1,0 @@
-choose_device_or_out_sharding:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

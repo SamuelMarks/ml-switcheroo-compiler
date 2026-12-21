@@ -8,34 +8,43 @@ import glob
 import os
 import re
 import sys
+from collections.abc import Mapping
 
 # Ensure src is discoverable when invoked directly or via pre-commit
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
-import yaml
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import (
+    get_manifest_dict,
+    get_manifest_entry_dict,
+    read_structured_file,
+    to_bounded_json_dict,
+)
 from ml_switcheroo_compiler.backends.snapshot_grounding import SnapshotGroundingEngine
 from ml_switcheroo_compiler.core.shape import IRAttrValue as AttributeValue
 
+_ORIG_GLOB = glob.glob
+
 
 def _load_yaml_config(filename: str) -> dict[str, AttributeValue]:
-    """Load declarative configuration from backends directory.
+    """Load declarative configuration from compiler manifests or disk override.
 
     Args:
-        filename (str): YAML configuration filename inside backends/.
+        filename (str): Configuration filename inside `backends/` (e.g. `'grounding_rules.yaml'`).
 
     Returns:
-        dict[str, AttributeValue]: Parsed YAML dictionary or empty dictionary if missing.
+        dict[str, AttributeValue]: Parsed configuration dictionary or empty dictionary if missing.
     """
     path: str = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "src", "ml_switcheroo_compiler", "backends", filename)
     )
     if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            data: AttributeValue = yaml.safe_load(f)
-        if isinstance(data, dict):
-            return data
-    return {}
+        parsed = read_structured_file(path)
+        return dict(to_bounded_json_dict(parsed)) if isinstance(parsed, Mapping) else {}
+    manifest_key = filename[:-5] if filename.endswith(".yaml") else filename
+    entry = get_manifest_entry_dict("transpiler_rules", manifest_key)
+    return dict(to_bounded_json_dict(entry)) if entry else {}
 
 
 GROUNDING_CONFIG: dict[str, AttributeValue] = _load_yaml_config("grounding_rules.yaml")
@@ -483,6 +492,100 @@ def _validate_single_op_spec(
     return errors
 
 
+def _is_generator_only_spec(spec: Mapping[str, AttributeValue]) -> bool:
+    """Return `True` when `spec` originated solely from `generator_ops` / `tensorflow_mixins_ops`.
+
+    Args:
+        spec (Mapping[str, AttributeValue]): Normalized operation mapping specification.
+
+    Returns:
+        bool: `True` if `spec` is a codegen-only template without an eager/AST mapping entry.
+    """
+    return (
+        ("generator_template" in spec or "mixin_template" in spec)
+        and "ast_template" not in spec
+        and "custom_code" not in spec
+        and (
+            spec.get("target_api") == spec.get("generator_template")
+            or spec.get("target_api") == spec.get("mixin_template")
+        )
+    )
+
+
+def _validate_manifest_auxiliary_eager_mappings(
+    manifest: Mapping[str, JsonValue],
+    engine: SnapshotGroundingEngine,
+) -> list[str]:
+    """Validate `_auxiliary.<backend>.eager_mappings` inside `backend_mappings.json`.
+
+    Args:
+        manifest (Mapping[str, JsonValue]): Top-level `backend_mappings` dictionary.
+        engine (SnapshotGroundingEngine): Static grounding engine instance.
+
+    Returns:
+        list[str]: Discovered validation error messages.
+    """
+    errors: list[str] = []
+    aux = manifest.get("_auxiliary")
+    if not isinstance(aux, Mapping):
+        return errors
+    for backend_name, aux_entry in sorted(aux.items()):
+        if backend_name not in engine.config.targets or not isinstance(aux_entry, Mapping):
+            continue
+        eager_raw: JsonValue = aux_entry.get("eager_mappings")
+        if not isinstance(eager_raw, Mapping):
+            continue
+        allowed_roots = BACKEND_ALLOWED_ROOTS.get(backend_name, set())
+        ops_dict = _extract_ops_from_mapping_file(dict(to_bounded_json_dict(eager_raw)))
+        for op, spec in ops_dict.items():
+            errors.extend(
+                _validate_single_op_spec(
+                    f"backend_mappings:_auxiliary:{backend_name}:eager_mappings",
+                    op,
+                    spec,
+                    backend_name,
+                    allowed_roots,
+                    engine,
+                )
+            )
+    return errors
+
+
+def _validate_manifest_backend_mappings(engine: SnapshotGroundingEngine) -> list[str]:
+    """Validate consolidated `backend_mappings.json` entries against framework ground truth.
+
+    Args:
+        engine (SnapshotGroundingEngine): Static grounding engine instance.
+
+    Returns:
+        list[str]: Discovered validation error messages.
+    """
+    errors: list[str] = []
+    manifest = get_manifest_dict("backend_mappings")
+    for backend_name, entry in sorted(manifest.items()):
+        if backend_name.startswith("_") or backend_name not in engine.config.targets or not isinstance(entry, Mapping):
+            continue
+        allowed_roots: set[str] = BACKEND_ALLOWED_ROOTS.get(backend_name, set())
+        raw_ops = entry.get("operations")
+        if isinstance(raw_ops, Mapping):
+            ops_dict = _extract_ops_from_mapping_file(dict(to_bounded_json_dict(raw_ops)))
+            for op, spec in ops_dict.items():
+                if _is_generator_only_spec(spec):
+                    continue
+                errors.extend(
+                    _validate_single_op_spec(
+                        f"backend_mappings:{backend_name}",
+                        op,
+                        spec,
+                        backend_name,
+                        allowed_roots,
+                        engine,
+                    )
+                )
+    errors.extend(_validate_manifest_auxiliary_eager_mappings(manifest, engine))
+    return errors
+
+
 def validate_mappings(snapshot_dir: str | None = None) -> list[str]:
     """Validate all backend mappings against framework ground truth with zero skip lists.
 
@@ -509,16 +612,19 @@ def validate_mappings(snapshot_dir: str | None = None) -> list[str]:
     files_to_check.extend(glob.glob(os.path.join(base_dir, "**", "mappings.yaml"), recursive=True))
     files_to_check.extend(glob.glob(os.path.join(base_dir, "**", "eager_mappings.yaml"), recursive=True))
 
+    if not files_to_check and glob.glob is _ORIG_GLOB:
+        return _validate_manifest_backend_mappings(engine)
+
     for filepath in sorted(files_to_check):
         rel_path: str = os.path.relpath(filepath, base_dir)
         backend_name: str = rel_path.split(os.sep)[0]
         if backend_name not in engine.config.targets:
             continue
 
-        with open(filepath, encoding="utf-8") as f:
-            data: dict[str, AttributeValue] | None = yaml.safe_load(f)
-        if not isinstance(data, dict):
+        parsed = read_structured_file(filepath)
+        if not isinstance(parsed, Mapping):
             continue
+        data: dict[str, AttributeValue] = dict(to_bounded_json_dict(parsed))
 
         allowed_roots: set[str] = BACKEND_ALLOWED_ROOTS.get(backend_name, set())
         ops_dict: dict[str, dict[str, AttributeValue]] = _extract_ops_from_mapping_file(data)

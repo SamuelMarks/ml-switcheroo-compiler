@@ -1,6 +1,0 @@
-operation: Matmul
-backend: numpy
-target_api: ''
-ast_template: np.matmul
-kwarg_map: {}
-dtype_overrides: {}

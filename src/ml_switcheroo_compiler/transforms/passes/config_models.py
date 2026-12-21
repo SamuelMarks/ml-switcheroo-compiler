@@ -279,22 +279,25 @@ class ShapeLearningProtocolConfig(BaseModel):
 
 
 def load_shape_learning_protocol(path: str | None = None) -> ShapeLearningProtocolConfig:
-    """Load shape learning protocol configuration from YAML specification.
+    """Load shape learning protocol configuration from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Path to shape_learning_protocol.yaml file. Defaults to bundled YAML.
+        path (Optional[str]): Optional path to a structured shape learning protocol file.
 
     Returns:
         ShapeLearningProtocolConfig: Validated protocol configuration model.
     """
     import os
 
-    import yaml
+    from ml_switcheroo_types.types import JsonValue
 
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "shape_learning_protocol.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
+
+    default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shape_learning_protocol.yaml")
+    if path is None or (not os.path.exists(path) and os.path.abspath(path) == default_path):
+        data: JsonValue = get_manifest_entry_dict("passes_and_fusion", "transforms/passes/shape_learning_protocol")
+    else:
+        data = read_structured_file(path)
     return ShapeLearningProtocolConfig.model_validate(data)
 
 
@@ -389,22 +392,31 @@ class DeviceMeshPartitioningRootConfig(BaseModel):
 
 
 def load_mesh_partitioning(path: str | None = None) -> DeviceMeshPartitioningConfig:
-    """Load declarative mesh partitioning configuration from YAML.
+    """Load declarative mesh partitioning configuration from compiler manifests or an override path.
 
     Args:
-        path (Optional[str]): Path to mesh_partitioning.yaml file. Defaults to bundled YAML.
+        path (Optional[str]): Optional path to a structured mesh partitioning file.
 
     Returns:
         DeviceMeshPartitioningConfig: Validated partitioning configuration model.
     """
     import os
 
-    import yaml
+    from ml_switcheroo_types.types import JsonValue
 
-    if path is None:
-        path = os.path.join(os.path.dirname(__file__), "spmd_mappings", "mesh_partitioning.yaml")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
+
+    default_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "spmd_mappings",
+        "mesh_partitioning.yaml",
+    )
+    if path is None or (not os.path.exists(path) and os.path.abspath(path) == default_path):
+        data: JsonValue = get_manifest_entry_dict(
+            "passes_and_fusion", "transforms/passes/spmd_mappings/mesh_partitioning"
+        )
+    else:
+        data = read_structured_file(path)
     root = DeviceMeshPartitioningRootConfig.model_validate(data)
     return root.device_mesh_partitioning
 

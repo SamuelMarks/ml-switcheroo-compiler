@@ -6,10 +6,10 @@ import os
 import typing
 from collections.abc import Callable, Sequence
 
-import yaml
 from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, Result
 from pydantic import BaseModel, Field
 
+from ml_switcheroo_compiler._manifests import get_manifest_nested_dict, read_structured_file
 from ml_switcheroo_compiler.core.errors import AutodiffFault, _opt_op_name
 from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary, GraphJvpRuleProtocol
 from ml_switcheroo_compiler.transforms.autodiff_rules.common import (
@@ -63,7 +63,7 @@ def load_primitive_jvp_rules(path: str | None = None) -> dict[str, JVPRuleModel]
     """Load and validate declarative primitive JVP rules via Pydantic model.
 
     Args:
-        path (str | None): Path to primitive JVPs YAML file.
+        path (str | None): Optional custom override path to a primitive JVPs file.
 
     Returns:
         dict[str, JVPRuleModel]: Parsed and validated JVP rule specifications.
@@ -72,18 +72,23 @@ def load_primitive_jvp_rules(path: str | None = None) -> dict[str, JVPRuleModel]
     if _DECLARATIVE_JVP_CACHE is not None and path is None:
         return _DECLARATIVE_JVP_CACHE
 
-    target_path = path or os.path.join(os.path.dirname(__file__), "primitive_jvps.yaml")
-    if not os.path.exists(target_path):
-        target_path = os.path.join(os.path.dirname(__file__), "jvp_rules.yaml")
-
     loaded_rules: dict[str, JVPRuleModel] = {}
-    if os.path.exists(target_path):
-        with open(target_path, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        if isinstance(data, dict):
-            for k, v in data.items():
-                if isinstance(v, dict) and "jvp" in v:
-                    loaded_rules[k] = JVPRuleModel(**v)
+    if path is None:
+        data = get_manifest_nested_dict("autodiff_rules", "domain_files", "primitive_jvps")
+        if not data:
+            data = get_manifest_nested_dict("autodiff_rules", "domain_files", "jvp_rules")
+    elif os.path.exists(path):
+        parsed = read_structured_file(path)
+        data = dict(parsed) if isinstance(parsed, dict) else {}
+    else:
+        data = {}
+
+    for k, v in data.items():
+        if isinstance(v, dict) and "jvp" in v:
+            jvp_val = v.get("jvp")
+            desc_val = v.get("description")
+            if isinstance(jvp_val, str) and (desc_val is None or isinstance(desc_val, str)):
+                loaded_rules[k] = JVPRuleModel(jvp=jvp_val, description=desc_val)
 
     if path is None:
         _DECLARATIVE_JVP_CACHE = loaded_rules

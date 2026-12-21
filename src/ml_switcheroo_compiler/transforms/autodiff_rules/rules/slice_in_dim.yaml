@@ -1,4 +1,0 @@
-slice_in_dim:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

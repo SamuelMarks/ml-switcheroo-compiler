@@ -1,6 +1,0 @@
-operation: MedianFilter
-backend: numpy
-target_api: ''
-ast_template: np_median_filter({0}, {kernel_size}, '{padding}', '{data_format}')
-kwarg_map: {}
-dtype_overrides: {}

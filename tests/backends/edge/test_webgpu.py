@@ -641,35 +641,24 @@ def test_webgpu_webrtc_empty_coverage() -> None:
     import copy
     from unittest.mock import patch
 
-    import yaml
     from ml_switcheroo_ir import IRGraph, IRNode
 
+    from ml_switcheroo_compiler._manifests import get_manifest_nested_dict
     from ml_switcheroo_compiler.backends.edge.webgpu import WebGPUCodeGenerator
 
-    with open("src/ml_switcheroo_compiler/backends/edge/memory_schemas.yaml") as f:
-        real_data: dict[str, dict[str, dict[str, BackendArg]]] = yaml.safe_load(f)
-
+    real_data = get_manifest_nested_dict("edge_schemas", "edge", "memory_schemas")
     mocked_data = copy.deepcopy(real_data)
-    mocked_data["schemas"]["js_orchestration_templates"]["dynamic_resize"] = ""
-
-    orig_safe_load = yaml.safe_load
-
-    def _conditional_safe_load(stream: str | bytes | typing.TextIO | typing.BinaryIO) -> BackendArg:
-        """Test function _conditional_safe_load.
-
-        Args:
-            stream: Test parameter `stream`.
-
-        Returns:
-            BackendArg: Computed output value from `_conditional_safe_load`.
-        """
-        if not isinstance(stream, (str, bytes)) and "memory_schemas" in str(stream.name):
-            return mocked_data
-        loaded: BackendArg = orig_safe_load(stream)
-        return loaded
+    schemas_sub = mocked_data.get("schemas")
+    assert isinstance(schemas_sub, dict)
+    js_tpls = schemas_sub.get("js_orchestration_templates")
+    assert isinstance(js_tpls, dict)
+    js_tpls["dynamic_resize"] = ""
 
     with (
-        patch("yaml.safe_load", side_effect=_conditional_safe_load),
+        patch(
+            "ml_switcheroo_compiler._manifests.get_manifest_nested_dict",
+            return_value=mocked_data,
+        ),
         patch("ml_switcheroo_compiler.backends.edge.webgpu_webrtc.emit_webrtc_init", return_value=""),
         patch("ml_switcheroo_compiler.backends.edge.webgpu_webrtc.emit_webrtc_op", return_value=""),
     ):
@@ -686,6 +675,14 @@ def test_webgpu_webrtc_empty_coverage() -> None:
         gen.sorted_nodes = [in1, n_allreduce]
         res_code = gen.generate()
     assert isinstance(res_code, str)
+
+    with patch(
+        "ml_switcheroo_compiler._manifests.get_manifest_nested_dict",
+        return_value={},
+    ):
+        gen_empty = WebGPUCodeGenerator(g)
+        gen_empty.sorted_nodes = [in1, n_allreduce]
+        assert isinstance(gen_empty.generate(), str)
 
 
 def test_webgpu_force_get_wgsl_for_op_coverage() -> None:

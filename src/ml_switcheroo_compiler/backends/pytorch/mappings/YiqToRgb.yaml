@@ -1,6 +1,0 @@
-operation: YiqToRgb
-backend: pytorch
-target_api: ''
-ast_template: '{0}'
-kwarg_map: {}
-dtype_overrides: {}

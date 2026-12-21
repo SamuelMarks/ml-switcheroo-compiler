@@ -1,6 +1,0 @@
-operation: Take
-backend: keras
-target_api: keras_ops.take
-ast_template: '{out} = keras_ops.take({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

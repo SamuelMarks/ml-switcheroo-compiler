@@ -1,6 +1,0 @@
-operation: ResizeBicubic
-backend: pytorch
-target_api: ''
-ast_template: torch.nn.functional.interpolate({0}, mode='bicubic')
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Less
-backend: numpy
-target_api: ''
-ast_template: np.less
-kwarg_map: {}
-dtype_overrides: {}

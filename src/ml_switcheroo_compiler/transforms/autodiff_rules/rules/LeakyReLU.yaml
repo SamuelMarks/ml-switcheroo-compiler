@@ -1,4 +1,0 @@
-LeakyRelu:
-  jvp: Mul($tangent[0], Where(Greater($input[0], Constant(0.0)), Constant(1.0), Constant(0.01)))
-  vjp:
-  - Mul($cotangent, Where(Greater($input[0], Constant(0.0)), Constant(1.0), Constant(0.01)))

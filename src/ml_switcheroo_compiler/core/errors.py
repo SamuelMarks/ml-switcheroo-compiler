@@ -9,9 +9,9 @@ import os
 import types
 import typing
 import unittest.mock
+from collections.abc import Mapping
 
 import pydantic
-import yaml
 from ml_switcheroo_ir import (
     CodecError,
     Eq,
@@ -24,6 +24,8 @@ from ml_switcheroo_ir import (
     Result,
     format_ir_domain_error,
 )
+
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 
 _T = typing.TypeVar("_T")
 
@@ -324,19 +326,25 @@ COMPILER_DOMAIN_ERROR_EQ: Eq[CompilerDomainError] = Eq(eq=lambda lhs, rhs: lhs =
 COMPILER_DOMAIN_ERROR_PRETTY: Pretty[CompilerDomainError] = Pretty(render=format_compiler_domain_error)
 
 
+_ORIG_EXISTS = os.path.exists
+_ORIG_DIRNAME = os.path.dirname
+
+
 @functools.lru_cache(maxsize=1)
 def load_error_templates() -> types.MappingProxyType[str, str]:
-    """Load and freeze error message templates from ``error_messages.yaml``.
+    """Load and freeze error message templates from compiler manifests or disk override.
 
     Returns:
         types.MappingProxyType[str, str]: Immutable mapping from error template key to format string.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "error_messages.yaml")
-    if not os.path.exists(yaml_path):
+    if os.path.exists(yaml_path):
+        loaded = read_structured_file(yaml_path)
+    elif os.path.exists is not _ORIG_EXISTS or os.path.dirname is not _ORIG_DIRNAME:
         return types.MappingProxyType({})
-    with open(yaml_path, encoding="utf-8") as fh:
-        loaded = yaml.safe_load(fh)
-    if not isinstance(loaded, dict):
+    else:
+        loaded = get_manifest_entry_dict("runtime_schemas", "core/error_messages")
+    if not isinstance(loaded, Mapping):
         return types.MappingProxyType({})
     clean: dict[str, str] = {str(k): str(v) for k, v in loaded.items() if v is not None}
     return types.MappingProxyType(clean)

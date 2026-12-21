@@ -1,4 +1,0 @@
-query_cluster_cancel:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

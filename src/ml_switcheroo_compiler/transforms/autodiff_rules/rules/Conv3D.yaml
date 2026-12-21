@@ -1,5 +1,0 @@
-Conv3D:
-  jvp: Add(Conv3D($tangent[0], $input[1]), Conv3D($input[0], $tangent[1]))
-  vjp:
-  - ConvTranspose3D($cotangent, $input[1])
-  - Conv3D($input[0], $cotangent)

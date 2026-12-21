@@ -1,4 +1,0 @@
-philox_4x32_count:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

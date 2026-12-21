@@ -1,6 +1,0 @@
-operation: Sort
-backend: numpy
-target_api: ''
-ast_template: np.sort
-kwarg_map: {}
-dtype_overrides: {}

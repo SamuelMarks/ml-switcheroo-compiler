@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+
+from ml_switcheroo_types.types import JsonValue
 
 from ml_switcheroo_compiler.core.shape import OpValue
 
@@ -12,6 +14,24 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.distributed.device_mesh import DeviceMesh
 
 _EqT = typing.TypeVar("_EqT")
+
+
+def _spec_entry_to_json(spec_val: Mapping[str, str | list[str | None] | None]) -> JsonValue:
+    """Convert a single serialized sharding spec dictionary into a `JsonValue`.
+
+    Args:
+        spec_val (Mapping[str, str | list[str | None] | None]): Raw spec entry from `LayoutMap.to_dict()`.
+
+    Returns:
+        JsonValue: JSON-compatible dictionary entry.
+    """
+    mesh_name_raw = spec_val.get("mesh_name")
+    mapping_raw = spec_val.get("mesh_mapping")
+    mesh_mapping_json: list[JsonValue] = [item for item in mapping_raw] if isinstance(mapping_raw, list) else []
+    return {
+        "mesh_name": mesh_name_raw if isinstance(mesh_name_raw, str) else None,
+        "mesh_mapping": mesh_mapping_json,
+    }
 
 
 @typing.runtime_checkable
@@ -160,9 +180,21 @@ class LayoutMap:
         Returns:
             str: Valid YAML formatted string.
         """
-        import yaml
+        from ml_switcheroo_compiler._manifests import dump_structured_yaml
 
-        return str(yaml.safe_dump(self.to_dict(), sort_keys=False))
+        raw_dict = self.to_dict()
+        raw_specs = raw_dict.get("specs")
+        spec_items = list(raw_specs.items()) if isinstance(raw_specs, dict) else []
+        specs_payload: dict[str, JsonValue] = {
+            path_key: _spec_entry_to_json(spec_val) for path_key, spec_val in spec_items
+        }
+        dev_mesh_raw = raw_dict.get("device_mesh")
+        payload: dict[str, JsonValue] = {
+            "version": str(raw_dict.get("version", "1.0")),
+            "device_mesh": dev_mesh_raw if isinstance(dev_mesh_raw, str) else None,
+            "specs": specs_payload,
+        }
+        return dump_structured_yaml(payload)
 
     @classmethod
     def from_yaml(cls, yaml_content: str, device_mesh: DeviceMesh | None = None) -> LayoutMap:
@@ -177,17 +209,13 @@ class LayoutMap:
         """
         import os
 
-        import yaml
-
+        from ml_switcheroo_compiler._manifests import parse_structured_text, read_structured_file
         from ml_switcheroo_compiler.distributed.config_models import LayoutMapYamlConfig
 
-        raw_text: str = yaml_content
-        if os.path.isfile(yaml_content):
-            with open(yaml_content, encoding="utf-8") as f:
-                raw_text = f.read()
-
-        parsed = yaml.safe_load(raw_text) or {}
-        validated = LayoutMapYamlConfig.model_validate(parsed)
+        parsed = (
+            read_structured_file(yaml_content) if os.path.isfile(yaml_content) else parse_structured_text(yaml_content)
+        )
+        validated = LayoutMapYamlConfig.model_validate(parsed or {})
 
         layout = cls(device_mesh=device_mesh)
         for path, spec_cfg in validated.specs.items():

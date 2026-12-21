@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import typing
-from enum import Enum
 from types import TracebackType
 
 import pydantic
-from ml_switcheroo_ir import Eq
+from ml_switcheroo_ir import Eq, Ok
+from ml_switcheroo_types.device import (
+    DEVICE_EQ,
+    DEVICE_HASH,
+    DEVICE_ORD,
+    DEVICE_PRETTY,
+    DEVICE_STR_CODEC,
+    DeviceType,
+    parse_device_spec,
+)
+from ml_switcheroo_types.device import (
+    Device as _Tier0Device,
+)
 
 if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.core.shape import IRAttrValue, OpValue
@@ -196,52 +207,77 @@ def _backend_name(backend: OpValue) -> str:
     return describe_callable_name(backend)
 
 
-class DeviceType(Enum):
-    """Enumeration of supported device types."""
-
-    CPU = "cpu"
-    GPU = "gpu"
-    WEBGPU = "webgpu"
-
-
 _CmpDevT = typing.TypeVar("_CmpDevT")
 
 
-class Device(pydantic.BaseModel):
-    """Represents a specific hardware device and index."""
+def _coerce_device_args(device_type: DeviceType | str, index: int) -> tuple[DeviceType, int, str | None]:
+    """Normalize positional `(device_type, index)` arguments into canonical `(DeviceType, int, custom_label)`.
 
-    model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+    Args:
+        device_type (DeviceType | str): Hardware device type or `'type[:index]'` specification string.
+        index (int): Zero-based device ordinal.
 
-    device_type: DeviceType | str
-    index: int = 0
+    Returns:
+        tuple[DeviceType, int, str | None]: Canonical `(DeviceType, index, custom_label)` triple.
+    """
+    if isinstance(device_type, DeviceType):
+        return device_type, index, None
+    raw_str = device_type.strip()
+    cleaned = raw_str.lower()
+    if ":" in cleaned:
+        parsed = parse_device_spec(cleaned)
+        if isinstance(parsed, Ok):
+            return parsed.value.device_type, parsed.value.index, None
+        head, tail = raw_str.rsplit(":", 1)
+        if head and tail.isdigit():
+            return DeviceType.CPU, int(tail), head
+        return DeviceType.CPU, index, raw_str
+    try:
+        return DeviceType(cleaned), index, None
+    except ValueError:
+        return DeviceType.CPU, index, raw_str
 
-    def __init__(self, device_type: DeviceType | str, index: int = 0) -> None:
+
+class Device(_Tier0Device):
+    """Represents a specific hardware device and index extending Tier-0 `ml_switcheroo_types.Device`."""
+
+    _custom_label: str | None = pydantic.PrivateAttr(default=None)
+
+    def __init__(self, device_type: DeviceType | str = DeviceType.CPU, index: int = 0) -> None:
         """Initialize Device.
 
         Args:
             device_type (DeviceType | str): Hardware device type or identifier string.
             index (int): Zero-based device ordinal.
         """
-        super().__init__(device_type=device_type, index=index)
+        resolved_type, resolved_idx, custom_label = _coerce_device_args(device_type, index)
+        super().__init__(device_type=resolved_type, index=resolved_idx)
+        self._custom_label = custom_label
 
     def _type_str(self) -> str:
         """Return normalized string representation of `device_type`.
 
         Returns:
-            str: Lowercase device type string.
+            str: Lowercase or custom device type string.
         """
-        if isinstance(self.device_type, DeviceType):
-            return self.device_type.value
-        return str(self.device_type)
+        return self._custom_label if self._custom_label is not None else self.device_type.value
 
     @property
     def type(self) -> str:
-        """Return canonical lowercase device type string for `DeviceLikeProtocol` conformance.
+        """Return canonical lowercase or custom backend identifier string for `DeviceLikeProtocol`.
 
         Returns:
-            str: Normalized device type identifier (e.g. ``'cpu'``, ``'gpu'``).
+            str: Normalized device type identifier.
         """
         return self._type_str()
+
+    def format_spec(self) -> str:
+        """Render canonical `'<type>:<index>'` wire string.
+
+        Returns:
+            str: Canonical wire string (e.g. `'cuda:0'`).
+        """
+        return f"{self._type_str()}:{self.index}"
 
     def __eq__(self, other: _CmpDevT) -> bool:
         """Compare device equality against another `Device`, `DeviceType`, or device string.
@@ -255,6 +291,8 @@ class Device(pydantic.BaseModel):
         t_str = self._type_str()
         if isinstance(other, Device):
             return t_str == other._type_str() and self.index == other.index
+        if isinstance(other, _Tier0Device):
+            return t_str == other.device_type.value and self.index == other.index
         if isinstance(other, DeviceType):
             return t_str == other.value and self.index == 0
         if isinstance(other, str):
@@ -277,9 +315,7 @@ class Device(pydantic.BaseModel):
         Returns:
             str: The device representation (e.g. Device(cpu:0)).
         """
-        if isinstance(self.device_type, str):
-            return f"Device({self.device_type}:{self.index})"
-        return f"Device({self.device_type.value}:{self.index})"
+        return f"Device({self._type_str()}:{self.index})"
 
 
 COMPILER_DEVICE_EQ: Eq[Device] = Eq(eq=lambda lhs, rhs: lhs == rhs)
@@ -477,3 +513,25 @@ def get_memory_info(device: str | None = None) -> dict[str, int]:
     if _is_memory_info_backend(backend):
         return dict(backend.get_memory_info(device))
     raise BackendNotSupportedError(f"Active backend '{_backend_name(backend)}' does not support get_memory_info()")
+
+
+__all__ = [
+    "COMPILER_DEVICE_EQ",
+    "DEVICE_EQ",
+    "DEVICE_HASH",
+    "DEVICE_ORD",
+    "DEVICE_PRETTY",
+    "DEVICE_STR_CODEC",
+    "Device",
+    "DeviceType",
+    "FunctionExporter",
+    "Stream",
+    "StreamContext",
+    "clear_cache",
+    "export_function",
+    "exporter",
+    "get_logical_devices",
+    "get_memory_info",
+    "get_physical_devices",
+    "parse_device_spec",
+]

@@ -6,9 +6,9 @@ import os
 import typing
 from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file, to_bounded_json_dict
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.ir import SymInt, SymNode
 from ml_switcheroo_compiler.ir.core import clone_logical_node
@@ -63,17 +63,21 @@ class _BodyGraphIOProtocol(typing.Protocol):
 
 
 def _load_vmap_rules() -> dict[str, dict[str, AttributeValue]]:
-    """Load declarative vectorization rules from YAML configuration.
+    """Load declarative vectorization rules from compiler manifests or disk override.
 
     Returns:
         dict[str, dict[str, AttributeValue]]: Dictionary mapping op types to their vectorization rules.
     """
     yaml_path = os.path.join(os.path.dirname(__file__), "vmap_rules.yaml")
-    if os.path.exists(yaml_path):
-        with open(yaml_path) as f:
-            data = yaml.safe_load(f)
-        if isinstance(data, dict) and isinstance(data.get("rules"), dict):
-            return {str(k): dict(v) for k, v in data["rules"].items() if isinstance(v, dict)}
+    data = (
+        read_structured_file(yaml_path)
+        if os.path.exists(yaml_path)
+        else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/vmap_rules")
+    )
+    if isinstance(data, Mapping):
+        rules = data.get("rules")
+        if isinstance(rules, Mapping):
+            return {str(k): dict(to_bounded_json_dict(v)) for k, v in rules.items() if isinstance(v, Mapping)}
     return {}
 
 

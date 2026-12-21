@@ -1,6 +1,0 @@
-operation: Greater
-backend: numpy
-target_api: ''
-ast_template: np.greater
-kwarg_map: {}
-dtype_overrides: {}

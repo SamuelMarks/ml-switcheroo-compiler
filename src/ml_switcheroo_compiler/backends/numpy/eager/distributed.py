@@ -60,14 +60,27 @@ class TCPDistributedContext:
         self.recv_conns: list[Connection[BackendArg, BackendArg]] = []
         self.send_conns: list[Connection[BackendArg, BackendArg]] = []
 
-        import yaml
+        from collections.abc import Mapping
+
+        from ml_switcheroo_compiler._manifests import (
+            get_manifest_entry_dict,
+            read_structured_file,
+            to_bounded_json_dict,
+        )
 
         yaml_path: str = os.path.join(os.path.dirname(__file__), "../../../distributed/rpc_topology.yaml")
         if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.config = yaml.safe_load(f).get("topologies", {}).get(topology, {})
+            parsed = read_structured_file(yaml_path)
+            tops = parsed.get("topologies", {}) if isinstance(parsed, Mapping) else {}
         else:
-            self.config = {}
+            raw_entry = get_manifest_entry_dict(
+                "distributed_topologies", "distributed_topology/rpc_topology/topologies"
+            )
+            tops = raw_entry.get("topologies", raw_entry)
+        selected = tops.get(topology, {}) if isinstance(tops, Mapping) else {}
+        self.config: dict[str, BackendArg] = (
+            dict(to_bounded_json_dict(selected)) if isinstance(selected, Mapping) else {}
+        )
 
     def initialize(self) -> None:
         """Initialize the collective communication ring topology."""

@@ -6,10 +6,10 @@ import ctypes
 import ctypes.util
 import logging
 import os
-
-import yaml
+from collections.abc import Mapping
 
 import ml_switcheroo_compiler.backends.rocm.rocm as _rocm_mod
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.backends.eager_registry import (
     coerce_bytes,
 )
@@ -56,9 +56,17 @@ class _ROCmRunnerMemory:
         """Initialize ROCmRunner and load hardware limits."""
         self.limits: dict[str, int | list[int] | str | None] = {}
         limits_path: str = os.path.join(os.path.dirname(__file__), "hardware_limits.yaml")
-        if os.path.exists(limits_path):
-            with open(limits_path) as f:
-                self.limits = yaml.safe_load(f) or {}
+        raw_limits = (
+            read_structured_file(limits_path)
+            if os.path.exists(limits_path)
+            else get_manifest_entry_dict("hardware_kernels", "rocm/hardware_limits")
+        )
+        if isinstance(raw_limits, Mapping):
+            for k, v in raw_limits.items():
+                if v is None or isinstance(v, (int, str)):
+                    self.limits[str(k)] = v
+                elif isinstance(v, list):
+                    self.limits[str(k)] = [item for item in v if isinstance(item, int)]
 
         self.rocm_lib: ctypes.CDLL | None = None
         self._ctx: ctypes.c_void_p | None = None

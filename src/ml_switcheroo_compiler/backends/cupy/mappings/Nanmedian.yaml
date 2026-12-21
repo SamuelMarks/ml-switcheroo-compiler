@@ -1,6 +1,0 @@
-operation: Nanmedian
-backend: cupy
-target_api: cp.nanmedian
-ast_template: '{out} = cp.nanmedian({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

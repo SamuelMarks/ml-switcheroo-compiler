@@ -1,6 +1,0 @@
-operation: MedianFilter
-backend: jax
-target_api: ''
-ast_template: jax_median_filter({0})
-kwarg_map: {}
-dtype_overrides: {}

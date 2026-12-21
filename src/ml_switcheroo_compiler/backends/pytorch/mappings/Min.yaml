@@ -1,6 +1,0 @@
-operation: Min
-backend: pytorch
-target_api: torch.min
-ast_template: torch.min({0}, dim={axis}, keepdim={keepdims})
-kwarg_map: {}
-dtype_overrides: {}

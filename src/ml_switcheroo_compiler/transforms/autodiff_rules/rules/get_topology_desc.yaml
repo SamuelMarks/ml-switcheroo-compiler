@@ -1,4 +1,0 @@
-get_topology_desc:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

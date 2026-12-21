@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import glob
-import os
-import typing
-
-import yaml
-
+from ml_switcheroo_compiler._manifests import get_manifest_dict, get_manifest_entry_dict
 from ml_switcheroo_compiler.ops.config_models import (
     BackendMappingRuleModel,
+    DomainOperationsModel,
     MathematicalSemanticsModel,
     OpArgConfig,
     OperationDefinitionModel,
@@ -18,9 +14,7 @@ from ml_switcheroo_compiler.ops.config_models import (
     OpsRegistry,
     VariantConfig,
 )
-
-if typing.TYPE_CHECKING:
-    from ml_switcheroo_compiler.backends.eager_registry import BackendArg
+from ml_switcheroo_compiler.ops.generated_registry import _KNOWN_OP_DEF_FIELDS
 
 
 def test_variant_config_defaults() -> None:
@@ -132,63 +126,47 @@ def test_ops_registry_items_and_get() -> None:
 
 
 def test_validate_sample_op_definitions_from_yaml() -> None:
-    """Validate sample YAML operation definitions against OperationDefinitionModel."""
-    definitions_dir = os.path.join("src", "ml_switcheroo_compiler", "ops", "definitions")
-    yaml_files: list[str] = sorted(glob.glob(os.path.join(definitions_dir, "*.yaml")))
-    assert len(yaml_files) > 0, "Definitions directory must contain YAML files"
+    """Validate sample operation definitions from `ops_definitions` manifest against OperationDefinitionModel."""
+    defs_manifest = get_manifest_dict("ops_definitions")
+    stems = sorted(defs_manifest.keys())
+    assert len(stems) > 0, "ops_definitions manifest must contain entries"
 
-    # Validate first 30 op definitions to verify schema compatibility
-    for path in yaml_files[:30]:
-        with open(path, encoding="utf-8") as f:
-            raw_data: dict[str, BackendArg] | None = yaml.safe_load(f)
-        if raw_data is not None and isinstance(raw_data, dict):
+    for stem in stems[:30]:
+        raw_data = defs_manifest[stem]
+        if isinstance(raw_data, dict):
             if "operation" in raw_data or "opcode" in raw_data:
                 model = OperationDefinitionModel.model_validate(raw_data)
                 assert isinstance(model.canonical_name, str)
             else:
-                from ml_switcheroo_compiler.ops.config_models import DomainOperationsModel
-
                 domain_model = DomainOperationsModel.model_validate(raw_data)
                 assert len(domain_model.root) > 0
 
 
 def test_all_thirteen_domain_yaml_registries() -> None:
-    """Exhaustively validate all 13 domain-specific YAML files against DomainOperationsModel."""
-    from ml_switcheroo_compiler.ops.config_models import DomainOperationsModel
-
-    domain_files: list[str] = [
-        "binary_ops.yaml",
-        "unary_ops.yaml",
-        "activations.yaml",
-        "reductions.yaml",
-        "linalg.yaml",
-        "shape_ops.yaml",
-        "normalization.yaml",
-        "loss_ops.yaml",
-        "creation_ops.yaml",
-        "random_ops.yaml",
-        "control_flow_ops.yaml",
-        "vision_ops.yaml",
-        "signal_ops.yaml",
+    """Exhaustively validate all 13 domain-specific registries against DomainOperationsModel."""
+    domain_stems: list[str] = [
+        "binary_ops",
+        "unary_ops",
+        "activations",
+        "reductions",
+        "linalg",
+        "shape_ops",
+        "normalization",
+        "loss_ops",
+        "creation_ops",
+        "random_ops",
+        "control_flow_ops",
+        "vision_ops",
+        "signal_ops",
     ]
-    definitions_dir: str = os.path.join("src", "ml_switcheroo_compiler", "ops", "definitions")
 
-    for fname in domain_files:
-        fpath: str = os.path.join(definitions_dir, fname)
-        if not os.path.exists(fpath):
-            cap_path = os.path.join(definitions_dir, fname.capitalize())
-            if os.path.exists(cap_path):
-                fpath = cap_path
-        assert os.path.exists(fpath), f"Domain YAML file {fname} must exist"
-
-        with open(fpath, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-
-        assert isinstance(data, dict), f"{fname} must contain a mapping of operations"
+    for stem in domain_stems:
+        raw_entry = get_manifest_entry_dict("ops_definitions", stem)
+        data = {k: v for k, v in raw_entry.items() if k not in _KNOWN_OP_DEF_FIELDS and isinstance(v, dict)}
+        assert len(data) > 0, f"Domain manifest entry {stem} must exist"
         domain_model = DomainOperationsModel.model_validate(data)
-        assert len(domain_model.root) > 0, f"{fname} must contain at least one operation"
+        assert len(domain_model.root) > 0, f"{stem} must contain at least one operation"
 
-        # Check domain model items and get methods
         items = list(domain_model.items())
         assert len(items) == len(domain_model.root)
 

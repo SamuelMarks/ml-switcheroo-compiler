@@ -1,6 +1,0 @@
-operation: MatrixPower
-backend: numpy
-target_api: ''
-ast_template: np.linalg.matrix_power
-kwarg_map: {}
-dtype_overrides: {}

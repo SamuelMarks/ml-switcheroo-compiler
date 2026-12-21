@@ -6,9 +6,9 @@ import logging
 import os
 from collections.abc import Mapping, Sequence
 
-import yaml
 from ml_switcheroo_ir import AttributeValue, DType, IRGraph
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.shape import OpValue
 from ml_switcheroo_compiler.export.pb_utils import ProtobufWriter
 
@@ -29,11 +29,23 @@ class ExportArchive:
         ] = {}
 
         yaml_path = os.path.join(os.path.dirname(__file__), "tf_schema.yaml")
-        if os.path.exists(yaml_path):
-            with open(yaml_path) as f:
-                self.schema = yaml.safe_load(f)
-        else:
-            self.schema = {"types": {}, "operations": {}}
+        raw_schema = (
+            read_structured_file(yaml_path)
+            if os.path.exists(yaml_path)
+            else get_manifest_entry_dict("runtime_schemas", "export/tf_schema")
+        )
+        raw_types = raw_schema.get("types") if isinstance(raw_schema, Mapping) else None
+        raw_ops = raw_schema.get("operations") if isinstance(raw_schema, Mapping) else None
+        self.schema: dict[str, dict[str, int | str]] = {
+            "types": (
+                {str(k): int(v) for k, v in raw_types.items() if isinstance(v, int)}
+                if isinstance(raw_types, Mapping)
+                else {}
+            ),
+            "operations": (
+                {str(k): str(v) for k, v in raw_ops.items() if v is not None} if isinstance(raw_ops, Mapping) else {}
+            ),
+        }
 
     def track(
         self,

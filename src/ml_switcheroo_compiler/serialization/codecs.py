@@ -8,36 +8,9 @@ import math
 
 from ml_switcheroo_ir import Codec, CodecError, Eq, Err, Ok, Result
 from ml_switcheroo_ir.typeclasses import compose_codec, imap_codec
+from ml_switcheroo_types.typeclasses import UTF8_BYTES_STR_CODEC
 
 from ml_switcheroo_compiler.core.errors import describe_type_name
-
-
-def _decode_utf8_bytes(wire: bytes) -> Result[CodecError, str]:
-    """Decode UTF-8 ``bytes`` into ``str``, returning ``Err(CodecError)`` on invalid byte sequences.
-
-    Args:
-        wire (bytes): Raw UTF-8 wire bytes.
-
-    Returns:
-        Result[CodecError, str]: ``Ok(str)`` or ``Err(CodecError)``.
-    """
-    try:
-        return Ok(wire.decode("utf-8"))
-    except UnicodeDecodeError as exc:
-        return Err(
-            CodecError(
-                path=(),
-                expected="valid UTF-8 bytes",
-                actual_description="invalid UTF-8 bytes",
-                message=str(exc),
-            )
-        )
-
-
-UTF8_BYTES_STR_CODEC: Codec[bytes, str] = Codec(
-    encode=lambda text: text.encode("utf-8"),
-    decode=_decode_utf8_bytes,
-)
 
 
 def _encode_tensor_map_json(tensor_map: dict[str, tuple[float, ...]]) -> str:

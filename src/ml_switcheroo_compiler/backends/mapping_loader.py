@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import os
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-import yaml
-from pydantic import BaseModel, Field
+from ml_switcheroo_types.odl_schema import (
+    BackendMappingSchema,
+    KwargTranslation,
+    ManifestDefaultValue,
+    OpMappingSchema,
+)
+from ml_switcheroo_types.types import JsonValue
 
+from ml_switcheroo_compiler._manifests import get_manifest_dict, read_structured_file, to_bounded_json
 from ml_switcheroo_compiler.backends.eager_registry import CANONICAL_OP_CASING_ALIASES, require_callable
 from ml_switcheroo_compiler.backends.eager_registry.types_base import BackendOperand as AttributeValue
 from ml_switcheroo_compiler.backends.static_module_bindings import read_bound_member
@@ -18,88 +24,79 @@ if typing.TYPE_CHECKING:
     from ml_switcheroo_compiler.backends.eager_registry import BackendArg
 
 
-YamlDefaultValue = typing.Union[
-    int,
-    float,
-    str,
-    bool,
-    list[typing.Union[int, float, str, bool, "None"]],
-    dict[str, typing.Union[int, float, str, bool, "None"]],
-    "None",
-]
-
-
-class KwargTranslation(BaseModel):
-    """Configuration for keyword argument translation between frameworks."""
-
-    target_name: str
-    default_value: YamlDefaultValue | None = None
-
-
-class OpMappingSchema(BaseModel):
-    """Schema defining mapping rules for a single operation."""
-
-    operation: str | None = None
-    backend: str | None = None
-    target_api: str = ""
-    is_method: bool = False
-    kwarg_map: dict[str, str | None] = Field(default_factory=dict)
-    kwarg_translations: dict[str, str] = Field(default_factory=dict)
-    dtype_overrides: dict[str, str] = Field(default_factory=dict)
-    default_kwargs: dict[str, YamlDefaultValue] = Field(default_factory=dict)
-    supported_dtypes: list[str] | None = None
-    ast_template: str | None = None
-    custom_code: str | None = None
-
-
-class BackendMappingSchema(BaseModel):
-    """Schema representing complete mapping specifications for a backend."""
-
-    backend_name: str
-    operations: dict[str, OpMappingSchema]
-    helpers: list[str] | None = None
+YamlDefaultValue = ManifestDefaultValue
 
 
 _MAPPING_CACHE: dict[str, BackendMappingSchema] = {}
 
 
+def _merge_raw_mapping_payload(data: JsonValue, target_dict: dict[str, AttributeValue]) -> None:
+    """Merge a parsed structured mapping payload into `target_dict`.
+
+    Args:
+        data (JsonValue): Parsed mapping dictionary payload.
+        target_dict (dict[str, AttributeValue]): Target dictionary to update.
+    """
+    if not isinstance(data, Mapping):
+        return
+    if "operation" in data and isinstance(data["operation"], str):
+        target_dict[data["operation"]] = {str(k): to_bounded_json(v) for k, v in data.items()}
+        return
+    ops = data.get("operations")
+    source = ops if isinstance(ops, Mapping) else data
+    for op_key, op_val in source.items():
+        target_dict[str(op_key)] = to_bounded_json(op_val)
+
+
 def _read_and_merge(path: str, target_dict: dict[str, AttributeValue]) -> None:
-    """Read a YAML file and merge its operation specifications into target_dict.
+    """Read a structured mapping file and merge its operation specifications into `target_dict`.
 
     Args:
         path (str): The file path to load.
         target_dict (dict[str, AttributeValue]): Target dictionary to update.
     """
-    with open(path, encoding="utf-8") as f:
-        data: dict[str, AttributeValue] = yaml.safe_load(f) or {}
-    if isinstance(data, dict):
-        if "operation" in data and isinstance(data["operation"], str):
-            target_dict[data["operation"]] = data
-        else:
-            ops = data.get("operations")
-            if isinstance(ops, dict):
-                target_dict.update(ops)
-            else:
-                target_dict.update(data)
+    _merge_raw_mapping_payload(read_structured_file(path), target_dict)
 
 
 def _load_yaml_dir(yaml_dir: str, target_dict: dict[str, AttributeValue]) -> None:
-    """Load all yaml files in directory into target_dict.
+    """Load all structured mapping files in directory into `target_dict`.
 
     Args:
-        yaml_dir (str): Directory containing YAML files.
+        yaml_dir (str): Directory containing mapping files.
         target_dict (dict[str, AttributeValue]): Target dictionary to update.
     """
     if not os.path.isdir(yaml_dir):
         return
-    for filename in os.listdir(yaml_dir):
-        if filename.endswith(".yaml"):
+    for filename in sorted(os.listdir(yaml_dir)):
+        if filename.endswith((".yaml", ".json")):
             file_path = os.path.join(yaml_dir, filename)
             _read_and_merge(file_path, target_dict)
 
 
+def _load_manifest_backend_ops(backend_name: str, target_dict: dict[str, AttributeValue]) -> None:
+    """Populate `target_dict` from `backend_mappings.json` for `backend_name`.
+
+    Args:
+        backend_name (str): Target backend name.
+        target_dict (dict[str, AttributeValue]): Target dictionary to update.
+    """
+    manifest = get_manifest_dict("backend_mappings")
+    backend_entry = manifest.get(backend_name)
+    if isinstance(backend_entry, Mapping):
+        ops = backend_entry.get("operations")
+        if isinstance(ops, Mapping):
+            _merge_raw_mapping_payload(dict(ops), target_dict)
+    aux = manifest.get("_auxiliary")
+    if isinstance(aux, Mapping):
+        aux_backend = aux.get(backend_name)
+        if isinstance(aux_backend, Mapping):
+            eager_raw = aux_backend.get("eager_mappings")
+            if isinstance(eager_raw, Mapping):
+                _merge_raw_mapping_payload(dict(eager_raw), target_dict)
+
+
 def load_backend_mappings(backend_name: str) -> BackendMappingSchema:
-    """Load backend operation mappings from declarative YAML files.
+    """Load backend operation mappings from `ml_ecosystem_snapshots.compiler_manifests` or disk overrides.
 
     Args:
         backend_name (str): The name of the target backend.
@@ -113,16 +110,14 @@ def load_backend_mappings(backend_name: str) -> BackendMappingSchema:
 
     base_dir: str = os.path.dirname(os.path.abspath(__file__))
     operations_dict: dict[str, AttributeValue] = {}
+    _load_manifest_backend_ops(backend_name, operations_dict)
 
     _load_yaml_dir(os.path.join(base_dir, backend_name, "mappings"), operations_dict)
 
-    yaml_path = os.path.join(base_dir, backend_name, "mappings.yaml")
-    if os.path.exists(yaml_path):
-        _read_and_merge(yaml_path, operations_dict)
-
-    eager_yaml_path = os.path.join(base_dir, backend_name, "eager_mappings.yaml")
-    if os.path.exists(eager_yaml_path):
-        _read_and_merge(eager_yaml_path, operations_dict)
+    for fname in ("mappings.yaml", "mappings.json", "eager_mappings.yaml", "eager_mappings.json"):
+        override_path = os.path.join(base_dir, backend_name, fname)
+        if os.path.exists(override_path):
+            _read_and_merge(override_path, operations_dict)
 
     for op_name, aliases in CANONICAL_OP_CASING_ALIASES.items():
         if op_name in operations_dict:
@@ -393,3 +388,16 @@ def dispatch_eager_op(
             return require_callable(method)(*args[1:], **translated_kwargs)
 
     return require_callable(func)(*args, **translated_kwargs)
+
+
+__all__ = [
+    "BackendMappingSchema",
+    "KwargTranslation",
+    "ManifestDefaultValue",
+    "OpMappingSchema",
+    "YamlDefaultValue",
+    "dispatch_eager_op",
+    "load_backend_mappings",
+    "resolve_target_api",
+    "translate_kwargs",
+]

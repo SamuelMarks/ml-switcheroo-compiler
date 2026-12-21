@@ -369,7 +369,9 @@ def _coerce_single_numpy_index(
     Returns:
         int | bool | None | types.EllipsisType | slice | np.ndarray: Typed NumPy index component.
     """
-    if raw_key is None or isinstance(raw_key, (int, bool, types.EllipsisType)):
+    if raw_key is Ellipsis:
+        return Ellipsis
+    if raw_key is None or isinstance(raw_key, (int, bool)):
         return raw_key
     if isinstance(raw_key, slice):
         return slice(coerce_opt_int(raw_key.start), coerce_opt_int(raw_key.stop), coerce_opt_int(raw_key.step))

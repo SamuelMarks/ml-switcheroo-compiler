@@ -1,6 +1,0 @@
-operation: ElasticTransform
-backend: numpy
-target_api: ''
-ast_template: np_elastic_transform({0}, {1}, '{interpolation}', {fill_value}, '{data_format}')
-kwarg_map: {}
-dtype_overrides: {}

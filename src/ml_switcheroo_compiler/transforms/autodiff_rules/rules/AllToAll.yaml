@@ -1,4 +1,0 @@
-AllToAll:
-  jvp: AllToAll($tangent[0])
-  vjp:
-  - AllToAll($cotangent)

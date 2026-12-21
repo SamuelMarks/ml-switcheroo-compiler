@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import typing
 
-import yaml
 from ml_switcheroo_ir import IRGraph, IRNode
 
+from ml_switcheroo_compiler._manifests import get_manifest_entry_dict, read_structured_file
 from ml_switcheroo_compiler.core.shape import SymbolicDim
 from ml_switcheroo_compiler.transforms.passes.config_models import CostModelConfig
 
@@ -108,8 +108,12 @@ class DefaultCostModel:
             None: Computed `None` output.
         """
         yaml_path = os.path.join(os.path.dirname(__file__), "cost_models.yaml")
-        with open(yaml_path) as f:
-            self.config = CostModelConfig(**yaml.safe_load(f))
+        raw_cost = (
+            read_structured_file(yaml_path)
+            if os.path.exists(yaml_path)
+            else get_manifest_entry_dict("passes_and_fusion", "transforms/passes/cost_models")
+        )
+        self.config = CostModelConfig.model_validate(raw_cost)
 
     @property
     def compute_heavy_threshold(self) -> int:

@@ -48,7 +48,7 @@ def test_mapping_loader_dir_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with patch("builtins.open", new_callable=MagicMock) as mock_open_func:
         mock_open_func.return_value = contextlib.nullcontext("mock_file")
-        with patch("yaml.safe_load", return_value=mock_data):
+        with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_data):
             monkeypatch.setattr(os.path, "isdir", mock_isdir)
             monkeypatch.setattr(os, "listdir", mock_listdir)
 

@@ -1,6 +1,0 @@
-operation: MelFilterbank
-backend: pytorch
-target_api: ''
-ast_template: torchaudio.functional.melscale_fbanks({0})
-kwarg_map: {}
-dtype_overrides: {}

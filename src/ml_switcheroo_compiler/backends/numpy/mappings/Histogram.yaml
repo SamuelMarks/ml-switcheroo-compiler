@@ -1,6 +1,0 @@
-operation: Histogram
-backend: numpy
-target_api: ''
-ast_template: np.histogram
-kwarg_map: {}
-dtype_overrides: {}

@@ -1,6 +1,0 @@
-operation: Roots
-backend: numpy
-target_api: ''
-ast_template: np.roots
-kwarg_map: {}
-dtype_overrides: {}

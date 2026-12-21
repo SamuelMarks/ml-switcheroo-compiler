@@ -363,7 +363,7 @@ def test_cuda_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
         mock_open.return_value = contextlib.nullcontext("file")
-        with patch("yaml.safe_load", return_value=["not_a_dict"]):
+        with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=["not_a_dict"]):
             gen = CudaCodeGenerator(IRGraph())
             assert gen.config.templates == {}
 
@@ -372,7 +372,7 @@ def test_cuda_init_yaml_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os.path, "exists", lambda p: True)
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
         mock_open.return_value = contextlib.nullcontext("file")
-        with patch("yaml.safe_load", return_value={"other_key": 123}):
+        with patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value={"other_key": 123}):
             gen2 = CudaCodeGenerator(IRGraph())
             assert gen2.config.templates == {}
 
@@ -579,7 +579,10 @@ def test_cuda_generator_template_variants() -> None:
         patch("os.path.isdir", return_value=True),
         patch("os.listdir", return_value=["custom.yaml"]),
         patch("builtins.open", MagicMock()),
-        patch("yaml.safe_load", return_value={"templates": {"op_str": "void op_str() {}", "op_obj": {"key": "val"}}}),
+        patch(
+            "ml_switcheroo_compiler._manifests.parse_structured_text",
+            return_value={"templates": {"op_str": "void op_str() {}", "op_obj": {"key": "val"}}},
+        ),
     ):
         gen = CudaCodeGenerator(IRGraph())
         assert gen.config.templates.get("op_str") == {"body": "void op_str() {}"}
@@ -590,7 +593,10 @@ def test_cuda_generator_template_variants() -> None:
         patch("os.path.isdir", return_value=False),
         patch("os.path.exists", return_value=True),
         patch("builtins.open", MagicMock()),
-        patch("yaml.safe_load", return_value={"templates": {"fallback_op": {"body": "void fallback() {}"}}}),
+        patch(
+            "ml_switcheroo_compiler._manifests.parse_structured_text",
+            return_value={"templates": {"fallback_op": {"body": "void fallback() {}"}}},
+        ),
     ):
         gen2 = CudaCodeGenerator(IRGraph())
         assert "fallback_op" in gen2.config.templates

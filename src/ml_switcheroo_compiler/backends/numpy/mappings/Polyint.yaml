@@ -1,6 +1,0 @@
-operation: Polyint
-backend: numpy
-target_api: ''
-ast_template: np.polyint
-kwarg_map: {}
-dtype_overrides: {}

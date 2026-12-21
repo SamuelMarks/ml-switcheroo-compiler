@@ -6,7 +6,6 @@ import ast
 import re
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from ml_switcheroo_compiler import __version__
@@ -177,8 +176,184 @@ def _collect_multiline_list(initial: str, lines: list[str], start_idx: int) -> t
     return " ".join(parts), idx
 
 
+def _unquote_yaml_scalar(raw: str) -> str:
+    """Strip surrounding single or double quotes from a single-line YAML scalar.
+
+    Args:
+        raw (str): Trimmed single-line YAML scalar text.
+
+    Returns:
+        str: Unquoted string value.
+    """
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1]
+    return val
+
+
+def _collect_yaml_block(lines: list[str], start_idx: int, min_indent: int) -> tuple[str, int]:
+    """Collect a multi-line `|` or `>-` YAML scalar block at indentation `>= min_indent`.
+
+    Args:
+        lines (list[str]): All lines of the workflow file.
+        start_idx (int): Line index immediately following the block indicator line.
+        min_indent (int): Minimum indentation required for lines belonging to the block.
+
+    Returns:
+        tuple[str, int]: Joined block text and next line index.
+    """
+    collected: list[str] = []
+    idx = start_idx
+    while idx < len(lines):
+        raw_line = lines[idx]
+        stripped = raw_line.strip()
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if stripped and indent < min_indent:
+            break
+        if stripped:
+            collected.append(stripped)
+        idx += 1
+    return "\n".join(collected), idx
+
+
+def _parse_job_step(lines: list[str], start_idx: int) -> tuple[_WorkflowStep, int]:
+    """Parse a single `steps:` list item (`indent == 6`) from `.github/workflows/ci.yml`.
+
+    Args:
+        lines (list[str]): All workflow lines.
+        start_idx (int): Index of the `      - ...` line.
+
+    Returns:
+        tuple[_WorkflowStep, int]: Parsed `_WorkflowStep` and next line index.
+    """
+    fields: dict[str, str] = {}
+    first = lines[start_idx].strip()[2:].strip()
+    idx = start_idx + 1
+    if ":" in first:
+        k0, v0 = (p.strip() for p in first.split(":", 1))
+        fields[k0] = _unquote_yaml_scalar(v0)
+    while idx < len(lines):
+        raw = lines[idx]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent < 8:
+            break
+        if indent == 8 and ":" in stripped:
+            key, rhs = (p.strip() for p in stripped.split(":", 1))
+            if rhs in ("|", ">-", ">"):
+                block_text, idx = _collect_yaml_block(lines, idx + 1, 10)
+                fields[key] = block_text
+                continue
+            fields[key] = _unquote_yaml_scalar(rhs)
+        idx += 1
+    return _WorkflowStep.model_validate(fields), idx
+
+
+def _parse_job_field(
+    lines: list[str],
+    idx: int,
+    stripped: str,
+    state: dict[str, str | bool | list[str] | None],
+) -> int:
+    """Parse a single `indent == 4` key/value line inside a job section of `.github/workflows/ci.yml`.
+
+    Args:
+        lines (list[str]): All workflow lines.
+        idx (int): Index of the current `indent == 4` line.
+        stripped (str): Trimmed text of `lines[idx]`.
+        state (dict[str, str | bool | list[str] | None]): Mutable job parse accumulator.
+
+    Returns:
+        int: Next line index to scan.
+    """
+    state["in_needs"] = False
+    key, rhs = (p.strip() for p in stripped.split(":", 1))
+    if key == "name":
+        state["name"] = _unquote_yaml_scalar(rhs)
+    elif key == "if":
+        if rhs in ("|", ">-", ">"):
+            block_val, next_idx = _collect_yaml_block(lines, idx + 1, 6)
+            state["if"] = block_val
+            return next_idx
+        state["if"] = _unquote_yaml_scalar(rhs)
+    elif key == "needs":
+        if rhs.startswith("[") and rhs.endswith("]"):
+            state["needs"] = [_unquote_yaml_scalar(x) for x in rhs[1:-1].split(",") if x.strip()]
+        else:
+            state["in_needs"] = True
+    return idx + 1
+
+
+def _parse_job_section(lines: list[str], start_idx: int) -> tuple[_WorkflowJob, int]:
+    """Parse a single job block under `jobs:` (`indent == 2`) from `.github/workflows/ci.yml`.
+
+    Args:
+        lines (list[str]): All workflow lines.
+        start_idx (int): Line index immediately following `  <job_id>:`.
+
+    Returns:
+        tuple[_WorkflowJob, int]: Parsed `_WorkflowJob` and next line index.
+    """
+    state: dict[str, str | bool | list[str] | None] = {
+        "name": None,
+        "if": None,
+        "needs": [],
+        "in_needs": False,
+    }
+    steps: list[_WorkflowStep] = []
+    idx = start_idx
+    while idx < len(lines):
+        raw = lines[idx]
+        stripped = raw.strip()
+        indent = len(raw) - len(raw.lstrip(" "))
+        if stripped and not stripped.startswith("#") and indent <= 2:
+            break
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+        elif indent == 6 and stripped.startswith("- "):
+            if state["in_needs"] is True and isinstance(state["needs"], list):
+                state["needs"].append(_unquote_yaml_scalar(stripped[2:]))
+                idx += 1
+            else:
+                step, idx = _parse_job_step(lines, idx)
+                steps.append(step)
+        elif indent == 4 and ":" in stripped:
+            idx = _parse_job_field(lines, idx, stripped, state)
+        else:
+            idx += 1
+    name_val = state["name"] if isinstance(state["name"], str) else None
+    if_val = state["if"] if isinstance(state["if"], str) else None
+    needs_raw = state["needs"]
+    needs_out: str | list[str] | None = needs_raw if isinstance(needs_raw, list) and needs_raw else None
+    return _WorkflowJob(name=name_val, needs=needs_out, steps=steps, **({"if": if_val} if if_val else {})), idx
+
+
+def _parse_on_push_tags_line(indent: int, stripped: str, in_tags: bool, push_tags: list[str]) -> bool:
+    """Update `in_tags` state and append `push.tags` entries under top-level `on:`.
+
+    Args:
+        indent (int): Leading space count of the current line.
+        stripped (str): Trimmed text of the current line.
+        in_tags (bool): Whether the cursor is currently inside `push.tags:`.
+        push_tags (list[str]): Mutable list of collected tag glob patterns.
+
+    Returns:
+        bool: Updated `in_tags` flag.
+    """
+    if indent == 4 and stripped == "tags:":
+        return True
+    if indent <= 4:
+        return False
+    if indent == 6 and in_tags and stripped.startswith("- "):
+        push_tags.append(_unquote_yaml_scalar(stripped[2:]))
+    return in_tags
+
+
 def _load_workflow_raw(ci_path: Path) -> _WorkflowFile:
-    """Load and validate `.github/workflows/ci.yml` into a typed Pydantic model.
+    """Load and validate `.github/workflows/ci.yml` into a typed Pydantic model without PyYAML.
 
     Args:
         ci_path (Path): Path to `.github/workflows/ci.yml`.
@@ -186,11 +361,43 @@ def _load_workflow_raw(ci_path: Path) -> _WorkflowFile:
     Returns:
         _WorkflowFile: Validated workflow schema.
     """
-    with open(ci_path, encoding="utf-8") as handle:
-        raw_doc = yaml.safe_load(handle)
-    assert isinstance(raw_doc, dict)
-    normalized = {("on" if key is True else str(key)): val for key, val in raw_doc.items()}
-    return _WorkflowFile.model_validate(normalized)
+    lines = ci_path.read_text(encoding="utf-8").splitlines()
+    wf_name = ""
+    push_tags: list[str] = []
+    permissions: dict[str, str] = {}
+    jobs: dict[str, _WorkflowJob] = {}
+    top_section = ""
+    in_push_tags = False
+    idx = 0
+    while idx < len(lines):
+        raw = lines[idx]
+        stripped = raw.strip()
+        indent = len(raw) - len(raw.lstrip(" "))
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+        elif indent == 0 and ":" in stripped:
+            in_push_tags = False
+            top_section, rhs = (p.strip() for p in stripped.split(":", 1))
+            if top_section == "name":
+                wf_name = _unquote_yaml_scalar(rhs)
+            idx += 1
+        elif top_section == "on":
+            in_push_tags = _parse_on_push_tags_line(indent, stripped, in_push_tags, push_tags)
+            idx += 1
+        elif top_section == "permissions" and indent == 2 and ":" in stripped:
+            pk, pv = (p.strip() for p in stripped.split(":", 1))
+            permissions[pk] = _unquote_yaml_scalar(pv)
+            idx += 1
+        elif top_section == "jobs" and indent == 2 and stripped.endswith(":"):
+            jobs[stripped[:-1].strip()], idx = _parse_job_section(lines, idx + 1)
+        else:
+            idx += 1
+    return _WorkflowFile(
+        name=wf_name,
+        on=_WorkflowOnTrigger(push=_WorkflowPushTrigger(tags=push_tags)),
+        permissions=permissions,
+        jobs=jobs,
+    )
 
 
 def test_init_version_is_explicitly_annotated_and_exported() -> None:

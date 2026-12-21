@@ -1,4 +1,0 @@
-format_float_scientific:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

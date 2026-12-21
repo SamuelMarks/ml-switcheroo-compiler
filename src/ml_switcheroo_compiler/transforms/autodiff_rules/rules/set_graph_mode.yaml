@@ -1,4 +1,0 @@
-set_graph_mode:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

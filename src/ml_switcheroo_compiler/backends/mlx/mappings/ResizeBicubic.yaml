@@ -1,6 +1,0 @@
-operation: ResizeBicubic
-backend: mlx
-target_api: ''
-ast_template: mlx_resize_bicubic({0})
-kwarg_map: {}
-dtype_overrides: {}

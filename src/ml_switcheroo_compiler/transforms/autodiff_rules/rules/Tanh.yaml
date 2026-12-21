@@ -1,4 +1,0 @@
-Tanh:
-  jvp: Mul($tangent[0], Sub(Constant(1.0), Pow($output, Constant(2.0))))
-  vjp:
-  - Mul($cotangent, Sub(Constant(1.0), Pow($output, Constant(2.0))))

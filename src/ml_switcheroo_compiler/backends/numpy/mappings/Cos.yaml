@@ -1,6 +1,0 @@
-operation: Cos
-backend: numpy
-target_api: ''
-ast_template: np.cos
-kwarg_map: {}
-dtype_overrides: {}

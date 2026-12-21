@@ -237,12 +237,11 @@ benchmarks:
 
 
 def test_standard_workloads_manifest() -> None:
-    """Verify standard_workloads.yaml exists and contains all required model workloads."""
+    """Verify bundled `standard_workloads` manifest contains all required model workloads."""
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     manifest_path = os.path.join(
         base_dir, "src", "ml_switcheroo_compiler", "benchmarks", "manifests", "standard_workloads.yaml"
     )
-    assert os.path.exists(manifest_path)
     workloads = load_model_workloads(manifest_path)
     expected = [
         "mlp",
@@ -318,39 +317,44 @@ def test_load_model_workloads_fallback_paths(monkeypatch: pytest.MonkeyPatch) ->
     Args:
         monkeypatch: Test parameter `monkeypatch`.
     """
-    real_exists = os.path.exists
+    from ml_switcheroo_types.types import JsonValue
 
-    def mock_exists_no_standard(path: str) -> bool:
-        """Test function mock_exists_no_standard.
+    import ml_switcheroo_compiler.benchmarks.config_models as cm
+    from ml_switcheroo_compiler._manifests import get_manifest_entry_dict as real_get_entry
+
+    def mock_get_no_standard(manifest_name: str, entry_key: str) -> dict[str, JsonValue]:
+        """Skip `standard_workloads` entry to exercise `workloads` fallback.
 
         Args:
-            path: Test parameter `path`.
+            manifest_name (str): Manifest name.
+            entry_key (str): Entry key.
 
         Returns:
-            bool: Computed output value from `mock_exists_no_standard`.
+            dict[str, JsonValue]: Resolved entry or empty dict.
         """
-        if "standard_workloads.yaml" in path:
-            return False
-        return real_exists(path)
+        if entry_key.endswith("/standard_workloads"):
+            return {}
+        return real_get_entry(manifest_name, entry_key)
 
-    monkeypatch.setattr(os.path, "exists", mock_exists_no_standard)
+    monkeypatch.setattr(cm, "get_manifest_entry_dict", mock_get_no_standard)
     w_primary = load_model_workloads(None)
     assert "mlp_model" in w_primary
 
-    def mock_exists_fallback(path: str) -> bool:
-        """Test function mock_exists_fallback.
+    def mock_get_fallback(manifest_name: str, entry_key: str) -> dict[str, JsonValue]:
+        """Skip `standard_workloads` and `workloads` to exercise `model_workloads` fallback.
 
         Args:
-            path: Test parameter `path`.
+            manifest_name (str): Manifest name.
+            entry_key (str): Entry key.
 
         Returns:
-            bool: Computed output value from `mock_exists_fallback`.
+            dict[str, JsonValue]: Resolved entry or empty dict.
         """
-        if "standard_workloads.yaml" in path or ("workloads.yaml" in path and "model_workloads.yaml" not in path):
-            return False
-        return real_exists(path)
+        if entry_key.endswith("/standard_workloads") or entry_key.endswith("/workloads"):
+            return {}
+        return real_get_entry(manifest_name, entry_key)
 
-    monkeypatch.setattr(os.path, "exists", mock_exists_fallback)
+    monkeypatch.setattr(cm, "get_manifest_entry_dict", mock_get_fallback)
     w_fallback = load_model_workloads(None)
     assert "mlp_model" in w_fallback
 
@@ -445,7 +449,7 @@ def test_benchmarks_orchestrator_invalid_profile_branch() -> None:
     with (
         patch("pathlib.Path.exists", return_value=True),
         patch("builtins.open", MagicMock()),
-        patch("yaml.safe_load", return_value=mock_manifest),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value=mock_manifest),
     ):
         specs = BenchmarkOrchestrator._load_manifest_profiles()
         assert specs == {}

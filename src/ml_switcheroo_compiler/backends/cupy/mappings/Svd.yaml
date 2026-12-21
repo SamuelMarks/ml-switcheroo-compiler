@@ -1,6 +1,0 @@
-operation: Svd
-backend: cupy
-target_api: cp.linalg.svd
-ast_template: '{out} = cp.linalg.svd({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

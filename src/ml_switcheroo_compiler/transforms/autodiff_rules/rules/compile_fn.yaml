@@ -1,4 +1,0 @@
-compile_fn:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

@@ -1,4 +1,0 @@
-get_dtype_packing:
-  jvp: ZerosLike($tangent[0])
-  vjp:
-  - ZerosLike($cotangent)

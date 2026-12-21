@@ -1,6 +1,0 @@
-operation: Nanprod
-backend: dask
-target_api: da.nanprod
-ast_template: '{out} = da.nanprod({inputs})'
-kwarg_map: {}
-dtype_overrides: {}

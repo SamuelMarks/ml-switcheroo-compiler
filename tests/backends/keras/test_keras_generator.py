@@ -246,7 +246,7 @@ def test_keras_generator_conv_transpose() -> None:
 
 def test_keras_generator_empty_prefix_yaml() -> None:
     """Test function test_keras_generator_empty_prefix_yaml."""
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
     from ml_switcheroo_ir import IRGraph
 
@@ -255,7 +255,11 @@ def test_keras_generator_empty_prefix_yaml() -> None:
     g = IRGraph()
     gen = KerasCodeGenerator(g)
     assert gen._get_backend_prefix() == "keras"
-    with patch("yaml.safe_load", return_value={}):
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("builtins.open", MagicMock()),
+        patch("ml_switcheroo_compiler._manifests.parse_structured_text", return_value={}),
+    ):
         lines = gen._resolve_imports()
         assert lines == ["import keras\n"]
 
