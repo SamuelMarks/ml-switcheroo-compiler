@@ -184,11 +184,32 @@ def test_cuda_rocm_eager_onnx_and_pytorch_edges() -> None:
         onnx_bytes = ONNXCodeGenerator(g).serialize_model_to_bytes()
         assert len(onnx_bytes) > 0
 
-    class _EmptyTorchStub:
-        """Minimal empty backend stub exposing neither `export.export` nor `jit.trace`."""
+    class _StubNNModule:
+        """Stub `torch.nn.Module` base class for `TorchGraphModule` initialization without PyTorch."""
 
-    tgm = TorchGraphModule(IRGraph())
-    assert _try_aot_fallback_compile(adapt_backend_module(_EmptyTorchStub()), tgm, ()) is tgm
+    class _StubCompiledModel(_StubNNModule):
+        """Stub generated `CompiledModel` subclassing `_StubNNModule`."""
+
+    class _StubNNNamespace:
+        """Stub `torch.nn` namespace exposing `Module`."""
+
+        Module: type[_StubNNModule] = _StubNNModule
+
+    class _EmptyTorchStub:
+        """Minimal empty backend stub exposing `nn.Module` and neither `export.export` nor `jit.trace`."""
+
+        nn: _StubNNNamespace = _StubNNNamespace()
+
+    empty_torch = _EmptyTorchStub()
+    with (
+        patch("ml_switcheroo_compiler.backends.pytorch.profiler.torch", empty_torch),
+        patch(
+            "ml_switcheroo_compiler.backends._module_loader.load_generated_code",
+            return_value={"CompiledModel": _StubCompiledModel},
+        ),
+    ):
+        tgm = TorchGraphModule(IRGraph())
+    assert _try_aot_fallback_compile(adapt_backend_module(empty_torch), tgm, ()) is tgm
 
 
 def test_edge_wasm_wgsl_hardware_and_cpp_provider_edges(tmp_path: Path) -> None:
