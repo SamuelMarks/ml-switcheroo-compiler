@@ -86,7 +86,7 @@ test('declarative playground workloads manifest validates CNN, MLP, and Transfor
         'python3',
         [
             '-c',
-            "import json; from ml_ecosystem_snapshots.compiler_manifests import load_compiler_manifest; res = load_compiler_manifest('benchmarks_and_workloads'); print(json.dumps(res.value['tests_js/test_manifests/playground_workloads']))"
+            "import json, sys; sys.path.insert(0, 'src'); from ml_switcheroo_compiler._manifests import load_compiler_manifest; res = load_compiler_manifest('benchmarks_and_workloads'); print(json.dumps(res.value['tests_js/test_manifests/playground_workloads']))"
         ],
         { encoding: 'utf8' }
     );

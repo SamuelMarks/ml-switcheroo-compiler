@@ -539,3 +539,12 @@ def test_singular_ci_workflow_publishes_universal_wheel_on_v_tags() -> None:
     assert "requirements.txt" in lint_runs
     assert "requirements-dev.txt" in lint_runs
     assert "pip install ruff" not in lint_runs
+
+    binary_runs = "\n".join(step.run for step in workflow.jobs["build-binaries"].steps if step.run is not None)
+    for collected_pkg in (
+        "ml_switcheroo_compiler",
+        "ml_switcheroo_ir",
+        "ml_switcheroo_types",
+        "ml_ecosystem_snapshots",
+    ):
+        assert f"--collect-all {collected_pkg}" in binary_runs

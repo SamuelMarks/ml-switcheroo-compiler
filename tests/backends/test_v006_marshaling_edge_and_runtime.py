@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 from ml_switcheroo_ir import DType as IRDType
 from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, TensorSpec
 
@@ -507,6 +508,93 @@ def test_backends_remaining_edge_cpp_and_helpers_branches(tmp_path: Path) -> Non
         assert BackendRegistry.detect_runtime_availability("metal").registered is True
     with patch.object(sys, "platform", "linux"):
         assert BackendRegistry.detect_runtime_availability("mlx").native_execution_available is False
+
+
+def test_cross_platform_wasm_node_and_apple_runtime_probes(tmp_path: Path) -> None:
+    """Verify deterministic Linux/macOS parity across WASM `node` validation and Apple Metal/MLX probes.
+
+    Args:
+        tmp_path (Path): Pytest temporary directory fixture.
+    """
+    import sys
+
+    from ml_switcheroo_compiler.backends.metal.metal import MetalRunner
+    from ml_switcheroo_compiler.backends.registry import _has_macos_metal_cli
+
+    good_wasm = tmp_path / "valid_empty.wasm"
+    good_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    wasm_graph = LogicalGraph(
+        inputs=["x"],
+        outputs=["x"],
+        nodes=[LogicalNode(id="x", op_type="Input", shape_metadata=(2,))],
+    )
+    w_gen_ok = WasmCodeGenerator(wasm_graph)
+    with (
+        patch("shutil.which", return_value="/usr/bin/node"),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(args=["node"], returncode=0, stdout=b"", stderr=b""),
+        ),
+        patch.object(WasmCodeGenerator, "compile_wasm", return_value=("", str(good_wasm))),
+    ):
+        assert w_gen_ok.compile_aot(output_dir=str(tmp_path)).binary_bytes.startswith(b"\x00asm")
+
+    w_gen_fail = WasmCodeGenerator(wasm_graph)
+    with (
+        patch("shutil.which", return_value="/usr/bin/node"),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(args=["node"], returncode=2, stdout=b"", stderr=b"invalid wasm"),
+        ),
+        patch.object(WasmCodeGenerator, "compile_wasm", return_value=("", str(good_wasm))),
+        pytest.raises(CompilationError, match="Node WebAssembly.validate failed"),
+    ):
+        w_gen_fail.compile_aot(output_dir=str(tmp_path))
+
+    metal_runner = MetalRunner()
+    metal_runner.device = None
+    assert metal_runner.reduce_sum([1.0, 2.5]) == 3.5
+
+    with patch("shutil.which", return_value=None):
+        assert _has_macos_metal_cli() is False
+    with (
+        patch("shutil.which", return_value="/usr/bin/xcrun"),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(
+                args=["xcrun"], returncode=0, stdout=b"/usr/bin/metal", stderr=b""
+            ),
+        ),
+    ):
+        assert _has_macos_metal_cli() is True
+    with (
+        patch("shutil.which", return_value="/usr/bin/xcrun"),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(args=["xcrun"], returncode=1, stdout=b"", stderr=b""),
+        ),
+    ):
+        assert _has_macos_metal_cli() is False
+
+    with (
+        patch.object(sys, "platform", "darwin"),
+        patch("platform.machine", return_value="arm64"),
+        patch("ml_switcheroo_compiler.backends.registry._has_all_python_packages", return_value=True),
+    ):
+        assert BackendRegistry.detect_runtime_availability("mlx").native_execution_available is True
+    with (
+        patch.object(sys, "platform", "darwin"),
+        patch("platform.machine", return_value="arm64"),
+        patch("ml_switcheroo_compiler.backends.registry._has_all_python_packages", return_value=False),
+    ):
+        assert BackendRegistry.detect_runtime_availability("mlx").native_execution_available is False
+    with (
+        patch.object(sys, "platform", "darwin"),
+        patch("platform.machine", return_value="arm64"),
+        patch("ml_switcheroo_compiler.backends.registry._has_macos_metal_cli", return_value=True),
+        patch("ml_switcheroo_compiler.backends.metal.metal.MetalRunner.is_available", return_value=True),
+    ):
+        assert BackendRegistry.detect_runtime_availability("metal").native_execution_available is True
 
 
 def test_aot_marshaling_remaining_defensive_branches() -> None:

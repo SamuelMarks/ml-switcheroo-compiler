@@ -241,3 +241,21 @@ def test_wgsl_grounding_schema_missing_and_validate_edges() -> None:
                 res = wp.validate_wgsl_statement("non_existent_op")
                 assert res is False
     wp._WGSL_GROUNDING_SCHEMA = None
+
+
+def test_wgsl_grounding_schema_snapshot_envelope_projection() -> None:
+    """Verify `_normalize_wgsl_grounding_payload` projects `categories` snapshot envelopes into `ops`."""
+    import ml_switcheroo_compiler.backends.edge.wgsl.wgsl_provider as wp
+
+    envelope = wp._normalize_wgsl_grounding_payload(
+        {
+            "target": "wgsl",
+            "categories": {
+                "operations": [{"name": "atomicAdd"}, "skip_str"],
+                "metadata": "not_a_list",
+            },
+        }
+    )
+    assert envelope["ops"] == [{"name": "atomicAdd"}]
+    empty_env = wp._normalize_wgsl_grounding_payload({"target": "wgsl"})
+    assert empty_env["ops"] == []

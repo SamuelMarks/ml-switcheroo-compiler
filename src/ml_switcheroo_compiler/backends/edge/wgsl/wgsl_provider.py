@@ -355,6 +355,26 @@ def generate_dynamic_bindgroup_declarations(
 _WGSL_GROUNDING_SCHEMA: dict[str, BackendArg] | None = None
 
 
+def _normalize_wgsl_grounding_payload(loaded: dict[str, BackendArg]) -> dict[str, BackendArg]:
+    """Normalize a WGSL catalog or `ml_ecosystem_snapshots` envelope into `{'ops': [...], ...}` form.
+
+    Args:
+        loaded (dict[str, BackendArg]): Raw JSON dictionary loaded from `get_catalog_path('wgsl_ops.json')`.
+
+    Returns:
+        dict[str, BackendArg]: Schema dictionary exposing a top-level `'ops'` entry list.
+    """
+    if "ops" in loaded:
+        return loaded
+    categories = loaded.get("categories")
+    ops_out: list[dict[str, BackendArg]] = []
+    if isinstance(categories, dict):
+        for group in categories.values():
+            if isinstance(group, list):
+                ops_out.extend(entry for entry in group if isinstance(entry, dict))
+    return {**loaded, "ops": ops_out}
+
+
 def get_wgsl_grounding_schema() -> dict[str, BackendArg]:
     """Load and return the canonical WGSL grounding schema from ``ml_switcheroo_ir``.
 
@@ -371,7 +391,8 @@ def get_wgsl_grounding_schema() -> dict[str, BackendArg]:
     schema_path = str(get_catalog_path("wgsl_ops.json"))
     if os.path.exists(schema_path):
         with open(schema_path, encoding="utf-8") as f:
-            _WGSL_GROUNDING_SCHEMA = json.load(f)
+            raw_loaded: dict[str, BackendArg] = json.load(f)
+        _WGSL_GROUNDING_SCHEMA = _normalize_wgsl_grounding_payload(raw_loaded)
     else:
         _WGSL_GROUNDING_SCHEMA = {"ops": []}
     return _WGSL_GROUNDING_SCHEMA

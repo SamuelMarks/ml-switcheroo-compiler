@@ -367,7 +367,7 @@ jobs:
         shell: bash
         run: |
           BIN_NAME="ml-switcheroo-compiler-${{ matrix.os_name }}-${{ matrix.arch }}"
-          pyinstaller --onefile --clean --name "${BIN_NAME}" --paths src --collect-all ml_switcheroo_compiler --collect-all ml_switcheroo_ir src/ml_switcheroo_compiler/__main__.py
+          pyinstaller --onefile --clean --name "${BIN_NAME}" --paths src --collect-all ml_switcheroo_compiler --collect-all ml_switcheroo_ir --collect-all ml_switcheroo_types --collect-all ml_ecosystem_snapshots src/ml_switcheroo_compiler/__main__.py
 
       - name: Smoke test binary
         shell: bash
